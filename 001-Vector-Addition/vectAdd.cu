@@ -1,4 +1,5 @@
 #include <iostream>
+#include <cstdio>
 
 __global__ void vectorAdd(const float* A, const float* B, float* C, int N) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -10,6 +11,7 @@ __global__ void vectorAdd(const float* A, const float* B, float* C, int N) {
 int main() {
     const int N = 10;
     float A[N], B[N], C[N];
+    for (int i = 0; i < N; i++) { A[i] = i; B[i] = 2.0f * i; }
 
     float *d_a, *d_b,*d_c;
     cudaMalloc(&d_a,N*sizeof(float));
@@ -18,9 +20,10 @@ int main() {
     cudaMemcpy(d_a,A,N*sizeof(float),cudaMemcpyHostToDevice);
     cudaMemcpy(d_b,B,N*sizeof(float),cudaMemcpyHostToDevice);
     int blocksize=256;
-    int gridsize=ceil(N/blocksize);
+    int gridsize=(N+blocksize-1)/blocksize;  // round up with integer math
     vectorAdd<<<gridsize,blocksize>>>(d_a,d_b,d_c,N);
     cudaMemcpy(C,d_c,N*sizeof(float),cudaMemcpyDeviceToHost);
+    for (int i = 0; i < N; i++) printf("%.1f + %.1f = %.1f\n", A[i], B[i], C[i]);
     cudaFree(d_a);
     cudaFree(d_b);
     cudaFree(d_c);
