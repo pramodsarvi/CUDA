@@ -14,5 +14,9 @@ Each step adds exactly ONE new idea to the previous one.
 | 008 | 008-Histogram | atomics, contention, shared-memory privatization | **new** |
 | 009 | 009-Prefix-Scan | parallel scan, multi-block pattern | **new** |
 | 010 | 010-Convolution-1D | `__constant__` memory, halo cells | **new** |
+| 011 | 011-Unified-Memory | `cudaMallocManaged`, implicit migration | **new** |
+| 012 | 012-Warp-Shuffle | warps, `__shfl_down_sync` | **new** |
+| 013 | 013-Blur-2D | 2D tile + halo | **new** |
+| 014 | (next) Bitonic sort | sorting networks | planned |
 
 Every example: CPU reference, GPU result, and a check that they match.
