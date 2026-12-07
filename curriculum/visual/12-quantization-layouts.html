@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantization bit layouts - how it works on a real GPU</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#586174; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a45; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#c2410c; --bad-bg:#fde4d6;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:16px 24px 6px;max-width:1240px;margin:0 auto}
+header .back{font-size:13px}
+h1{margin:6px 0 0;font-size:24px}
+header p{margin:4px 0 0;color:var(--mute);max-width:900px}
+main{max-width:1240px;margin:0 auto;padding:6px 24px 30px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:16px 0;overflow:hidden}
+section>h2{margin:0;padding:12px 18px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,4fr)}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.vis{padding:14px 18px;min-width:0}
+.side{padding:14px 18px;border-left:1px solid var(--line);background:#fbfbfd}
+@media(max-width:900px){.side{border-left:0;border-top:1px solid var(--line)}}
+.side h3{margin:0 0 4px;font-size:16px}
+.side p{margin:6px 0;color:#2f3645;font-size:14px}
+.controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+select,button,input[type=number]{font:inherit;font-size:14px;border:1px solid #c5ccd8;background:#fff;border-radius:8px;padding:5px 10px;color:var(--ink)}
+button{cursor:pointer} select{cursor:pointer}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--comp);outline-offset:2px}
+input[type=range]{min-width:150px}
+input[type=number]{width:110px}
+output{font:600 13px ui-monospace,Menlo,monospace;min-width:2.2em;display:inline-block}
+.counters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+@media(max-width:600px){.counters{grid-template-columns:repeat(2,1fr)}}
+.cnt{border-radius:10px;padding:7px 10px;background:var(--comp-bg)}
+.cnt.bad{background:var(--bad-bg)} .cnt.ok{background:var(--shared-bg)} .cnt.x{background:var(--xfer-bg)}
+.cnt .v{font-size:19px;font-weight:700;overflow-wrap:anywhere}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:6px 0}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c);border:1px solid rgba(0,0,0,.2)}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+.def{font-size:13px;color:#2f3645;background:#f3f5fa;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0}
+.def b{color:var(--ink)}
+.notice,.caveat{border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px;border-left:4px solid}
+.notice{background:var(--shared-bg);border-color:var(--shared)}
+.caveat{background:var(--xfer-bg);border-color:var(--xfer);font-size:13px}
+.mono{font-family:ui-monospace,Menlo,monospace}
+/* bit fields */
+.bits{display:flex;flex-wrap:wrap;gap:3px;margin:8px 0}
+.bit{width:30px;height:38px;padding:0;border-radius:6px;border:1.5px solid rgba(0,0,0,.35);font:700 15px ui-monospace,Menlo,monospace;color:#111;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}
+.bit small{font-size:9px;font-weight:500;color:#333}
+.bit.S{background:#fecaca}.bit.E{background:#fde68a}.bit.M{background:#bfdbfe}
+.bit[aria-pressed=true]{box-shadow:inset 0 -4px 0 rgba(0,0,0,.45)}
+.bits.big .bit{width:24px;height:34px;font-size:13px}
+.formula{background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:10px 14px;font:13px/1.7 ui-monospace,Menlo,monospace;overflow-x:auto;white-space:pre}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left}
+th{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+td.n{font-family:ui-monospace,Menlo,monospace}
+/* memory bytes */
+.sector{display:grid;grid-template-columns:70px repeat(32,minmax(0,1fr));gap:2px;margin:3px 0;align-items:stretch}
+.sector .adr{font:11px ui-monospace,Menlo,monospace;color:var(--mute);align-self:center}
+.by{height:26px;border-radius:3px;border:1px solid rgba(0,0,0,.25);font:9px ui-monospace,Menlo,monospace;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#222}
+.by.d0{background:#bfdbfe}.by.d1{background:#93c5fd}
+.by.sc{background:#fdba74}
+.by.pad{background:#e5e7eb}
+.by.hl{outline:3px solid #111;outline-offset:-2px}
+.sector.edge{border-top:2px dashed #94a3b8;padding-top:2px}
+/* registers */
+.reg{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px;margin:6px 0}
+.nib{border:1.5px solid rgba(0,0,0,.3);border-radius:6px;background:#bfdbfe;text-align:center;padding:3px 0;font:12px ui-monospace,Menlo,monospace}
+.nib input{width:100%;border:0;background:transparent;text-align:center;font:700 14px ui-monospace,Menlo,monospace;padding:2px 0;color:#111}
+.nib.sel{background:#fde68a;outline:3px solid #111}
+.nib small{display:block;color:#333;font-size:10px}
+.lanes{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px;margin:6px 0}
+.lane{border:1px solid rgba(0,0,0,.25);border-radius:5px;background:#dbeafe;text-align:center;font:10px ui-monospace,Menlo,monospace;padding:2px 0}
+.lane.hl{background:#fde68a;outline:2px solid #111}
+.rbox{display:inline-block;min-width:96px;border:1.5px solid #475569;border-radius:8px;padding:4px 8px;margin:3px 6px 3px 0;background:#f8fafc;font:13px ui-monospace,Menlo,monospace}
+.rbox b{display:block;font:600 10px -apple-system,sans-serif;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.rbox.new{background:#fde68a;border-color:#111}
+.steps{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.err{color:var(--bad);font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="../../visual-guide/index.html">&larr; Back to the guide (index.html)</a>
+  <h1>Quantization bit layouts: what the bytes really look like</h1>
+  <p>Quantization stores each weight in fewer bits. This page shows the exact bit fields of FP32, BF16, FP16, FP8 and FP4, how two INT4 values share one byte, where per-group scales live in memory, and how a GPU thread unpacks them in registers. Companion to curriculum module 31 (Quantization).</p>
+</header>
+<main>
+
+<section aria-labelledby="s1"><h2 id="s1">1. Floating-point bit fields (edit the value or click bits)</h2>
+<div class="grid">
+<div class="vis">
+  <div class="def"><b>Float</b> = sign bit (S) + exponent bits (E, picks the power of two = range) + mantissa bits (M, picks the position inside that power of two = precision). <b>Bias</b> is a constant subtracted from E so exponents can be negative.</div>
+  <div class="controls">
+    <label>Format <select id="fmt"></select></label>
+    <label>Value <input type="number" id="val" step="any" value="0.3" aria-label="Decimal value to encode"></label>
+    <button id="enc" class="primary">Encode</button>
+    <button id="nxt">Next code +1</button>
+    <button id="prv">Prev code -1</button>
+  </div>
+  <div class="legend"><span style="--c:#fecaca">sign</span><span style="--c:#fde68a">exponent</span><span style="--c:#bfdbfe">mantissa</span></div>
+  <div class="bits" id="bits" role="group" aria-label="Bit toggles, most significant first"></div>
+  <div class="formula" id="formula" aria-live="polite"></div>
+  <div class="counters">
+    <div class="cnt"><div class="k">Stored bits</div><div class="v" id="c-bits">-</div></div>
+    <div class="cnt x"><div class="k">Decoded value</div><div class="v" id="c-dec">-</div></div>
+    <div class="cnt bad"><div class="k">Abs error vs typed</div><div class="v" id="c-err">-</div></div>
+    <div class="cnt ok"><div class="k">Max finite / step here</div><div class="v" id="c-max">-</div></div>
+  </div>
+  <table id="cmp"><thead><tr><th>Format</th><th>Bits</th><th>S.E.M</th><th>Code (hex)</th><th>Decoded</th><th>Rel. error</th></tr></thead><tbody></tbody></table>
+</div>
+<div class="side">
+  <h3>Step by step</h3>
+  <p><b>1.</b> Type a number and press Encode. The page rounds to the nearest representable code (round-half-to-even) and shows the bits.</p>
+  <p><b>2.</b> Toggle any bit. Flip one exponent bit and the value jumps by a power of two; flip the last mantissa bit and it moves one tiny step.</p>
+  <p><b>3.</b> The table encodes the same number in every format so you can see the range/precision trade: BF16 keeps FP32's 8 exponent bits (same range, 7 mantissa bits); FP16 has 5 exponent bits (range up to 65504); E5M2 has more range than E4M3 but 1 fewer mantissa bit; FP4 has only 16 codes.</p>
+  <div class="notice"><b>What to notice:</b> there are only 2<sup>bits</sup> codes. FP4 E2M1 can only represent 0, 0.5, 1, 1.5, 2, 3, 4, 6 (and negatives). Anything else snaps to one of them, which is why FP4 needs a scale.</div>
+  <div class="caveat"><b>Real-hardware caveat:</b> these bit layouts are standard (IEEE FP32/FP16, BF16, OCP FP8 E4M3/E5M2, E2M1). This page saturates out-of-range values to the largest finite code; real conversion instructions offer both saturating and non-saturating modes. E4M3 has no infinity (E=1111,M=111 is NaN); E5M2 keeps IEEE-style inf/NaN. Which formats a given tensor core accepts depends on the GPU generation.</div>
+</div>
+</div></section>
+
+<section aria-labelledby="s2"><h2 id="s2">2. INT4 packing: two weights per byte, eight per 32-bit register</h2>
+<div class="grid">
+<div class="vis">
+  <div class="def"><b>Byte</b> = smallest addressable unit (8 bits). A <b>nibble</b> = 4 bits = one INT4 weight (stored unsigned 0..15 with <b>zero-point</b> 8, so the real integer is q-8). A GPU register is 32 bits, so one register holds 8 nibbles.</div>
+  <div class="controls">
+    <label>Base address <select id="base"><option>0x1000</option><option>0x1010</option><option>0x1004</option></select></label>
+    <label>Selected nibble <input type="range" id="nibsel" min="0" max="7" value="3" aria-label="Selected nibble index"><output id="nibsel-o">3</output></label>
+    <button id="rnd">Randomise</button>
+  </div>
+  <div class="reg" id="nibs"></div>
+  <div class="by-row" id="bytes4"></div>
+  <div class="formula" id="word"></div>
+  <div class="counters">
+    <div class="cnt"><div class="k">32-bit word</div><div class="v mono" id="c-word">-</div></div>
+    <div class="cnt x"><div class="k">Bytes in register</div><div class="v">4 B</div></div>
+    <div class="cnt ok"><div class="k">Weights per register</div><div class="v">8</div></div>
+    <div class="cnt"><div class="k">Warp load (32 lanes x 4 B)</div><div class="v">128 B = 4 sectors</div></div>
+  </div>
+  <div class="legend"><span style="--c:#bfdbfe">nibble</span><span style="--c:#fde68a">selected / lane</span></div>
+  <p style="font-size:13px;margin:4px 0">One warp (32 lanes) loading one 32-bit word each, consecutive addresses (hover/inspect lane via the slider below):</p>
+  <div class="controls"><label>Lane <input type="range" id="lanesel" min="0" max="31" value="5" aria-label="Lane index"><output id="lane-o">5</output></label><span id="lane-txt" class="mono" style="font-size:13px"></span></div>
+  <div class="lanes" id="lanes"></div>
+</div>
+<div class="side">
+  <h3>Step by step</h3>
+  <p><b>1.</b> Edit any nibble (0-15). Nibble 0 lives in the <b>low</b> 4 bits of byte 0, nibble 1 in the high 4 bits of byte 0, and so on (little-endian: byte 0 is the lowest address and the least-significant byte of the register). Real kernels often reorder nibbles for faster unpacking, but this order is the simplest.</p>
+  <p><b>2.</b> The four bytes sit at consecutive addresses; one load instruction brings all 8 weights in.</p>
+  <p><b>3.</b> A warp (32 threads executing together) loading 4 B per lane reads 128 contiguous bytes. Memory is served in 32-byte <b>sectors</b>, so that is exactly 4 full sectors: no waste, fully coalesced. Each lane's 8 weights come from an aligned word, which is why packing must keep addresses aligned.</p>
+  <div class="notice"><b>What to notice:</b> INT4 halves the bytes per weight vs INT8 and quarters it vs FP16, so a 128-byte warp load now carries 256 weights instead of 64 (FP16).</div>
+  <div class="caveat"><b>Real-hardware caveat:</b> sector size 32 B, warp = 32 lanes and 4 B/lane are real. Production kernels (Marlin, CUTLASS mixed-input) pre-shuffle weights offline so each thread's data matches tensor-core fragment order; this page shows the plain layout.</div>
+</div>
+</div></section>
+
+<section aria-labelledby="s3"><h2 id="s3">3. Per-group scales: where they sit in memory</h2>
+<div class="grid">
+<div class="vis">
+  <div class="def"><b>Group</b> = g consecutive weights that share one <b>scale</b> (a multiplier that maps small integers back to real values). Smaller g = more accurate but more scale bytes. Scales are extra memory that must also be fetched.</div>
+  <div class="controls">
+    <label>Weight bits <select id="wbits"><option value="4">4 (INT4/FP4)</option><option value="8">8 (INT8/FP8)</option></select></label>
+    <label>Group size <select id="gsize"><option>16</option><option>32</option><option selected>64</option><option>128</option></select></label>
+    <label>Scale type <select id="stype"><option value="2">FP16 (2 B)</option><option value="1">E4M3 / E8M0 (1 B)</option></select></label>
+    <label>Layout <select id="lay"><option value="sep">Separate scale array</option><option value="int">Interleaved per group</option></select></label>
+  </div>
+  <div class="legend"><span style="--c:#93c5fd">weight bytes</span><span style="--c:#fdba74">scale bytes</span><span style="--c:#e5e7eb">alignment padding</span></div>
+  <div id="memmap" aria-label="Memory map of first 128 bytes"></div>
+  <div class="counters">
+    <div class="cnt"><div class="k">Bytes / group</div><div class="v" id="c-bg">-</div></div>
+    <div class="cnt x"><div class="k">Effective bits / weight</div><div class="v" id="c-bpw">-</div></div>
+    <div class="cnt ok"><div class="k">Warp tile weights (32 x 16 B)</div><div class="v" id="c-wt">-</div></div>
+    <div class="cnt bad"><div class="k">Scale sectors per warp tile</div><div class="v" id="c-ss">-</div></div>
+  </div>
+</div>
+<div class="side">
+  <h3>Step by step</h3>
+  <p><b>1.</b> <b>Separate array</b>: all weights first, then a second array of scales. Weight loads stay perfectly aligned; scale loads are a second, much smaller stream (one 32 B sector holds 16 FP16 scales).</p>
+  <p><b>2.</b> <b>Interleaved</b>: each group is [scale][g weights]. One stream, but a group is g*bits/8 + scale bytes (e.g. 64 INT4 + FP16 = 34 B) which is not a multiple of 16 B, so vector loads misalign; padding (grey) can be needed.</p>
+  <p><b>3.</b> The counter "scale sectors per warp tile" assumes one warp loads 16 B per lane (a 512 B tile) and counts how many 32 B sectors the scales for that tile occupy in the separate layout.</p>
+  <div class="notice"><b>What to notice:</b> INT4, g=128, FP16 scale = 4.125 bits/weight (module 31 number). g=16 with FP16 scales costs 5 bits/weight, so a 4-bit format is not really 4 bits. NVFP4 uses 16-element blocks with an FP8 (E4M3) scale; MXFP4 uses 32-element blocks with a power-of-two (E8M0) scale (both also carry a per-tensor or no extra scale as per spec; not modelled here).</div>
+  <div class="caveat"><b>Real-hardware caveat:</b> exact on-disk layouts differ between libraries (AWQ, GPTQ, Marlin, TensorRT-LLM all pack differently). The 128 B line / 32 B sector structure is real; the byte order here is illustrative.</div>
+</div>
+</div></section>
+
+<section aria-labelledby="s4"><h2 id="s4">4. Dequantisation in registers (using the word from section 2)</h2>
+<div class="grid">
+<div class="vis">
+  <div class="def"><b>Dequantise</b> = turn the stored small integer back into a real number: <code>w = (q - zero) * scale</code>. Done in <b>registers</b> (the thread's private fastest storage), so it costs ALU work but no extra memory traffic: the packed bytes were the only thing read from HBM.</div>
+  <div class="steps">
+    <button id="st-prev">&larr; Prev</button><button id="st-next" class="primary">Next &rarr;</button><button id="st-reset">Reset</button>
+    <label style="font-size:13px;color:var(--mute)">Scale <input type="number" id="scale" step="0.001" value="0.05" aria-label="Group scale"></label>
+  </div>
+  <div id="regview" aria-live="polite"></div>
+  <div class="counters">
+    <div class="cnt"><div class="k">Step</div><div class="v" id="c-step">-</div></div>
+    <div class="cnt x"><div class="k">HBM bytes read (this word)</div><div class="v">4 B</div></div>
+    <div class="cnt ok"><div class="k">Dequantised weight</div><div class="v" id="c-dq">-</div></div>
+    <div class="cnt bad"><div class="k">Value after steps</div><div class="v" id="c-all">-</div></div>
+  </div>
+</div>
+<div class="side">
+  <h3 id="st-title">Step</h3>
+  <p id="st-text"></p>
+  <div class="notice"><b>What to notice:</b> the shift/mask, subtract and multiply act on registers only. Moving fewer bytes from HBM is where the speed-up comes from in memory-bound decode; the extra ALU work is the cost.</div>
+  <div class="caveat"><b>Real-hardware caveat:</b> the real instruction sequence is compiler- and kernel-specific (bit tricks such as LOP3 and magic-number FP16 conversion process two nibbles at once with packed half2 math). The steps here show the arithmetic, not the exact SASS.</div>
+</div>
+</div></section>
+
+<section aria-labelledby="s5"><h2 id="s5">5. Memory saving and error calculator</h2>
+<div class="grid">
+<div class="vis">
+  <div class="controls">
+    <label>Parameters (billions) <input type="number" id="np" value="7" min="0.1" step="0.5"></label>
+    <label>Format <select id="qf"></select></label>
+    <label>Group size <select id="qg"><option>16</option><option>32</option><option>64</option><option selected>128</option><option>256</option></select></label>
+    <label>Outliers <select id="qo"><option value="0">none</option><option value="1" selected>a few (x20)</option></select></label>
+    <label>Bandwidth GB/s (illustrative) <input type="number" id="bw" value="1000" min="1"></label>
+  </div>
+  <div class="counters">
+    <div class="cnt"><div class="k">Weight size</div><div class="v" id="r-size">-</div></div>
+    <div class="cnt ok"><div class="k">Saving vs FP16</div><div class="v" id="r-save">-</div></div>
+    <div class="cnt x"><div class="k">Decode lower bound / token</div><div class="v" id="r-ms">-</div></div>
+    <div class="cnt"><div class="k">Effective bits / weight</div><div class="v" id="r-bpw">-</div></div>
+    <div class="cnt bad"><div class="k">RMSE (4096 samples)</div><div class="v" id="r-rmse">-</div></div>
+    <div class="cnt bad"><div class="k">SNR</div><div class="v" id="r-snr">-</div></div>
+    <div class="cnt bad"><div class="k">Max abs error</div><div class="v" id="r-max">-</div></div>
+    <div class="cnt"><div class="k">Scale of data (std)</div><div class="v" id="r-std">-</div></div>
+  </div>
+  <div id="errplot" role="img" aria-label="Original versus quantised values for the first 64 samples"></div>
+</div>
+<div class="side">
+  <h3>How the numbers are made</h3>
+  <p><b>Size</b> = parameters x effective bits / 8. Effective bits = element bits + scale bits / group size (module 31: INT4 g128 FP16 = 4.125).</p>
+  <p><b>Error</b>: 4096 pseudo-random Gaussian weights (fixed seed) are split into groups; each group's scale is set from its largest magnitude so it maps onto the format's largest value; each value is rounded to the nearest code and compared with the original. "Outliers" multiplies a few values by 20 so you can see one big value inflate the scale and hurt the others in its group.</p>
+  <div class="notice"><b>What to notice:</b> smaller groups isolate outliers (lower error, more scale bytes). Floating formats (FP8/FP4) spend resolution near zero; INT formats are evenly spaced.</div>
+  <div class="caveat"><b>Real-hardware caveat:</b> the bandwidth is a user-set placeholder, not a measurement; the decode bound = weight bytes / bandwidth ignores KV cache, activations, launch gaps and dequant cost, so it is a ceiling on speed-up. Error here is on synthetic data, not model accuracy (use perplexity / task evals for that). MXFP4/NVFP4 scale rules are simplified to pow-of-two / E4M3 rounding.</div>
+</div>
+</div></section>
+
+</main>
+<script>
+/* ===== Pure computation (testable in Node via window.__calc / globalThis.__calc) ===== */
+var FORMATS = {
+  fp32:  {name:'FP32',  e:8, m:23, bias:127, kind:'ieee'},
+  bf16:  {name:'BF16',  e:8, m:7,  bias:127, kind:'ieee'},
+  fp16:  {name:'FP16',  e:5, m:10, bias:15,  kind:'ieee'},
+  e4m3:  {name:'FP8 E4M3', e:4, m:3, bias:7, kind:'e4m3'},
+  e5m2:  {name:'FP8 E5M2', e:5, m:2, bias:15, kind:'ieee'},
+  e2m1:  {name:'FP4 E2M1', e:2, m:1, bias:1, kind:'fp4'}
+};
+function fmtBits(f){return 1+f.e+f.m;}
+function pow2(n){return Math.pow(2,n);}
+// largest finite exponent field and mantissa field
+function maxFields(f){
+  if(f.kind==='ieee') return {E:pow2(f.e)-2, M:pow2(f.m)-1};
+  if(f.kind==='e4m3') return {E:pow2(f.e)-1, M:pow2(f.m)-2};  // 1111.111 is NaN
+  return {E:pow2(f.e)-1, M:pow2(f.m)-1};                       // fp4: all codes finite
+}
+function decodeFields(f,S,E,M){
+  var sgn=S?-1:1, top=pow2(f.e)-1;
+  if(f.kind==='ieee' && E===top) return M===0 ? sgn*Infinity : NaN;
+  if(f.kind==='e4m3' && E===top && M===pow2(f.m)-1) return NaN;
+  if(E===0) return sgn*M*pow2(1-f.bias-f.m);
+  return sgn*(1+M/pow2(f.m))*pow2(E-f.bias);
+}
+function maxFinite(f){var q=maxFields(f);return decodeFields(f,0,q.E,q.M);}
+function roundHalfEven(x){
+  var r=Math.round(x); // rounds .5 up
+  if(Math.abs(x-Math.trunc(x))===0.5 && r%2!==0) r-=1;
+  return r;
+}
+// encode real -> fields, nearest value, saturating
+function encode(f,x){
+  var S=(x<0||(x===0&&1/x<0))?1:0;
+  if(isNaN(x)) {return {S:0,E:pow2(f.e)-1,M:pow2(f.m)-1,sat:false};}
+  var a=Math.abs(x), mf=maxFinite(f), q=maxFields(f), sat=false;
+  if(a===0) return {S:S,E:0,M:0,sat:false};
+  if(a>=mf){ sat=a>mf; return {S:S,E:q.E,M:q.M,sat:sat}; }
+  var minE=1-f.bias, e=Math.floor(Math.log2(a));
+  if(pow2(e)>a) e--; if(pow2(e+1)<=a) e++;
+  if(e<minE) e=minE;
+  var step=pow2(e-f.m), n=roundHalfEven(a/step), v=n*step;
+  if(v>=mf) return {S:S,E:q.E,M:q.M,sat:false};
+  if(v===0) return {S:S,E:0,M:0,sat:false};
+  if(v<pow2(minE)) return {S:S,E:0,M:Math.round(v/pow2(minE-f.m)),sat:false};
+  var e2=Math.floor(Math.log2(v)); if(pow2(e2)>v) e2--; if(pow2(e2+1)<=v) e2++;
+  return {S:S,E:e2+f.bias,M:Math.round((v/pow2(e2)-1)*pow2(f.m)),sat:false};
+}
+function quantFloat(f,x){var c=encode(f,x);return decodeFields(f,c.S,c.E,c.M);}
+// bit array (MSB first) <-> fields
+function fieldsToBits(f,c){
+  var out=[c.S], i;
+  for(i=f.e-1;i>=0;i--) out.push(Math.floor(c.E/pow2(i))%2);
+  for(i=f.m-1;i>=0;i--) out.push(Math.floor(c.M/pow2(i))%2);
+  return out;
+}
+function bitsToFields(f,bits){
+  var E=0,M=0,i,k=1;
+  for(i=0;i<f.e;i++) E=E*2+bits[k++];
+  for(i=0;i<f.m;i++) M=M*2+bits[k++];
+  return {S:bits[0],E:E,M:M};
+}
+function bitsToHex(bits){
+  var s='',i,j,v; var pad=(4-bits.length%4)%4, b=[]; for(i=0;i<pad;i++)b.push(0); b=b.concat(bits);
+  for(i=0;i<b.length;i+=4){v=0;for(j=0;j<4;j++)v=v*2+b[i+j];s+=v.toString(16).toUpperCase();}
+  return '0x'+s;
+}
+function codeToInt(f,c){return (c.S*pow2(f.e)+c.E)*pow2(f.m)+c.M;}
+function intToCode(f,n){
+  var M=n%pow2(f.m); n=(n-M)/pow2(f.m); var E=n%pow2(f.e); var S=(n-E)/pow2(f.e);
+  return {S:S,E:E,M:M};
+}
+function ulpAt(f,x){
+  var a=Math.abs(x), minE=1-f.bias, e=a===0?minE:Math.max(minE,Math.floor(Math.log2(a)));
+  return pow2(e-f.m);
+}
+// ---- INT4 packing ----
+function packNibbles(n){ // array of 8 values 0..15 -> 4 bytes, low nibble = even index
+  var b=[],i; for(i=0;i<4;i++) b.push((n[2*i]&15)|((n[2*i+1]&15)<<4)); return b;
+}
+function bytesToWord(b){return (b[0]+b[1]*256+b[2]*65536+b[3]*16777216);}
+function unpackNibble(word,i){return Math.floor(word/pow2(4*i))%16;}
+function dequantInt4(q,zero,scale){return (q-zero)*scale;}
+// ---- layout ----
+function groupLayout(bits,g,scaleBytes,layout){
+  var dataB=g*bits/8, bpg=dataB+scaleBytes;
+  var stride=bpg, pad=0;
+  if(layout==='int'){stride=Math.ceil(bpg/4)*4; pad=stride-bpg;} // keep 4 B alignment
+  var eff=layout==='int'?stride*8/g:(bits+scaleBytes*8/g);
+  var warpWeights=32*16*8/bits;
+  var warpScaleBytes=warpWeights/g*scaleBytes;
+  return {dataBytes:dataB,bytesPerGroup:bpg,stride:stride,pad:pad,effBits:eff,
+    warpWeights:warpWeights,warpScaleBytes:warpScaleBytes,
+    scaleSectors: layout==='sep'?Math.ceil(warpScaleBytes/32):Math.ceil(warpWeights/g*stride/32)-Math.ceil(warpWeights/g*dataB/32)+0};
+}
+function byteMap(bits,g,scaleBytes,layout,n){ // role per byte: 'd','s','p'
+  var L=groupLayout(bits,g,scaleBytes,layout), out=[], i;
+  if(layout==='sep'){
+    var wb=Math.min(n, 96);
+    for(i=0;i<n;i++) out.push(i<96?'d':'s'); return {roles:out,note:'weights then (after the weight array) scales; scale bytes shown at the tail of this window'};
+  }
+  var gi=0; while(out.length<n){
+    for(i=0;i<scaleBytes&&out.length<n;i++) out.push('s');
+    for(i=0;i<L.dataBytes&&out.length<n;i++) out.push('d');
+    for(i=0;i<L.pad&&out.length<n;i++) out.push('p'); gi++;
+  }
+  return {roles:out,note:''};
+}
+// ---- size / error ----
+var QF = {
+  int8:{name:'INT8 (per group)',kind:'int',bits:8,maxq:127,scaleBytes:2},
+  int4:{name:'INT4 (zero-point 8)',kind:'int',bits:4,maxq:7,scaleBytes:2},
+  e4m3:{name:'FP8 E4M3',kind:'fp',bits:8,fmt:'e4m3',scaleBytes:2},
+  e5m2:{name:'FP8 E5M2',kind:'fp',bits:8,fmt:'e5m2',scaleBytes:2},
+  mxfp4:{name:'MXFP4 (g32 E8M0 scale)',kind:'fp',bits:4,fmt:'e2m1',scaleBytes:1,pow2scale:true,fixedG:32},
+  nvfp4:{name:'NVFP4 (g16 E4M3 scale)',kind:'fp',bits:4,fmt:'e2m1',scaleBytes:1,e4m3scale:true,fixedG:16},
+  fp16:{name:'FP16 (no scale)',kind:'fp',bits:16,fmt:'fp16',noscale:true,scaleBytes:0},
+  bf16:{name:'BF16 (no scale)',kind:'fp',bits:16,fmt:'bf16',noscale:true,scaleBytes:0}
+};
+function effBits(q,g){var G=q.fixedG||g; return q.bits+(q.noscale?0:q.scaleBytes*8/G);}
+function weightBytes(nParams,q,g){return nParams*effBits(q,g)/8;}
+function makeLcg(seed){var s=seed>>>0;return function(){s=(Math.imul(s,1664525)+1013904223)>>>0;return (s+0.5)/4294967296;};}
+function genData(n,outliers,seed){
+  var r=makeLcg(seed||12345), out=[],i;
+  for(i=0;i<n;i++){var u=r(),v=r();out.push(0.02*Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v));}
+  if(outliers) for(i=37;i<n;i+=701) out[i]*=20;
+  return out;
+}
+function quantizeGroup(q,xs){
+  var amax=0,i; for(i=0;i<xs.length;i++) amax=Math.max(amax,Math.abs(xs[i]));
+  if(q.noscale) return xs.map(function(x){return quantFloat(FORMATS[q.fmt],x);});
+  if(amax===0) return xs.map(function(){return 0;});
+  var s;
+  if(q.kind==='int') s=amax/q.maxq; else s=amax/maxFinite(FORMATS[q.fmt]);
+  if(q.pow2scale) s=pow2(Math.ceil(Math.log2(s)));
+  else if(q.e4m3scale) s=quantFloat(FORMATS.e4m3,s)||s;
+  else s=quantFloat(FORMATS.fp16,s)||s;
+  return xs.map(function(x){
+    if(q.kind==='int'){var v=Math.max(-q.maxq,Math.min(q.maxq,roundHalfEven(x/s)));return v*s;}
+    return quantFloat(FORMATS[q.fmt],x/s)*s;
+  });
+}
+function quantizeAll(q,g,data){
+  var G=q.fixedG||g, out=[],i;
+  for(i=0;i<data.length;i+=G) out=out.concat(quantizeGroup(q,data.slice(i,i+G)));
+  return out;
+}
+function errorStats(a,b){
+  var se=0,sp=0,mx=0,i,d;
+  for(i=0;i<a.length;i++){d=a[i]-b[i];se+=d*d;sp+=a[i]*a[i];mx=Math.max(mx,Math.abs(d));}
+  var mse=se/a.length;
+  return {rmse:Math.sqrt(mse),snrDb:mse===0?Infinity:10*Math.log10((sp/a.length)/mse),maxAbs:mx,std:Math.sqrt(sp/a.length)};
+}
+var __calc={FORMATS:FORMATS,encode:encode,decodeFields:decodeFields,quantFloat:quantFloat,maxFinite:maxFinite,
+  fieldsToBits:fieldsToBits,bitsToFields:bitsToFields,bitsToHex:bitsToHex,codeToInt:codeToInt,intToCode:intToCode,ulpAt:ulpAt,fmtBits:fmtBits,
+  packNibbles:packNibbles,bytesToWord:bytesToWord,unpackNibble:unpackNibble,dequantInt4:dequantInt4,
+  groupLayout:groupLayout,byteMap:byteMap,QF:QF,effBits:effBits,weightBytes:weightBytes,genData:genData,
+  quantizeAll:quantizeAll,errorStats:errorStats};
+if(typeof window!=='undefined') window.__calc=__calc;
+if(typeof globalThis!=='undefined') globalThis.__calc=__calc;
+if(typeof module!=='undefined'&&module.exports) module.exports=__calc;
+
+/* ===== DOM code ===== */
+function initUI(){
+  var $=function(id){return document.getElementById(id);};
+  function fmtNum(v){
+    if(v===Infinity||v===-Infinity||isNaN(v)) return String(v);
+    if(v===0) return '0';
+    var a=Math.abs(v); if(a>=1e5||a<1e-4) return v.toExponential(4);
+    return String(Number(v.toPrecision(7)));
+  }
+  /* --- section 1 --- */
+  var fsel=$('fmt'), cur={f:FORMATS.fp16,bits:[]};
+  Object.keys(FORMATS).forEach(function(k){var o=document.createElement('option');o.value=k;o.textContent=FORMATS[k].name+' ('+fmtBits(FORMATS[k])+' bits)';fsel.appendChild(o);});
+  fsel.value='fp16';
+  function setFromValue(){
+    var x=parseFloat($('val').value); if(isNaN(x)) x=0;
+    var c=encode(cur.f,x); cur.bits=fieldsToBits(cur.f,c); cur.target=x; cur.sat=c.sat; render1();
+  }
+  function render1(){
+    var f=cur.f, bitsEl=$('bits'); bitsEl.innerHTML=''; if(fmtBits(f)>16) bitsEl.classList.add('big'); else bitsEl.classList.remove('big');
+    cur.bits.forEach(function(b,i){
+      var role=i===0?'S':(i<=f.e?'E':'M');
+      var idx=i===0?'S':(i<=f.e?'e'+(f.e-i):'m'+(f.e+f.m-i));
+      var btn=document.createElement('button'); btn.className='bit '+role; btn.setAttribute('aria-pressed',b?'true':'false');
+      btn.setAttribute('aria-label','bit '+idx+' value '+b); btn.innerHTML=b+'<small>'+idx+'</small>';
+      btn.onclick=function(){cur.bits[i]^=1;cur.target=undefined;render1();};
+      bitsEl.appendChild(btn);
+    });
+    var c=bitsToFields(f,cur.bits), v=decodeFields(f,c.S,c.E,c.M), top=pow2(f.e)-1, mf=maxFinite(f);
+    var txt='S='+c.S+'  E='+c.E+' (raw)  M='+c.M+' (raw)\n';
+    if(c.E===0) txt+='E=0 -> subnormal: (-1)^S x (M/2^'+f.m+') x 2^(1-bias='+(1-f.bias)+')\n';
+    else txt+='normal: (-1)^S x (1 + M/2^'+f.m+') x 2^(E-bias) = '+(c.S?'-':'+')+'(1+'+c.M+'/'+pow2(f.m)+') x 2^('+c.E+'-'+f.bias+')\n';
+    if(isNaN(v)) txt+='this code is NaN'; else if(!isFinite(v)) txt+='this code is infinity'; else txt+='value = '+fmtNum(v);
+    if(cur.sat) txt+='\n(typed value exceeds max finite '+fmtNum(mf)+': saturated)';
+    $('formula').textContent=txt;
+    $('c-bits').textContent=fmtBits(f)+'  '+bitsToHex(cur.bits);
+    $('c-dec').textContent=fmtNum(v);
+    $('c-err').textContent=(cur.target===undefined||!isFinite(v))?'-':fmtNum(Math.abs(v-cur.target));
+    $('c-max').textContent=fmtNum(mf)+' / '+(isFinite(v)?fmtNum(ulpAt(f,v)):'-');
+    if(cur.target===undefined && isFinite(v)) $('val').value=fmtNum(v);
+    var tb=document.querySelector('#cmp tbody'); tb.innerHTML='';
+    var x=isFinite(v)?v:parseFloat($('val').value)||0;
+    Object.keys(FORMATS).forEach(function(k){
+      var g=FORMATS[k], e=encode(g,x), d=decodeFields(g,e.S,e.E,e.M), bb=fieldsToBits(g,e);
+      var rel=x===0?0:Math.abs(d-x)/Math.abs(x);
+      var tr=document.createElement('tr');
+      tr.innerHTML='<td>'+g.name+'</td><td class="n">'+fmtBits(g)+'</td><td class="n">1.'+g.e+'.'+g.m+'</td><td class="n">'+bitsToHex(bb)+'</td><td class="n">'+fmtNum(d)+'</td><td class="n'+(rel>0.05?' err':'')+'">'+(rel*100).toPrecision(3)+'%</td>';
+      tb.appendChild(tr);
+    });
+  }
+  fsel.onchange=function(){var x=parseFloat($('val').value)||0;cur.f=FORMATS[fsel.value];cur.target=x;setFromValue();};
+  $('enc').onclick=setFromValue;
+  $('val').addEventListener('keydown',function(e){if(e.key==='Enter')setFromValue();});
+  function stepCode(d){
+    var f=cur.f,c=bitsToFields(f,cur.bits),n=codeToInt(f,c)+d,mx=pow2(fmtBits(f))-1; if(n<0)n=0; if(n>mx)n=mx;
+    cur.bits=fieldsToBits(f,intToCode(f,n)); cur.target=undefined; render1();
+  }
+  $('nxt').onclick=function(){stepCode(1);}; $('prv').onclick=function(){stepCode(-1);};
+  cur.f=FORMATS.fp16; setFromValue();
+
+  /* --- section 2 --- */
+  var nib=[3,12,7,8,15,0,9,5], step=0;
+  var nibsEl=$('nibs');
+  for(var i=0;i<8;i++)(function(i){
+    var d=document.createElement('div'); d.className='nib'; d.id='nib'+i;
+    d.innerHTML='<small>nibble '+i+'</small><input type="number" min="0" max="15" value="'+nib[i]+'" aria-label="Nibble '+i+' (0 to 15)">';
+    d.querySelector('input').oninput=function(e){var v=parseInt(e.target.value,10); if(isNaN(v))v=0; nib[i]=Math.max(0,Math.min(15,v)); render2();};
+    nibsEl.appendChild(d);
+  })(i);
+  function hex2(n){return ('0'+n.toString(16).toUpperCase()).slice(-2);}
+  function render2(){
+    var sel=parseInt($('nibsel').value,10); $('nibsel-o').textContent=sel;
+    for(var i=0;i<8;i++) $('nib'+i).classList.toggle('sel',i===sel);
+    var b=packNibbles(nib), w=bytesToWord(b), base=parseInt($('base').value,16);
+    var h='<table><thead><tr><th>Address</th><th>Byte</th><th>High nibble (odd idx)</th><th>Low nibble (even idx)</th></tr></thead><tbody>';
+    for(i=0;i<4;i++) h+='<tr'+((sel>>1)===i?' style="background:#fef3c7"':'')+'><td class="n">0x'+(base+i).toString(16).toUpperCase()+'</td><td class="n">0x'+hex2(b[i])+' = '+('0000000'+b[i].toString(2)).slice(-8)+'</td><td class="n">n'+(2*i+1)+' = '+nib[2*i+1]+'</td><td class="n">n'+(2*i)+' = '+nib[2*i]+'</td></tr>';
+    $('bytes4').innerHTML=h+'</tbody></table>';
+    var aligned=base%4===0;
+    $('word').textContent='register = byte3:byte2:byte1:byte0 = 0x'+('00000000'+w.toString(16).toUpperCase()).slice(-8)+'\nnibble '+sel+' = (reg >> '+(4*sel)+') & 0xF = '+unpackNibble(w,sel)+(aligned?'':'\nWARNING: base address not 4-byte aligned: a 32-bit load would be split / illegal.');
+    $('c-word').textContent='0x'+('00000000'+w.toString(16).toUpperCase()).slice(-8);
+    var ln=parseInt($('lanesel').value,10); $('lane-o').textContent=ln;
+    $('lane-txt').textContent='lane '+ln+' reads 0x'+(base+4*ln).toString(16).toUpperCase()+'..+3 = sector '+(Math.floor(((base+4*ln)%128)/32))+' of its 128 B line'+(base%32?' (base is not 32 B aligned: the 128 B warp load spans 5 sectors)':'');
+    var le=$('lanes'); le.innerHTML=''; for(i=0;i<32;i++){var d=document.createElement('div');d.className='lane'+(i===ln?' hl':'');d.title='lane '+i;d.textContent=i+'|S'+Math.floor(((base+4*i)%128)/32);le.appendChild(d);}
+    render4();
+  }
+  $('nibsel').oninput=render2; $('lanesel').oninput=render2; $('base').onchange=render2;
+  $('rnd').onclick=function(){for(var i=0;i<8;i++){nib[i]=Math.floor(Math.random()*16);var inp=document.querySelector('#nib'+i+' input');inp.value=nib[i];}render2();};
+
+  /* --- section 3 --- */
+  function render3(){
+    var bits=parseInt($('wbits').value,10), g=parseInt($('gsize').value,10), sb=parseInt($('stype').value,10), lay=$('lay').value;
+    var L=groupLayout(bits,g,sb,lay), m=byteMap(bits,g,sb,lay,128), el=$('memmap'); el.innerHTML='';
+    for(var r=0;r<4;r++){
+      var row=document.createElement('div'); row.className='sector'+(r?' edge':'');
+      var h='<div class="adr">+0x'+(r*32).toString(16).toUpperCase().padStart(2,'0')+' S'+r+'</div>';
+      for(var c=0;c<32;c++){
+        var i=r*32+c, role=m.roles[i], cls=role==='s'?'sc':(role==='p'?'pad':'d'+(Math.floor(i/4)%2));
+        h+='<div class="by '+cls+'" title="byte '+i+' ('+(role==='s'?'scale':role==='p'?'padding':'weight')+')">'+(role==='s'?'S':role==='p'?'-':'')+'</div>';
+      }
+      row.innerHTML=h; el.appendChild(row);
+    }
+    var note=document.createElement('p'); note.style.cssText='font-size:12px;color:#586174;margin:4px 0';
+    note.textContent='128 B cache line = 4 sectors of 32 B. '+(lay==='sep'?'Separate layout: this window is mostly weights; the scale array starts after all weights (shown at the tail only to indicate its location). Alternating blue shades = 4-byte words.':'Interleaved: pattern repeats every '+L.stride+' B; groups do not align to 32 B sectors unless stride divides 32.');
+    el.appendChild(note);
+    $('c-bg').textContent=L.bytesPerGroup+' B'+(L.pad?' (+'+L.pad+' pad)':'');
+    $('c-bpw').textContent=L.effBits.toFixed(3);
+    $('c-wt').textContent=L.warpWeights;
+    $('c-ss').textContent=L.scaleSectors;
+  }
+  ['wbits','gsize','stype','lay'].forEach(function(id){$(id).onchange=render3;});
+
+  /* --- section 4 --- */
+  var STEPS=[
+    ['Load packed word','One 32-bit load (LDG) brings 8 INT4 weights from HBM into a register. Only 4 bytes crossed the memory bus for 8 weights (FP16 would need 16 bytes).'],
+    ['Shift and mask','Move the wanted nibble to the bottom and clear the rest: q = (reg >> 4*i) & 0xF. Pure integer ALU work on a register.'],
+    ['Remove zero-point','The stored value is offset-binary (0..15); subtract the zero-point 8 to get a signed integer in -8..7.'],
+    ['Convert to float','Convert the small integer to FP16 (an I2F-style convert or a magic-number bit trick) so it can be multiplied by the scale.'],
+    ['Multiply by scale','w = (q - 8) x scale. The scale was fetched once for the whole group and stays in a register for g weights.'],
+    ['Feed the tensor core','The FP16 values are placed into the MMA fragment registers and multiplied with FP16 activations; accumulation happens in FP32. The packed INT4 word is never written back to memory.']
+  ];
+  var st=0;
+  function render4(){
+    if(!$('regview')) return;
+    var sel=parseInt($('nibsel').value,10), w=bytesToWord(packNibbles(nib)), s=parseFloat($('scale').value); if(isNaN(s)) s=0.05;
+    var q=unpackNibble(w,sel), qi=q-8, f16=quantFloat(FORMATS.fp16,qi), val=f16*s;
+    var h='';
+    function box(label,v,isnew){return '<div class="rbox'+(isnew?' new':'')+'"><b>'+label+'</b>'+v+'</div>';}
+    h+=box('R0 packed (32 b)','0x'+('00000000'+w.toString(16).toUpperCase()).slice(-8),st===0);
+    if(st>=1) h+=box('R1 nibble '+sel,q+' (0x'+q.toString(16).toUpperCase()+')',st===1);
+    if(st>=2) h+=box('R2 q-8 (int)',qi,st===2);
+    if(st>=3) h+=box('R3 FP16 value',fmtNum(f16)+' ['+bitsToHex(fieldsToBits(FORMATS.fp16,encode(FORMATS.fp16,f16)))+']',st===3);
+    if(st>=4) h+=box('R4 scale (FP16)',fmtNum(quantFloat(FORMATS.fp16,s)),st===4);
+    if(st>=4) h+=box('R5 weight',fmtNum(val),st===4);
+    if(st>=5) h+=box('MMA fragment','w='+fmtNum(val),st===5);
+    $('regview').innerHTML=h;
+    $('st-title').textContent='Step '+(st+1)+' of '+STEPS.length+': '+STEPS[st][0];
+    $('st-text').textContent=STEPS[st][1];
+    $('c-step').textContent=(st+1)+' / '+STEPS.length;
+    $('c-dq').textContent=st>=4?fmtNum(val):'(not yet)';
+    $('c-all').textContent=st>=1?(st>=4?fmtNum(val):st>=3?fmtNum(f16):st>=2?String(qi):String(q)):'-';
+    $('st-prev').disabled=st===0; $('st-next').disabled=st===STEPS.length-1;
+  }
+  $('st-next').onclick=function(){st=Math.min(STEPS.length-1,st+1);render4();};
+  $('st-prev').onclick=function(){st=Math.max(0,st-1);render4();};
+  $('st-reset').onclick=function(){st=0;render4();};
+  $('scale').oninput=render4;
+
+  /* --- section 5 --- */
+  var qsel=$('qf'); Object.keys(QF).forEach(function(k){var o=document.createElement('option');o.value=k;o.textContent=QF[k].name;qsel.appendChild(o);}); qsel.value='int4';
+  function render5(){
+    var q=QF[qsel.value], g=parseInt($('qg').value,10), np=Math.max(0.1,parseFloat($('np').value)||1)*1e9, bw=Math.max(1,parseFloat($('bw').value)||1000);
+    var G=q.fixedG||g; $('qg').disabled=!!q.fixedG||!!q.noscale;
+    var bytes=weightBytes(np,q,g), fp16=np*2;
+    $('r-size').textContent=(bytes/1e9).toFixed(2)+' GB'; $('r-save').textContent=((1-bytes/fp16)*100).toFixed(1)+'% ('+(fp16/bytes).toFixed(2)+'x)';
+    $('r-ms').textContent=(bytes/(bw*1e9)*1000).toFixed(2)+' ms'; $('r-bpw').textContent=effBits(q,g).toFixed(3);
+    var data=genData(4096,$('qo').value==='1',12345), deq=quantizeAll(q,g,data), e=errorStats(data,deq);
+    $('r-rmse').textContent=fmtNum(e.rmse); $('r-snr').textContent=isFinite(e.snrDb)?e.snrDb.toFixed(1)+' dB':'inf'; $('r-max').textContent=fmtNum(e.maxAbs); $('r-std').textContent=fmtNum(e.std);
+    var W=640,H=150,n=64,svg='<svg viewBox="0 0 '+W+' '+H+'" width="100%" style="max-width:700px;background:#fbfbfd;border:1px solid #e3e6ec;border-radius:8px">';
+    var mx=0,i; for(i=0;i<n;i++) mx=Math.max(mx,Math.abs(data[i]),Math.abs(deq[i])); mx=mx||1;
+    function y(v){return H/2-(v/mx)*(H/2-8);}
+    svg+='<line x1="0" x2="'+W+'" y1="'+H/2+'" y2="'+H/2+'" stroke="#c5ccd8"/>';
+    for(i=0;i<n;i++){var x=10+i*(W-20)/n;
+      svg+='<line x1="'+x+'" x2="'+x+'" y1="'+y(data[i])+'" y2="'+y(deq[i])+'" stroke="#c2410c" stroke-width="2"/>';
+      svg+='<circle cx="'+x+'" cy="'+y(data[i])+'" r="3" fill="#2563eb"/><circle cx="'+x+'" cy="'+y(deq[i])+'" r="2" fill="#0f7a45"/>';}
+    svg+='<text x="8" y="14" font-size="11" fill="#586174">blue = original, green = dequantised, orange = error (first 64 weights)</text></svg>';
+    $('errplot').innerHTML=svg;
+  }
+  ['qf','qg','qo','np','bw'].forEach(function(id){$(id).oninput=render5;$(id).onchange=render5;});
+  render2(); render3(); render5();
+}
+if(typeof document!=='undefined'){
+  try{ initUI(); }catch(e){ if(typeof console!=='undefined') console.error(e); }
+}
+</script>
+</body>
+</html>

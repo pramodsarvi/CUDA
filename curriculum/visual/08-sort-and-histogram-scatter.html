@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radix sort pass on memory: histogram, scan, scatter</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#566074; --line:#e3e6ec;
+  --xfer:#e8730c; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f9d58; --shared-bg:#e4f6ec;
+  --src:#8b5cf6; --src-bg:#f0e9ff;
+  --bad:#c62828; --bad-bg:#fdeaea;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:14px 24px 6px}
+.back{font-size:13px}
+h1{margin:4px 0 0;font-size:22px}
+header p{margin:2px 0 0;color:var(--mute);max-width:900px}
+.layout{display:grid;grid-template-columns:minmax(0,7fr) minmax(300px,4fr);gap:16px;padding:8px 24px 24px;align-items:start}
+@media(max-width:980px){.layout{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.panel h2{margin:0;padding:10px 14px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.pad{padding:10px 14px}
+.controls{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+button,select{font:inherit;font-size:14px;border:1px solid #b9c0cd;background:#fff;color:var(--ink);border-radius:8px;padding:5px 12px;cursor:pointer}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--comp);outline-offset:2px}
+.stepbar{display:flex;gap:4px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--line)}
+.stepbar button{padding:3px 9px;font-size:12px;border-radius:999px}
+.stepbar button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+svg{display:block;width:100%;height:auto}
+svg text{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.legend{display:flex;gap:12px;flex-wrap:wrap;padding:8px 14px;font-size:12px;color:var(--mute);border-top:1px solid var(--line)}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1.5px solid;vertical-align:-1px;margin-right:4px}
+.d0{background:var(--src-bg);border-color:var(--src)} .d1{background:var(--comp-bg);border-color:var(--comp)}
+.d2{background:var(--shared-bg);border-color:var(--shared)} .d3{background:var(--xfer-bg);border-color:var(--xfer)}
+table{border-collapse:collapse;font:13px ui-monospace,Menlo,monospace;width:100%}
+th,td{border:1px solid var(--line);padding:3px 6px;text-align:center}
+th{background:#f1f3f7;color:var(--mute);font-weight:600}
+td.hl{outline:2px solid var(--ink);outline-offset:-2px;font-weight:700}
+.addr{font:11px ui-monospace,Menlo,monospace;color:var(--mute)}
+.strip{display:flex;flex-wrap:wrap;gap:2px;margin-top:4px}
+.strip div{min-width:44px;border:1px solid #cfd5e0;border-radius:4px;text-align:center;font:11px ui-monospace,Menlo,monospace;padding:1px 2px;background:#fff}
+.strip div b{display:block;font-size:12px}
+.explain h3{margin:0 0 4px;font-size:17px}
+.explain p{margin:5px 0;color:#2f3645}
+.def{font-size:13px;background:#f1f3f7;border-left:3px solid var(--comp);padding:5px 9px;border-radius:4px;margin:6px 0}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;margin-right:6px}
+.tag.x{background:var(--xfer-bg);color:#9a4a00}.tag.c{background:var(--comp-bg);color:#1b4fc4}.tag.m{background:var(--shared-bg);color:#0a6b3b}
+.counters{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:10px 14px}
+.ctr{border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:#fbfbfd}
+.ctr small{display:block;color:var(--mute);font-size:11px}
+.ctr b{font:700 17px ui-monospace,Menlo,monospace}
+.ctr.warn b{color:var(--bad)} .ctr.good b{color:var(--shared)}
+.notice{border-left:4px solid var(--shared);background:var(--shared-bg)}
+.caveat{border-left:4px solid var(--xfer);background:var(--xfer-bg)}
+.notice ul,.caveat ul{margin:0;padding:8px 14px 10px 30px;font-size:13.5px}
+.bars{display:grid;gap:5px}
+.barrow{display:grid;grid-template-columns:70px 1fr 90px;gap:8px;align-items:center;font:12px ui-monospace,Menlo,monospace}
+.bar{height:16px;background:#eceef3;border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%}
+.lanes{display:grid;grid-template-columns:repeat(16,1fr);gap:2px;margin-top:6px}
+.lane{border:1px solid #cfd5e0;border-radius:4px;text-align:center;font:10px ui-monospace,Menlo,monospace;padding:1px 0;line-height:1.25}
+.s0{background:#e8f0ff}.s1{background:#e4f6ec}.s2{background:#fff1e3}.s3{background:#f0e9ff}.s4{background:#fdeaea}.s5{background:#fff8d6}.s6{background:#e0f4f7}.s7{background:#eee}
+.note{font-size:12.5px;color:var(--mute)}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">&larr; Back to index</a>
+  <h1>Radix sort on real memory: histogram, scan, scatter</h1>
+  <p>One radix-sort pass moves every key to a new global-memory address. This page follows the exact addresses, 32-byte sectors and counters involved, and shows why the final scatter is the expensive step.</p>
+</header>
+
+<div class="layout">
+<div>
+  <section class="panel" aria-label="Step-through on a small array">
+    <h2>A. One pass, step by step (small array)</h2>
+    <div class="controls">
+      <label>Input
+        <select id="preset" aria-label="Input array">
+          <option value="course">Course example (8 keys)</option>
+          <option value="rand16">Random 16 keys</option>
+          <option value="rand32">Random 32 keys</option>
+          <option value="dup16">Many duplicates (16 keys)</option>
+        </select></label>
+      <button id="reroll">Re-roll</button>
+      <label>Pass
+        <select id="pass" aria-label="Which pass"><option value="0">Pass 1: bits 1..0</option><option value="1">Pass 2: bits 3..2</option></select></label>
+      <label>Histogram
+        <select id="hmode" aria-label="Histogram method"><option value="priv">Privatised (per block, shared memory)</option><option value="atomic">One global array, atomicAdd</option></select></label>
+      <label><input type="checkbox" id="local"> sort tile locally before scatter</label>
+    </div>
+    <div class="controls">
+      <button id="prev">&larr; Prev</button>
+      <button id="next" class="primary">Next step &rarr;</button>
+      <button id="play">Auto-play</button>
+      <button id="reset">Reset</button>
+      <span class="note" id="stepLabel"></span>
+    </div>
+    <div class="stepbar" id="stepbar" role="group" aria-label="Jump to step"></div>
+    <svg id="svg" viewBox="0 0 1000 300" role="img" aria-label="Keys in global memory, shared-memory staging, and output buffer with sector boundaries"></svg>
+    <div class="legend">
+      <span><i class="sw d0"></i>digit 0</span><span><i class="sw d1"></i>digit 1</span><span><i class="sw d2"></i>digit 2</span><span><i class="sw d3"></i>digit 3</span>
+      <span>dashed box = one 32 B sector (8 four-byte keys)</span><span>shaded sector = touched by a block's writes</span>
+    </div>
+    <div class="pad">
+      <div class="note"><b>Per-block histogram</b> (digit rows, block columns). Each block is one thread block; it runs on a single SM, though one SM can host several blocks.</div>
+      <div id="histTable"></div>
+      <div class="note" id="stripTitle" style="margin-top:8px"></div>
+      <div class="strip" id="strip"></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Contention view">
+    <h2>B. Counting contention: atomics vs privatised histogram</h2>
+    <div class="pad">
+      <div class="note">Lanes in a warp that hit the <i>same address</i> in one atomic instruction are serialised (this page's simple model; real compilers may aggregate within the warp). A key is counted by the lane that holds it, so the bin with most keys in a warp sets the chain length.</div>
+      <div class="bars" id="bars" style="margin-top:8px"></div>
+      <div id="contText" class="note" style="margin-top:8px"></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Scatter at realistic scale">
+    <h2>C. Scatter at realistic scale (4096 keys, warps of 32 lanes)</h2>
+    <div class="controls">
+      <label>Bits per pass
+        <select id="sbits"><option value="2">2 (4 bins)</option><option value="4" selected>4 (16 bins)</option><option value="8">8 (256 bins)</option></select></label>
+      <label>Keys per block
+        <select id="stile"><option value="128">128</option><option value="256" selected>256</option><option value="512">512</option></select></label>
+      <label>Key distribution
+        <select id="sdist"><option value="uniform">uniform random</option><option value="skew">80% in one bin</option><option value="equal">all equal</option></select></label>
+      <label><input type="checkbox" id="slocal"> tile-local sort first</label>
+    </div>
+    <div class="counters" id="sctr"></div>
+    <div class="pad">
+      <div class="note" id="laneTitle"></div>
+      <div class="lanes" id="lanes" role="img" aria-label="Destination sector of each lane in warp 0"></div>
+    </div>
+  </section>
+</div>
+
+<aside>
+  <section class="panel explain">
+    <h2>Step explanation</h2>
+    <div class="pad" id="explain"></div>
+  </section>
+  <section class="panel">
+    <h2>Live counters (this pass, small array)</h2>
+    <div class="counters" id="ctr"></div>
+  </section>
+  <section class="panel notice">
+    <h2>What to notice</h2>
+    <ul>
+      <li>The scan runs in <b>digit-major</b> order, so each (digit, block) pair gets its own private slice of the output. No two blocks ever write the same slot.</li>
+      <li>Reads of the key array are perfectly sequential. Only the <b>write</b> side is scattered, into at most R runs per block.</li>
+      <li>Counting with global atomics costs one atomic per key; privatised counting costs R x blocks plain writes.</li>
+      <li>Panel C: a warp whose keys have mixed digits touches many sectors. Sorting the tile first makes each warp's destinations contiguous.</li>
+    </ul>
+  </section>
+  <section class="panel caveat">
+    <h2>Real-hardware caveat</h2>
+    <ul>
+      <li>Real numbers on this page: warp = 32 lanes, sector = 32 B, 32 shared-memory banks x 4 B, keys 4 B.</li>
+      <li>Addresses are made up for clarity. Panel C counts sectors only; it does not model L2 caching, write combining or timing, so it makes no speed claim.</li>
+      <li>Production sorts (CUB/Thrust) use warp-level match/ballot ranking and typically 4-8 bits per pass; this page uses a simplified rank.</li>
+    </ul>
+  </section>
+</aside>
+</div>
+
+<script>
+"use strict";
+/* ---------- pure computation (no DOM) ---------- */
+var calc = (function(){
+  var SECTOR_WORDS = 8, WARP = 32;
+  function digitOf(k, shift, bits){ return (k >>> shift) & ((1 << bits) - 1); }
+  function rng(seed){ var x = (seed >>> 0) || 1; return function(){ x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return x / 4294967296; }; }
+  function makeKeys(preset, seed){
+    if(preset === "course") return {keys:[13,6,9,2,14,5,10,1], tile:4};
+    var r = rng(seed), n = preset === "rand32" ? 32 : 16, keys = [], i;
+    for(i = 0; i < n; i++){
+      if(preset === "dup16") keys.push([3,7,7,12,3][Math.floor(r()*5)]);
+      else keys.push(Math.floor(r()*16));
+    }
+    return {keys:keys, tile:n/2};
+  }
+  // exclusive scan of a flat array
+  function exscan(a){ var o = [], s = 0, i; for(i = 0; i < a.length; i++){ o.push(s); s += a[i]; } return o; }
+  // distinct sectors touched by consecutive groups of `group` addresses (in the given order)
+  function sectorsOf(addrs, group){
+    var per = [], i, j, set;
+    for(i = 0; i < addrs.length; i += group){
+      set = {};
+      for(j = i; j < Math.min(addrs.length, i + group); j++) set[Math.floor(addrs[j]/SECTOR_WORDS)] = 1;
+      per.push(Object.keys(set).length);
+    }
+    var tot = 0; for(i = 0; i < per.length; i++) tot += per[i];
+    return {per:per, total:tot};
+  }
+  // contention: per group of `group` consecutive lanes, longest same-bin chain
+  function contention(digits, group, R, B){
+    var sum = 0, mx = 0, i, j, c, m, n = digits.length;
+    for(i = 0; i < n; i += group){
+      c = {}; m = 0;
+      for(j = i; j < Math.min(n, i + group); j++){ c[digits[j]] = (c[digits[j]]||0) + 1; if(c[digits[j]] > m) m = c[digits[j]]; }
+      sum += m; if(m > mx) mx = m;
+    }
+    return {sumChain:sum, maxChain:mx, atomicOps:n, privWrites:R*B};
+  }
+  // one stable LSD pass. keys: array, tile: keys per block
+  function pass(keys, tile, shift, bits, local, group){
+    var n = keys.length, B = n/tile, R = 1 << bits, i, b, d;
+    var digits = keys.map(function(k){ return digitOf(k, shift, bits); });
+    var hist = [], cnt = {};
+    for(d = 0; d < R; d++){ hist.push(new Array(B).fill(0)); }
+    for(i = 0; i < n; i++) hist[digits[i]][Math.floor(i/tile)]++;
+    var flat = []; for(d = 0; d < R; d++) for(b = 0; b < B; b++) flat.push(hist[d][b]);
+    var offs = exscan(flat);
+    var rank = [], dest = [];
+    for(i = 0; i < n; i++){
+      b = Math.floor(i/tile); var key = digits[i]*B + b;       // rank among earlier same-digit keys in this tile
+      cnt[key] = cnt[key] || 0; rank.push(cnt[key]++); dest.push(offs[key] + rank[i]);
+    }
+    var order = [];    // thread -> source index, in write order
+    for(b = 0; b < B; b++){
+      var idx = []; for(i = b*tile; i < (b+1)*tile; i++) idx.push(i);
+      if(local) idx.sort(function(p, q){ return digits[p] - digits[q] || p - q; });
+      order = order.concat(idx);
+    }
+    var out = new Array(n); for(i = 0; i < n; i++) out[dest[i]] = keys[i];
+    var wr = sectorsOf(order.map(function(s){ return dest[s]; }), group || tile);
+    return {n:n, B:B, R:R, tile:tile, shift:shift, bits:bits, digits:digits, hist:hist, flat:flat, offs:offs,
+            rank:rank, dest:dest, order:order, out:out, sectors:wr, idealSectors:n/SECTOR_WORDS,
+            cont:contention(digits, group || tile, R, B)};
+  }
+  function isSorted(a){ for(var i = 1; i < a.length; i++) if(a[i-1] > a[i]) return false; return true; }
+  // scale experiment: N keys, one pass on `bits` bits, warps of 32 lanes
+  function scale(o){
+    var N = o.N || 4096, r = rng(o.seed || 7), keys = [], i, bits = o.bits, R = 1 << bits;
+    for(i = 0; i < N; i++){
+      var dg;
+      if(o.dist === "equal") dg = 0;
+      else if(o.dist === "skew") dg = r() < 0.8 ? 0 : Math.floor(r()*R);
+      else dg = Math.floor(r()*R);
+      keys.push(dg);
+    }
+    var p = pass(keys, o.tile, 0, bits, !!o.local, WARP);
+    var bytesMoved = p.sectors.total*32;
+    return {pass:p, warps:p.sectors.per.length, sectors:p.sectors.total, idealSectors:N/SECTOR_WORDS,
+            perWarp:p.sectors.per.reduce(function(a, c){ return a + c; }, 0)/p.sectors.per.length,
+            bytesUseful:N*4, bytesMoved:bytesMoved, eff:(N*4)/bytesMoved,
+            smemOps:o.local ? 2*N : 0, sectorsWarp0:p.order.slice(0, WARP).map(function(s){ return p.dest[s]; }),
+            cont:p.cont, blocks:p.B};
+  }
+  return {SECTOR_WORDS:SECTOR_WORDS, WARP:WARP, digitOf:digitOf, rng:rng, makeKeys:makeKeys, exscan:exscan,
+          sectorsOf:sectorsOf, contention:contention, pass:pass, isSorted:isSorted, scale:scale};
+})();
+(typeof window !== "undefined" ? window : globalThis).__calc = calc;
+
+/* ---------- DOM (skipped when no document) ---------- */
+if(typeof document !== "undefined"){ (function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var DCOL = ["#8b5cf6","#2563eb","#0f9d58","#e8730c"], DBG = ["#f0e9ff","#e8f0ff","#e4f6ec","#fff1e3"];
+  var BASE_IN = 0x1000, BASE_OUT = 0x2000, BASE_H = 0x3000;
+  var S = {step:0, pass:0, preset:"course", seed:11, mode:"priv", local:false, timer:null};
+  var STEPS = ["Load keys","Extract digits","Count per block","Write histogram","Scan counts","Rank in block","Destinations","Scatter","Done"];
+  var P1, P2;
+  function hex(a){ return "0x" + a.toString(16).toUpperCase(); }
+  function cur(){ return S.pass === 0 ? P1 : P2; }
+  function recompute(){
+    var m = calc.makeKeys(S.preset, S.seed);
+    P1 = calc.pass(m.keys, m.tile, 0, 2, S.local);
+    P2 = calc.pass(P1.out, m.tile, 2, 2, S.local);
+  }
+  function digCol(d){ return DCOL[d % 4]; }
+
+  function drawSvg(){
+    var p = cur(), keys = S.pass === 0 ? P1.out.length && calc.makeKeys(S.preset, S.seed).keys : P1.out;
+    var st = S.step, n = p.n, B = p.B, tile = p.tile, W = 1000, ML = 100, gap = 12;
+    var cw = Math.min(52, (W - ML - 16 - B*gap)/n), ch = 34;
+    var xin = function(i){ return ML + i*cw + Math.floor(i/tile)*gap; };
+    var xout = function(i){ return ML + i*cw + Math.floor(i/calc.SECTOR_WORDS)*4; };
+    var yin = 36, yst = 112, yout = 214, o = [], i, b;
+    var fs = cw < 34 ? 11 : 14;
+    o.push('<text x="8" y="'+(yin+22)+'" font-size="12" fill="#566074">keys_in</text><text x="8" y="'+(yin+36)+'" font-size="10" fill="#566074">global / HBM</text>');
+    for(b = 0; b < B; b++){
+      var bx = xin(b*tile), bw = tile*cw;
+      o.push('<path d="M'+bx+' '+(yin-8)+'v-6h'+bw+'v6" fill="none" stroke="#566074"/><text x="'+(bx+bw/2)+'" y="'+(yin-18)+'" font-size="11" text-anchor="middle" fill="#566074">block '+b+' (runs on one SM)</text>');
+    }
+    for(i = 0; i < n; i++){
+      var d = p.digits[i], on = st >= 1;
+      o.push('<rect x="'+xin(i)+'" y="'+yin+'" width="'+(cw-2)+'" height="'+ch+'" rx="4" fill="'+(on?DBG[d]:"#fff")+'" stroke="'+(on?digCol(d):"#9aa3b2")+'" stroke-width="1.5"/>');
+      o.push('<text x="'+(xin(i)+cw/2-1)+'" y="'+(yin+22)+'" font-size="'+fs+'" text-anchor="middle" font-weight="700" fill="#1b1f27">'+keys[i]+'</text>');
+      if(st >= 1) o.push('<text x="'+(xin(i)+cw/2-1)+'" y="'+(yin+ch+13)+'" font-size="10" text-anchor="middle" fill="'+digCol(d)+'">d='+d+'</text>');
+      if(i % calc.SECTOR_WORDS === 0) o.push('<text x="'+xin(i)+'" y="'+(yin+ch+27)+'" font-size="9" fill="#566074">'+hex(BASE_IN + 4*i)+'</text>');
+    }
+    // staging row
+    var srcPos = function(i){ return xin(i) + cw/2 - 1; }, srcY = yin + ch;
+    var stagePos = null;
+    if(S.local && st >= 5){
+      o.push('<text x="8" y="'+(yst+22)+'" font-size="12" fill="#0a6b3b">smem tile</text><text x="8" y="'+(yst+36)+'" font-size="10" fill="#566074">shared, 4 B words</text>');
+      stagePos = {};
+      for(b = 0; b < B; b++){
+        for(i = 0; i < tile; i++){
+          var s = p.order[b*tile + i], x = xin(b*tile + i);
+          stagePos[s] = x + cw/2 - 1;
+          o.push('<rect x="'+x+'" y="'+yst+'" width="'+(cw-2)+'" height="'+ch+'" rx="4" fill="'+DBG[p.digits[s]]+'" stroke="'+digCol(p.digits[s])+'" stroke-width="1.5"/>');
+          o.push('<text x="'+(x+cw/2-1)+'" y="'+(yst+22)+'" font-size="'+fs+'" text-anchor="middle" font-weight="700">'+keys[s]+'</text>');
+          o.push('<text x="'+(x+cw/2-1)+'" y="'+(yst+ch+12)+'" font-size="9" text-anchor="middle" fill="#566074">bank '+(i%32)+'</text>');
+        }
+      }
+      srcY = yst + ch + 14;
+    }
+    if(st >= 5){ for(i = 0; i < n; i++) o.push('<text x="'+srcPos(i)+'" y="'+(yin+ch+40)+'" font-size="'+(cw<34?8:10)+'" text-anchor="middle" fill="#1b1f27">r'+p.rank[i]+'</text>'); }
+    if(st >= 6 && st < 7){ for(i = 0; i < n; i++) o.push('<text x="'+srcPos(i)+'" y="'+(yin+ch+53)+'" font-size="'+(cw<34?8:10)+'" text-anchor="middle" font-weight="700" fill="'+digCol(p.digits[i])+'">&rarr;'+p.dest[i]+'</text>'); }
+    // output row with sectors
+    o.push('<text x="8" y="'+(yout+22)+'" font-size="12" fill="#566074">keys_out</text><text x="8" y="'+(yout+36)+'" font-size="10" fill="#566074">global / HBM</text>');
+    var nsec = n/calc.SECTOR_WORDS, touched = {}, ws = Math.min(n, calc.SECTOR_WORDS);
+    if(st >= 7) for(i = 0; i < n; i++) touched[Math.floor(p.dest[i]/calc.SECTOR_WORDS)] = 1;
+    var q;
+    for(q = 0; q < nsec; q++){
+      var sx = xout(q*ws) - 2;
+      o.push('<rect x="'+sx+'" y="'+(yout-4)+'" width="'+(ws*cw+2)+'" height="'+(ch+8)+'" rx="5" fill="'+(touched[q]?"#fff8d6":"none")+'" stroke="#566074" stroke-dasharray="4 3"/>');
+      o.push('<text x="'+(sx+2)+'" y="'+(yout+ch+22)+'" font-size="9" fill="#566074">sector '+q+' '+hex(BASE_OUT + 32*q)+'</text>');
+    }
+    var inv = {}; for(i = 0; i < n; i++) inv[p.dest[i]] = i;
+    for(i = 0; i < n; i++){
+      var src = inv[i], filled = st >= 7;
+      o.push('<rect x="'+xout(i)+'" y="'+yout+'" width="'+(cw-2)+'" height="'+ch+'" rx="4" fill="'+(filled?DBG[p.digits[src]]:"#fff")+'" stroke="'+(filled?digCol(p.digits[src]):"#cfd5e0")+'" stroke-width="1.5"/>');
+      o.push('<text x="'+(xout(i)+cw/2-1)+'" y="'+(yout+22)+'" font-size="'+fs+'" text-anchor="middle" font-weight="700">'+(filled?keys[src]:"")+'</text>');
+      o.push('<text x="'+(xout(i)+cw/2-1)+'" y="'+(yout-8)+'" font-size="9" text-anchor="middle" fill="#566074">['+i+']</text>');
+    }
+    if(st >= 7){
+      for(i = 0; i < n; i++){
+        var sx0 = stagePos ? stagePos[i] : srcPos(i);
+        o.push('<line x1="'+sx0+'" y1="'+srcY+'" x2="'+(xout(p.dest[i])+cw/2-1)+'" y2="'+(yout-12)+'" stroke="'+digCol(p.digits[i])+'" stroke-width="1.6" opacity=".75"/>');
+      }
+    }
+    $("svg").innerHTML = o.join("");
+  }
+
+  function drawHist(){
+    var p = cur(), st = S.step, d, b, h = '<table><tr><th>digit \\ block</th>';
+    for(b = 0; b < p.B; b++) h += '<th>block '+b+'</th>';
+    h += st >= 4 ? '<th>scan offsets (start slot of each block)</th>' : '';
+    h += '</tr>';
+    for(d = 0; d < p.R; d++){
+      h += '<tr><th style="color:'+digCol(d)+'">digit '+d+'</th>';
+      for(b = 0; b < p.B; b++) h += '<td>'+(st >= 2 ? p.hist[d][b] : "?")+'</td>';
+      if(st >= 4){ var offs = []; for(b = 0; b < p.B; b++) offs.push(p.offs[d*p.B+b]); h += '<td>'+offs.join(", ")+'</td>'; }
+      h += '</tr>';
+    }
+    $("histTable").innerHTML = h + '</table>';
+    var s = "";
+    if(st >= 3){
+      $("stripTitle").textContent = "hist_global[d*B + b], digit-major layout, 4 B per counter, base "+hex(BASE_H)+(st >= 4 ? "  (top = count, bottom = exclusive-scan offset)" : "");
+      for(var i = 0; i < p.flat.length; i++){
+        var dd = Math.floor(i/p.B);
+        s += '<div style="border-color:'+digCol(dd)+';background:'+DBG[dd]+'"><span style="font-size:9px;color:#566074">'+hex(BASE_H+4*i)+'</span><b>'+p.flat[i]+'</b>'+(st >= 4 ? '<b style="color:#0a6b3b">'+p.offs[i]+'</b>' : '')+'</div>';
+      }
+    } else $("stripTitle").textContent = "Histogram not yet written to global memory.";
+    $("strip").innerHTML = s;
+  }
+
+  var EXPL = [
+    ["Load keys", "m", "Thread blocks read their tile of keys from global memory (HBM or GDDR, the GPU's main memory). Block b reads keys [b x tile .. (b+1) x tile).", "A <b>block</b> is a group of threads running on one SM (streaming multiprocessor). A <b>tile</b> is the chunk of keys one block owns. Each key is 4 bytes, so 8 keys fill one 32-byte <b>sector</b>, the unit global memory moves."],
+    ["Extract digits", "c", "Radix sort looks at a few bits of every key per pass. Here a digit is 2 bits, so there are R = 4 possible values (bins). Pass 1 uses bits 1..0, pass 2 uses bits 3..2.", "<b>Digit</b> = (key >> shift) &amp; 3. <b>Stable</b> = keys with equal digits keep their input order; every pass must be stable or the sort breaks."],
+    ["Count per block", "m", "Each block counts how many of its keys fall in each digit bin. The tables show the per-block counts. Section B shows how the counting is done: global atomics or privatised shared-memory counters.", "A <b>histogram</b> is a table of counts per bin. <b>Privatised</b> means every block gets its own copy so blocks do not fight over the same address."],
+    ["Write histogram", "x", "Each block writes its R counters to global memory in <b>digit-major</b> order: all blocks' counts for digit 0, then for digit 1, and so on, at 4 bytes each. The strip shows their byte addresses.", "<b>Digit-major</b> = index d x B + b. Putting the digit first is what makes the next scan place all digit-0 keys before digit-1 keys."],
+    ["Scan counts", "c", "An exclusive prefix sum over the flat histogram turns counts into start slots. The value at (d, b) is: keys with a smaller digit anywhere, plus keys with the same digit in earlier blocks. That is exactly where block b's first digit-d key must land.", "An <b>exclusive scan</b> of [2,1,3] is [0,2,3]: each element becomes the sum of everything before it."],
+    ["Rank in block", "m", "Every key computes its rank: how many earlier keys in the same block had the same digit. This needs no atomics, which keeps the sort stable. With the tile-local-sort option on, the block first reorders its tile by digit in shared memory (shown as the green row).", "<b>Shared memory</b> is fast on-chip memory inside the SM, split into 32 banks of 4 bytes. <b>Rank</b> = position among equal-digit keys of the same block."],
+    ["Destinations", "c", "dest = scan offset[d][block] + rank. Every key now knows its exact output index and therefore byte address: BASE_OUT + 4 x dest. Destinations are unique, so no write conflicts exist.", "The address of slot j is 0x2000 + 4j; sector number = floor(j / 8)."],
+    ["Scatter", "x", "Each key is written to its destination. Within a block, keys of one digit land in a contiguous run, but different digits land in different places, so a block's writes hit several sectors. Counters show sectors touched against the ideal.", "<b>Scatter</b> = write to computed, non-sequential addresses. <b>Coalescing</b> = neighbouring lanes hitting the same sector so one transaction serves many. Global memory is accessed in 32-byte sectors, so a warp whose lanes scatter over many sectors needs many more transactions than one that fills whole sectors (L2 can merge partial writes with byte masks, but DRAM traffic and L2 transactions still grow)."],
+    ["Done", "m", "The output is sorted by this digit, with ties in input order. Swap keys_in and keys_out and run the next pass on the next digit (pass 2 in this demo). After the last digit the array is fully sorted.", "That is LSD (least-significant-digit) radix sort: K-bit keys with b bits per pass need K / b passes."]
+  ];
+
+  function drawExplain(){
+    var e = EXPL[S.step], p = cur();
+    var extra = S.step === 8 ? '<p><b>Output:</b> '+p.out.join(" ")+(S.pass === 1 ? (calc.isSorted(p.out) ? " (fully sorted)" : "") : "")+'</p>' : "";
+    $("explain").innerHTML = '<span class="tag '+e[1]+'">Step '+(S.step+1)+' of '+STEPS.length+'</span><h3>'+e[0]+'</h3><p>'+e[2]+'</p><div class="def">'+e[3]+'</div>'+extra;
+    $("stepLabel").textContent = "Step "+(S.step+1)+"/"+STEPS.length+": "+e[0];
+    var sb = $("stepbar"); sb.innerHTML = "";
+    STEPS.forEach(function(nm, i){
+      var b = document.createElement("button"); b.textContent = (i+1)+". "+nm; if(i === S.step) b.className = "on";
+      b.setAttribute("aria-current", i === S.step ? "step" : "false");
+      b.onclick = function(){ S.step = i; draw(); }; sb.appendChild(b);
+    });
+    $("prev").disabled = S.step === 0; $("next").disabled = S.step === STEPS.length-1;
+  }
+
+  function ctr(label, val, cls){ return '<div class="ctr '+(cls||"")+'"><small>'+label+'</small><b>'+val+'</b></div>'; }
+  function drawCounters(){
+    var p = cur(), st = S.step, n = p.n, R = p.R, B = p.B;
+    var rd = (st >= 2 ? 4*n : 0) + (st >= 4 ? 4*R*B : 0) + (st >= 7 ? 4*n : 0);
+    var wr = (st >= 3 ? 4*R*B : 0) + (st >= 7 ? 4*n : 0);
+    var secs = st >= 7 ? p.sectors.total : 0, eff = st >= 7 ? Math.round(100*p.idealSectors/p.sectors.total) : 0;
+    var atom = S.mode === "atomic" ? p.cont.atomicOps : 0, wchain = p.cont.maxChain;
+    $("ctr").innerHTML =
+      ctr("global bytes read", st >= 2 ? rd : "-") + ctr("global bytes written (useful)", st >= 3 ? wr : "-") +
+      ctr("write sectors touched (all blocks)", st >= 7 ? secs+" / ideal "+p.idealSectors : "-") +
+      ctr("sector utilisation", st >= 7 ? eff+"% ("+(secs*32)+" B moved)" : "-", st >= 7 && eff < 100 ? "warn" : "good") +
+      ctr(S.mode === "atomic" ? "global atomicAdd ops" : "global counter writes", st >= 2 ? (S.mode === "atomic" ? atom : R*B) : "-") +
+      ctr("longest same-address chain", st >= 2 ? wchain+" lanes" : "-", st >= 2 && wchain > 2 ? "warn" : "") +
+      ctr("shared-memory staging ops", st >= 5 && S.local ? 2*n : (st >= 5 ? 0 : "-"));
+  }
+
+  function drawBars(){
+    var p = cur(), d, b, h = "", mx = 1, tot = [];
+    for(d = 0; d < p.R; d++){ var t = 0; for(b = 0; b < p.B; b++) t += p.hist[d][b]; tot.push(t); if(t > mx) mx = t; }
+    if(S.mode === "atomic"){
+      for(d = 0; d < p.R; d++) h += '<div class="barrow"><span>hist['+d+']</span><div class="bar"><i style="width:'+(100*tot[d]/p.n)+'%;background:'+digCol(d)+'"></i></div><span>'+tot[d]+' atomics</span></div>';
+      $("contText").innerHTML = "<b>Global atomics:</b> all "+p.n+" keys from all "+p.B+" blocks hit the same "+p.R+" addresses ("+hex(BASE_H)+" .. "+hex(BASE_H+4*(p.R-1))+"), which the L2 cache must apply one after another (the compiler may merge same-address atomics within a warp, which this simple model ignores). The longest chain inside one block's group is "+p.cont.maxChain+" lanes. Worse, the arrival order is non-deterministic, so the per-block start slots needed for a <i>stable</i> scatter are lost.";
+    } else {
+      for(d = 0; d < p.R; d++) h += '<div class="barrow"><span>smem['+d+'] bank '+(d%32)+'</span><div class="bar"><i style="width:'+(100*Math.max.apply(null, p.hist[d])/Math.max(1, p.tile))+'%;background:'+digCol(d)+'"></i></div><span>max '+Math.max.apply(null, p.hist[d])+'/block</span></div>';
+      $("contText").innerHTML = "<b>Privatised:</b> each block counts into R = "+p.R+" shared-memory counters (banks "+0+".."+(p.R-1)+") using fast on-chip atomics, then writes them once: "+(p.R*p.B)+" global writes instead of "+p.n+" global atomics. Same-address lanes inside a block still serialise (longest chain "+p.cont.maxChain+"), but only in shared memory, and no other block is involved.";
+    }
+    $("bars").innerHTML = h;
+  }
+
+  function drawScale(){
+    var o = {N:4096, tile:+$("stile").value, bits:+$("sbits").value, dist:$("sdist").value, local:$("slocal").checked, seed:7};
+    var a = calc.scale(o);
+    var perW = a.perWarp.toFixed(1);
+    $("sctr").innerHTML =
+      ctr("blocks x warps", a.blocks+" x "+(o.tile/32)) + ctr("bins per pass (R)", 1 << o.bits) +
+      ctr("write sectors touched / ideal", a.sectors+" / "+a.idealSectors, a.sectors > a.idealSectors*1.5 ? "warn" : "good") +
+      ctr("sectors per warp (ideal 4)", perW, a.perWarp > 6 ? "warn" : "good") +
+      ctr("bytes moved vs useful", (a.bytesMoved/1024).toFixed(0)+" KiB vs "+(a.bytesUseful/1024).toFixed(0)+" KiB") +
+      ctr("write sector utilisation", Math.round(100*a.eff)+"%", a.eff < 0.7 ? "warn" : "good") +
+      ctr("global atomics (naive) vs counter writes (private)", a.cont.atomicOps+" vs "+a.cont.privWrites) +
+      ctr("sum of longest same-bin chain per warp", a.cont.sumChain+" (ideal "+a.warps+")", a.cont.sumChain > a.warps*4 ? "warn" : "") +
+      ctr("shared-memory staging ops", a.smemOps);
+    var h = "", i, seen = {}, ids = [];
+    a.sectorsWarp0.forEach(function(ad){ var sc = Math.floor(ad/8); if(!(sc in seen)){ seen[sc] = ids.length; ids.push(sc); } });
+    for(i = 0; i < 32; i++){
+      var ad = a.sectorsWarp0[i], sc = Math.floor(ad/8);
+      h += '<div class="lane s'+(seen[sc] % 8)+'" title="lane '+i+' writes slot '+ad+' ('+hex(BASE_OUT+4*ad)+'), sector '+sc+'"><b>L'+i+'</b><br>'+ad+'<br>s'+sc+'</div>';
+    }
+    $("lanes").innerHTML = h;
+    $("laneTitle").textContent = "Warp 0 of block 0 ("+(o.local ? "after local sort" : "input order")+"): each lane shows its destination slot and sector number. Same colour = same sector = one transaction. This warp touches "+ids.length+" sector(s); 4 is the minimum for 32 x 4 B.";
+  }
+
+  function draw(){ drawSvg(); drawHist(); drawExplain(); drawCounters(); drawBars(); }
+  function stop(){ if(S.timer){ clearInterval(S.timer); S.timer = null; $("play").textContent = "Auto-play"; } }
+  function full(){ recompute(); S.step = 0; draw(); }
+
+  $("next").onclick = function(){ if(S.step < STEPS.length-1){ S.step++; draw(); } };
+  $("prev").onclick = function(){ if(S.step > 0){ S.step--; draw(); } };
+  $("reset").onclick = function(){ stop(); S.step = 0; draw(); };
+  $("play").onclick = function(){
+    if(S.timer){ stop(); return; }
+    if(S.step >= STEPS.length-1) S.step = 0; draw();
+    $("play").textContent = "Pause";
+    S.timer = setInterval(function(){ if(S.step >= STEPS.length-1){ stop(); return; } S.step++; draw(); }, 1400);
+  };
+  $("preset").onchange = function(){ S.preset = this.value; full(); };
+  $("reroll").onclick = function(){ S.seed = (S.seed*7919 + 13) >>> 0; if(S.preset === "course") { S.preset = "rand16"; $("preset").value = "rand16"; } full(); };
+  $("pass").onchange = function(){ S.pass = +this.value; S.step = 0; draw(); };
+  $("hmode").onchange = function(){ S.mode = this.value; draw(); };
+  $("local").onchange = function(){ S.local = this.checked; $("slocal").checked = this.checked; full(); drawScale(); };
+  ["sbits","stile","sdist","slocal"].forEach(function(id){ $(id).onchange = function(){ if(id === "slocal"){ $("local").checked = this.checked; S.local = this.checked; recompute(); draw(); } drawScale(); }; });
+  document.addEventListener("keydown", function(e){
+    if(/INPUT|SELECT|TEXTAREA/.test((e.target.tagName||""))) return;
+    if(e.key === "ArrowRight") $("next").click(); else if(e.key === "ArrowLeft") $("prev").click();
+  });
+  recompute(); draw(); drawScale();
+})(); }
+</script>
+</body>
+</html>

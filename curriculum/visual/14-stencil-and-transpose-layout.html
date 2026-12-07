@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stencil halo and tiled transpose - how it works on a real GPU</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#586174; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a45; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#c2410c; --bad-bg:#fde4d6;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:16px 24px 6px;max-width:1240px;margin:0 auto}
+header .back{font-size:13px}
+h1{margin:6px 0 0;font-size:24px}
+header p{margin:4px 0 0;color:var(--mute);max-width:900px}
+main{max-width:1240px;margin:0 auto;padding:6px 24px 30px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:16px 0;overflow:hidden}
+section>h2{margin:0;padding:12px 18px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,4fr);gap:0}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.vis{padding:14px 18px;min-width:0}
+.side{padding:14px 18px;border-left:1px solid var(--line);background:#fbfbfd}
+@media(max-width:900px){.side{border-left:0;border-top:1px solid var(--line)}}
+.side h3{margin:0 0 4px;font-size:16px}
+.side p{margin:6px 0;color:#2f3645;font-size:14px}
+.controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+select,button{font:inherit;font-size:14px;border:1px solid #c5ccd8;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--comp);outline-offset:2px}
+input[type=range]{min-width:150px}
+output{font:600 13px ui-monospace,Menlo,monospace;min-width:2.2em;display:inline-block}
+.counters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+@media(max-width:600px){.counters{grid-template-columns:repeat(2,1fr)}}
+.cnt{border-radius:10px;padding:7px 10px;background:var(--comp-bg)}
+.cnt.bad{background:var(--bad-bg)} .cnt.ok{background:var(--shared-bg)}
+.cnt .v{font-size:21px;font-weight:700}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:6px 0}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c);border:1px solid rgba(0,0,0,.2)}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+.def{font-size:13px;color:#2f3645;background:#f3f5fa;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0}
+.def b{color:var(--ink)}
+.notice,.caveat{border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px;border-left:4px solid}
+.notice{background:var(--shared-bg);border-color:var(--shared)}
+.caveat{background:var(--xfer-bg);border-color:var(--xfer);font-size:13px}
+/* lanes */
+.lanes{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px;margin:6px 0 10px}
+.lane{border:1px solid #cfd5e0;border-radius:5px;padding:2px 1px;text-align:center;font:10px/1.25 ui-monospace,Menlo,monospace;background:#fff;overflow:hidden}
+.lane b{display:block;font-size:11px}
+.lane .bk{display:block;border-radius:3px;color:#fff;font-weight:700;margin-top:1px}
+.lane.cur{outline:2px solid var(--ink)}
+/* bank rows */
+.phase{margin:6px 0}
+.phase h4{margin:0 0 2px;font-size:12px;color:var(--mute);font-weight:600}
+.banks{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px}
+.bank{display:flex;flex-direction:column;justify-content:flex-end;min-height:62px;border-radius:4px;background:#f1f2f5;border:1px solid #e0e3ea;padding:1px;gap:1px}
+.bank i{display:block;height:11px;border-radius:2px;font:8px/11px ui-monospace,monospace;text-align:center;color:#fff;font-style:normal;overflow:hidden}
+.bank.hot{border-color:var(--bad);background:var(--bad-bg)}
+.bank i.extra{outline:1px solid var(--bad)}
+.bank i.bc{background:var(--shared)!important}
+.blabels{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px;font:8px ui-monospace,monospace;text-align:center;color:var(--mute)}
+.addr{font:12px ui-monospace,Menlo,monospace;background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:8px 12px;margin:8px 0;overflow-x:auto;white-space:pre}
+/* tile */
+.tile{display:grid;gap:1px;margin:8px 0;max-width:640px}
+.tc{aspect-ratio:1;border-radius:2px;font:7px/1 ui-monospace,monospace;display:flex;align-items:center;justify-content:center;color:#fff;opacity:.38}
+.tc.pad{background:repeating-linear-gradient(45deg,#ddd,#ddd 2px,#bbb 2px,#bbb 4px)!important;opacity:1;color:#333}
+.tc.sel{opacity:1;outline:2px solid #000;z-index:1}
+.chart{display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid var(--line);margin:8px 0 2px}
+.chart div{flex:1;background:var(--comp);border-radius:2px 2px 0 0;min-width:3px;cursor:pointer}
+.chart div.bad{background:var(--bad)} .chart div.ok{background:var(--shared)} .chart div.sel{outline:2px solid #000}
+.cl{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+table.kv{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+table.kv th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);padding:5px 8px;border-bottom:2px solid var(--line)}
+table.kv td{padding:5px 8px;border-bottom:1px solid var(--line)}
+.sr{position:absolute;left:-9999px}
+</style>
+<style>
+.flow{display:flex;gap:6px;align-items:stretch;flex-wrap:wrap;margin:10px 0;font-size:12px}
+.flow div{flex:1;min-width:120px;border:1.5px solid var(--line);border-radius:10px;padding:6px 8px;background:#fbfbfd}
+.flow div b{display:block;font-size:12px}
+.flow div.hot{border-color:var(--xfer);background:var(--xfer-bg)}
+.flow div.sm{border-color:#b5e0c8;background:#f3fbf6}
+.flow .ar{flex:0 0 auto;min-width:0;border:0;background:none;align-self:center;font-size:18px;color:var(--mute);padding:0}
+canvas{max-width:100%;height:auto;border:1px solid var(--line);border-radius:8px;image-rendering:pixelated;background:#fff}
+.cv{display:flex;gap:14px;flex-wrap:wrap}
+.cv figure{margin:0}.cv figcaption{font-size:12px;color:var(--mute);margin-top:2px}
+.chips{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px;margin:8px 0}
+.chip{border-radius:4px;color:#fff;text-align:center;font:600 10px/1.3 ui-monospace,Menlo,monospace;padding:2px 0}
+.chip small{display:block;font-weight:400;font-size:8px}
+.seglist{font:12px/1.5 ui-monospace,Menlo,monospace;background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:8px 12px;margin:8px 0;overflow-x:auto;white-space:pre;max-height:170px}
+.stepbar{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.stepbar button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">&larr; Back to index</a>
+  <h1>Stencil halos and tiled transpose: what really moves through the memory system</h1>
+  <p>Two classic kernels with the same trick: stage a <b>tile</b> in fast on-chip shared memory so that every access to slow global memory is a clean, full-sector, row-contiguous burst. This page shows the byte addresses, the 32-byte sectors, and the 32 shared-memory banks for both.</p>
+  <div class="def"><b>Global memory</b> = the GPU's big off-chip DRAM (HBM on data-centre cards), stored <b>row-major</b>: element (row, col) lives at <code>base + (row*N + col)*4</code> bytes. <b>Sector</b> = the 32-byte unit that L2 and DRAM actually move. <b>Tile</b> = the block of the matrix one thread block works on. <b>Halo</b> = the extra border of neighbour cells a stencil needs around its tile. <b>Bank</b> = one of 32 four-byte-wide slices of shared memory. <b>Warp</b> = 32 threads that execute together; each is a <b>lane</b>.</div>
+  <div class="flow" aria-label="Memory path">
+    <div class="hot"><b>HBM / DRAM</b>moves whole sectors</div><div class="ar">&rarr;</div>
+    <div><b>L2 cache</b>shared by all SMs, 32 B sectors</div><div class="ar">&rarr;</div>
+    <div class="sm"><b>SM: L1 + shared memory</b>32 banks &times; 4 B</div><div class="ar">&rarr;</div>
+    <div class="sm"><b>Registers (lanes)</b>32 lanes per warp</div>
+  </div>
+</header>
+<main>
+
+<section aria-labelledby="h1a">
+  <h2 id="h1a">1. Tiled stencil with a halo</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Tile size T <select id="sT"><option>8</option><option selected>16</option><option>32</option></select></label>
+        <label>Radius R <input id="sR" type="range" min="1" max="4" value="1"><output id="sRo">1</output></label>
+        <label>Shape <select id="sShape"><option value="cross">cross (4R+1 points)</option><option value="box">box ((2R+1)&sup2; points)</option></select></label>
+        <label>Tile col <input id="sBx" type="range" min="0" max="3" value="1"><output id="sBxo">1</output></label>
+        <label>Tile row <input id="sBy" type="range" min="0" max="3" value="1"><output id="sByo">1</output></label>
+      </div>
+      <div class="stepbar" id="sSteps" role="group" aria-label="Stencil steps"></div>
+      <div class="cv"><figure><canvas id="sCv" width="512" height="512" role="img" aria-label="64 by 64 matrix with the tile and halo highlighted"></canvas>
+        <figcaption>Matrix N=64 floats (row pitch 256 B). One cell = one float.</figcaption></figure></div>
+      <div class="legend"><span style="--c:#2563eb">tile interior load</span><span style="--c:#e8730c">top/bottom halo</span><span style="--c:#7c3aed">left/right halo</span><span style="--c:#0f7a45">output write</span><span style="--c:#e9ebf0">not touched yet</span></div>
+      <div class="seglist" id="sSeg" aria-live="polite"></div>
+      <div class="counters" id="sCnt" aria-live="polite"></div>
+    </div>
+    <div class="side">
+      <h3 id="sTitle"></h3><p id="sText"></p>
+      <div class="notice"><b>What to notice.</b> Interior rows are whole, aligned sectors (100% useful bytes). Left/right halo pieces are only R floats (4R bytes) but still cost a whole 32-byte sector each, so their efficiency is tiny. Raise R or shrink T and the fetched-to-useful ratio climbs. Also compare the global loads of the naive kernel with the tiled one.</div>
+      <div class="notice" id="sBank"></div>
+      <div class="caveat"><b>Real-hardware caveat.</b> 32 B sectors, 32 banks &times; 4 B and warp = 32 are real. Tile base is assumed 128-byte aligned; real allocations from cudaMalloc are at least 256-byte aligned. L1/L2 may serve repeat sectors without DRAM traffic, so "requests" are not all DRAM bytes. This page counts sector requests per row-wise load instruction; the caches then de-duplicate (shown as "unique").</div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h2a">
+  <h2 id="h2a">2. Tiled transpose: coalesced on both sides, banks on the middle</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Tile size T <select id="tT"><option>8</option><option>16</option><option selected>32</option></select></label>
+        <label>Kernel <select id="tMode"><option value="naive">naive (read row, write column)</option><option value="tiled">tiled via shared memory</option></select></label>
+        <label>Padding (words) <select id="tPad"><option value="0">0 (tile[T][T])</option><option value="1" selected>1 (tile[T][T+1])</option><option value="2">2</option></select></label>
+        <label>Warp in block <input id="tW" type="range" min="0" max="0" value="0"><output id="tWo">0</output></label>
+        <label>Block col <input id="tBx" type="range" min="0" max="1" value="0"><output id="tBxo">0</output></label>
+        <label>Block row <input id="tBy" type="range" min="0" max="1" value="1"><output id="tByo">1</output></label>
+        <button id="tPlay" class="primary" type="button">Play warps</button>
+      </div>
+      <div class="cv">
+        <figure><canvas id="tCa" width="256" height="256" role="img" aria-label="Input matrix"></canvas><figcaption>Input A (row-major), block read coalesced</figcaption></figure>
+        <figure><canvas id="tCb" width="256" height="256" role="img" aria-label="Output matrix"></canvas><figcaption>Output B = A transposed, block lands at swapped position</figcaption></figure>
+      </div>
+      <div class="legend"><span style="--c:#2563eb">warp's global read cells</span><span style="--c:#0f7a45">warp's global write cells</span><span style="--c:#e9ebf0">rest of matrix (N=64)</span></div>
+      <h4 style="margin:6px 0 0;font-size:12px;color:var(--mute)">Lanes of this warp: colour = which 32-byte sector the lane's WRITE lands in (naive) or READ stage</h4>
+      <div class="chips" id="tChips"></div>
+      <div class="seglist" id="tAddr" aria-live="polite"></div>
+      <h4 style="margin:6px 0 2px;font-size:12px;color:var(--mute)">Shared-memory banks: the column read <code>tile[tx][ty]</code> (accesses per bank)</h4>
+      <div class="banks" id="tBanks"></div><div class="blabels" id="tBl"></div>
+      <div class="counters" id="tCnt" aria-live="polite"></div>
+      <table class="kv" id="tTab"></table>
+    </div>
+    <div class="side">
+      <h3>How the transpose moves data</h3>
+      <p><b>Naive:</b> each lane reads <code>A[row][col]</code> (consecutive lanes, consecutive addresses: coalesced) but writes <code>B[col][row]</code>: consecutive lanes are a whole row pitch (N*4 = 256 B) apart, so each lane hits a different sector and 28 of its 32 bytes are wasted.</p>
+      <p><b>Tiled:</b> the block reads a T&times;T tile coalesced into <code>tile[ty][tx]</code>, waits at <code>__syncthreads()</code>, then each thread reads <code>tile[tx][ty]</code> (the transposed element) and writes to <code>B[bx*T+ty][by*T+tx]</code>: consecutive lanes again write consecutive addresses.</p>
+      <p><b>The catch:</b> reading a tile column means lanes step by the tile pitch P words. With P=32 every lane maps to bank 0: a 32-way conflict (32 passes through the banks). Padding P=T+1 shifts each row by one bank, giving 1 pass.</p>
+      <div class="notice"><b>What to notice.</b> Switch Kernel from naive to tiled: write sectors per warp fall from 32 to 4 (T=32). Then set Padding to 0: global traffic stays perfect but shared wavefronts jump to 32. Try T=8 or 16: a warp spans several tile rows, so conflicts depend on P in a different way (P=T+1 is not always conflict-free; the table shows the exact answer).</div>
+      <div class="caveat"><b>Real-hardware caveat.</b> Sector size, bank layout and warp width are real. Newer GPUs coalesce through L1 with the same 32 B sector granularity; a 128 B line is four sectors. Which warp touches DRAM first, and cache hits across warps, vary, so counts here are per-warp sector requests, not measured DRAM bytes. Matrix N=64 and base addresses are illustrative.</div>
+    </div>
+  </div>
+</section>
+</main>
+<script>
+(function(root){
+'use strict';
+var SECT=32, BANKS=32, ELEM=4;
+var BASE_A=0x10000000, BASE_B=0x20000000;
+
+/* ---------- pure calculation functions ---------- */
+function runSectors(a0,bytes){ if(bytes<=0) return 0; return Math.floor((a0+bytes-1)/SECT)-Math.floor(a0/SECT)+1; }
+function sectorSet(addrs,w){ var s={},i,a; w=w||ELEM; for(i=0;i<addrs.length;i++){ for(a=Math.floor(addrs[i]/SECT);a<=Math.floor((addrs[i]+w-1)/SECT);a++) s[a]=1; } return Object.keys(s).map(Number).sort(function(x,y){return x-y;}); }
+function bankStats(words){ /* words: 4-byte word indices of the 32 lanes */
+  var per=[],b,i,maxd=0,m=[];
+  for(b=0;b<BANKS;b++){ per.push({}); }
+  for(i=0;i<words.length;i++){ per[((words[i]%BANKS)+BANKS)%BANKS][words[i]]=1; }
+  var counts=per.map(function(o){ return Object.keys(o).length; });
+  counts.forEach(function(c){ if(c>maxd) maxd=c; });
+  return {counts:counts, wavefronts:Math.max(1,maxd)}; /* same word = broadcast, free */
+}
+function pointsOf(R,shape){ return shape==='box'?(2*R+1)*(2*R+1):4*R+1; }
+function stencilPlan(T,R,N,bx,by,shape){
+  var x0=bx*T,y0=by*T,x1=Math.min(N,x0+T),y1=Math.min(N,y0+T),r,steps=[[],[],[],[],[],[]],box=shape==='box';
+  function seg(step,kind,row,c0,c1){ c0=Math.max(0,c0); c1=Math.min(N,c1); if(row<0||row>=N||c1<=c0) return;
+    steps[step].push({kind:kind,row:row,c0:c0,c1:c1,addr:BASE_A+(row*N+c0)*ELEM,bytes:(c1-c0)*ELEM}); }
+  for(r=y0;r<y1;r++) seg(1,'interior',r,x0,x1);
+  var hx0=box?x0-R:x0, hx1=box?x1+R:x1;
+  for(r=y0-R;r<y0;r++) seg(2,'halo-tb',r,hx0,hx1);
+  for(r=y1;r<y1+R;r++) seg(2,'halo-tb',r,hx0,hx1);
+  for(r=y0;r<y1;r++){ seg(3,'halo-lr',r,x0-R,x0); seg(3,'halo-lr',r,x1,x1+R); }
+  for(r=y0;r<y1;r++){ steps[5].push({kind:'write',row:r,c0:x0,c1:x1,addr:BASE_B+(r*N+x0)*ELEM,bytes:(x1-x0)*ELEM}); }
+  return steps;
+}
+function planStats(steps,upTo){ /* cumulative load stats through step 'upTo' (loads only: steps 1..3) */
+  var req=0,useful=0,uniq={},s,i,a,sg,wreq=0,wuse=0;
+  for(s=1;s<=Math.min(upTo,5);s++){ for(i=0;i<steps[s].length;i++){ sg=steps[s][i];
+    if(s<=3){ req+=runSectors(sg.addr,sg.bytes); useful+=sg.bytes;
+      for(a=Math.floor(sg.addr/SECT);a<=Math.floor((sg.addr+sg.bytes-1)/SECT);a++) uniq[a]=1; }
+    else if(s===5){ wreq+=runSectors(sg.addr,sg.bytes); wuse+=sg.bytes; } } }
+  return {requests:req,unique:Object.keys(uniq).length,usefulBytes:useful,fetchedBytes:req*SECT,
+    eff:req?useful/(req*SECT):1,writeSectors:wreq,writeUseful:wuse};
+}
+function stencilTotals(T,R,shape){
+  var pts=pointsOf(R,shape),W=T+2*R,loaded=shape==='box'?W*W:T*T+4*R*T;
+  return {points:pts,naiveReads:T*T*pts,tiledLoads:loaded,reuse:T*T*pts/loaded,haloOverhead:loaded/(T*T),
+    sharedBytes:(shape==='box'?W*W:W*W)*ELEM,sharedPitch:W};
+}
+function stencilBank(T,R,shape){ /* worst wavefronts over the neighbour offsets for warp 0 */
+  var W=T+2*R,worst=1,worstOff=[0,0],offs=[[0,0]],d,dx,dy,l,words;
+  for(d=1;d<=R;d++){ offs.push([d,0],[-d,0],[0,d],[0,-d]); }
+  if(shape==='box'){ for(dy=-R;dy<=R;dy++)for(dx=-R;dx<=R;dx++) offs.push([dx,dy]); }
+  offs.forEach(function(o){ words=[]; for(l=0;l<32;l++){ var tx=l%T,ty=Math.floor(l/T); words.push((ty+R+o[1])*W+(tx+R+o[0])); }
+    var w=bankStats(words).wavefronts; if(w>worst){ worst=w; worstOff=o; } });
+  return {worst:worst,offset:worstOff,pitch:W};
+}
+function transposeWarp(T,N,bx,by,warp,mode,pad){
+  var P=T+pad,lanes=[],l,id,tx,ty,rd=[],wr=[],sw=[],sr=[],wrCell=[],rdCell=[];
+  for(l=0;l<32;l++){ id=warp*32+l; if(id>=T*T) break; tx=id%T; ty=Math.floor(id/T);
+    var row=by*T+ty,col=bx*T+tx; rd.push(BASE_A+(row*N+col)*ELEM); rdCell.push([col,row]);
+    var wrow,wcol; if(mode==='naive'){ wrow=bx*T+tx; wcol=by*T+ty; } else { wrow=bx*T+ty; wcol=by*T+tx; }
+    wr.push(BASE_B+(wrow*N+wcol)*ELEM); wrCell.push([wcol,wrow]);
+    sw.push(ty*P+tx); sr.push(tx*P+ty); lanes.push({id:id,tx:tx,ty:ty}); }
+  var sSw=mode==='tiled'?bankStats(sw):null,sSr=mode==='tiled'?bankStats(sr):null;
+  var rs=sectorSet(rd),ws=sectorSet(wr);
+  return {lanes:lanes,readAddr:rd,writeAddr:wr,readCells:rdCell,writeCells:wrCell,readSectors:rs.length,writeSectors:ws.length,
+    writeSectorIds:wr.map(function(a){return Math.floor(a/SECT);}),readSectorIds:rd.map(function(a){return Math.floor(a/SECT);}),
+    sharedWriteWf:sSw?sSw.wavefronts:0,sharedReadWf:sSr?sSr.wavefronts:0,readBanks:sSr?sSr.counts:null,
+    usefulBytes:lanes.length*ELEM,readFetched:rs.length*SECT,writeFetched:ws.length*SECT};
+}
+function padSweep(T,N,pads){ return pads.map(function(p){ var r=transposeWarp(T,N,0,0,0,'tiled',p); return {pad:p,pitch:T+p,readWf:r.sharedReadWf,writeWf:r.sharedWriteWf}; }); }
+function blockTotals(T,N,mode,pad){ /* sum over all warps of one block */
+  var nw=Math.ceil(T*T/32),w,t={readSec:0,writeSec:0,readWf:0,writeWf:0,fetchedW:0,useful:0};
+  for(w=0;w<nw;w++){ var r=transposeWarp(T,N,0,0,w,mode,pad); t.readSec+=r.readSectors; t.writeSec+=r.writeSectors;
+    t.readWf+=r.sharedReadWf; t.writeWf+=r.sharedWriteWf; t.fetchedW+=r.writeFetched; t.useful+=r.usefulBytes; }
+  t.writeEff=t.useful/t.fetchedW; t.warps=nw; return t;
+}
+var api={runSectors:runSectors,sectorSet:sectorSet,bankStats:bankStats,pointsOf:pointsOf,stencilPlan:stencilPlan,planStats:planStats,
+  stencilTotals:stencilTotals,stencilBank:stencilBank,transposeWarp:transposeWarp,padSweep:padSweep,blockTotals:blockTotals,BASE_A:BASE_A,BASE_B:BASE_B};
+root.__calc=api;
+if(typeof module!=='undefined'&&module.exports) module.exports=api;
+
+/* ---------- DOM code ---------- */
+function init(){
+  var N=64,$=function(i){return document.getElementById(i);};
+  var hex=function(a){return '0x'+a.toString(16).toUpperCase();};
+  var pct=function(x){return (100*x).toFixed(0)+'%';};
+  function cnt(el,items){ el.innerHTML=items.map(function(c){return '<div class="cnt '+(c[2]||'')+'"><div class="v">'+c[0]+'</div><div class="k">'+c[1]+'</div></div>';}).join(''); }
+  /* ---- stencil ---- */
+  var STEPS=[
+   ['Step 0: global layout','The matrix is stored row-major: row r starts at base + r*256 bytes. A tile is NOT contiguous in memory: each of its T rows is a separate short run, one row pitch (256 B) apart. The halo adds R more rows above/below and R more columns left/right.'],
+   ['Step 1: load tile interior','Each tile row is T consecutive floats (a warp of 32 lanes covers 32/T rows when T<32, one row when T=32). Starting address is sector-aligned, so every fetched byte is used. This is the coalesced case.'],
+   ['Step 2: load top and bottom halo rows','R extra rows above and below. They are full tile-width rows, so they are still efficient (for the box shape they are widened by R on each side, adding corners).'],
+   ['Step 3: load left and right halo columns','Only R floats per row sit left and right of the tile. Each is 4R bytes inside one 32-byte sector: the rest of the sector is fetched and wasted (unless a neighbouring tile reuses it from L2). This is why halo columns are the expensive part.'],
+   ['Step 4: __syncthreads, then compute','Now the whole (T+2R) wide tile is in shared memory. Every output reads its 4R+1 (or (2R+1)^2) neighbours from shared memory, not global. Each loaded value is reused many times.'],
+   ['Step 5: write the output tile','Each output row is T consecutive floats (a warp covers 32/T rows when T<32): aligned, full sectors, nothing wasted. Only interior cells are written; halo cells belong to other blocks.']];
+  var step=0,sbar=$('sSteps');
+  STEPS.forEach(function(s,i){ var b=document.createElement('button'); b.type='button'; b.textContent=i; b.title=s[0]; b.setAttribute('aria-label',s[0]);
+    b.addEventListener('click',function(){step=i;drawS();}); sbar.appendChild(b); });
+  var sT=$('sT'),sR=$('sR'),sBx=$('sBx'),sBy=$('sBy'),sShape=$('sShape');
+  function drawS(){
+    var T=+sT.value,R=+sR.value,shape=sShape.value,nb=N/T;
+    sBx.max=sBy.max=nb-1; if(+sBx.value>nb-1)sBx.value=nb-1; if(+sBy.value>nb-1)sBy.value=nb-1;
+    var bx=+sBx.value,by=+sBy.value; $('sRo').textContent=R; $('sBxo').textContent=bx; $('sByo').textContent=by;
+    var plan=stencilPlan(T,R,N,bx,by,shape),st=planStats(plan,step),tot=stencilTotals(T,R,shape);
+    Array.prototype.forEach.call(sbar.children,function(b,i){b.className=i===step?'on':'';});
+    $('sTitle').textContent=STEPS[step][0]; $('sText').textContent=STEPS[step][1];
+    var cv=$('sCv'),g=cv.getContext('2d'),c=cv.width/N,k,i;
+    g.fillStyle='#e9ebf0'; g.fillRect(0,0,cv.width,cv.height);
+    var col={interior:'#2563eb','halo-tb':'#e8730c','halo-lr':'#7c3aed',write:'#0f7a45'};
+    for(k=0;k<=5;k++){ if(k===0||k>step) continue; if(k===4) continue;
+      plan[k].forEach(function(s){ g.fillStyle=col[s.kind]; g.fillRect(s.c0*c,s.row*c,(s.c1-s.c0)*c,c); }); }
+    if(step===0||step===4){ g.fillStyle='rgba(37,99,235,.35)'; g.fillRect(bx*T*c,by*T*c,T*c,T*c); }
+    g.strokeStyle='rgba(0,0,0,.12)'; g.lineWidth=1; for(i=0;i<=N;i+=T){ g.beginPath(); g.moveTo(i*c,0); g.lineTo(i*c,cv.height); g.moveTo(0,i*c); g.lineTo(cv.width,i*c); g.stroke(); }
+    g.strokeStyle='#000'; g.lineWidth=2; g.strokeRect(bx*T*c,by*T*c,T*c,T*c);
+    var show=step===0?plan[1].slice(0,1):plan[step===4?5:step].slice(0,8),txt='';
+    if(step===0) txt='element(r,c) addr = '+hex(BASE_A)+' + (r*64 + c)*4\ntile row 0 starts at '+hex(plan[1][0].addr)+' ('+plan[1][0].bytes+' B)\nnext tile row is +256 B later: '+hex(plan[1][0].addr+256);
+    else if(step===4) txt='shared tile: '+(T+2*R)+' x '+(T+2*R)+' floats = '+tot.sharedBytes+' B, pitch '+tot.sharedPitch+' words\neach output: '+tot.points+' shared reads (0 extra global)';
+    else txt=show.map(function(s){ return s.kind.padEnd(9)+' row '+String(s.row).padStart(2)+' cols '+s.c0+'..'+(s.c1-1)+'  '+hex(s.addr)+'  '+s.bytes+' B  -> '+runSectors(s.addr,s.bytes)+' sector(s)'; }).join('\n')+(plan[step].length>8?'\n... '+(plan[step].length-8)+' more':'');
+    $('sSeg').textContent=txt;
+    cnt($('sCnt'),[[st.requests,'sector requests (loads)'],[st.unique,'unique sectors'],[st.usefulBytes+' B','useful bytes loaded','ok'],
+      [st.requests?pct(st.eff):'-','useful / fetched',st.eff<.7?'bad':'ok'],
+      [tot.tiledLoads,'floats loaded per tile (tiled)'],[tot.naiveReads,'global reads if naive'],
+      [tot.reuse.toFixed(1)+'x','reuse from shared','ok'],[st.writeSectors,'write sectors (step 5)']]);
+    var sb=stencilBank(T,R,shape);
+    $('sBank').innerHTML='<b>Shared-memory banks.</b> Tile pitch is '+sb.pitch+' words. Warp 0 reading neighbour offset ('+sb.offset[0]+','+sb.offset[1]+') takes '+sb.worst+' pass'+(sb.worst>1?'es (bank conflict: with small T a warp covers several tile rows and their pitch can alias banks)':' (conflict-free)')+'.';
+  }
+  [sT,sR,sBx,sBy,sShape].forEach(function(e){e.addEventListener('input',drawS);});
+  drawS();
+  /* ---- transpose ---- */
+  var tT=$('tT'),tMode=$('tMode'),tPad=$('tPad'),tW=$('tW'),tBx=$('tBx'),tBy=$('tBy'),timer=null;
+  function mat(cv,cells,color,bx,by,T){ var g=cv.getContext('2d'),c=cv.width/N; g.fillStyle='#e9ebf0'; g.fillRect(0,0,cv.width,cv.height);
+    g.fillStyle='rgba(0,0,0,.08)'; g.fillRect(bx*T*c,by*T*c,T*c,T*c);
+    g.fillStyle=color; cells.forEach(function(p){ g.fillRect(p[0]*c,p[1]*c,c,c); });
+    g.strokeStyle='rgba(0,0,0,.2)'; for(var i=0;i<=N;i+=T){ g.beginPath(); g.moveTo(i*c,0); g.lineTo(i*c,cv.height); g.moveTo(0,i*c); g.lineTo(cv.width,i*c); g.stroke(); }
+    g.strokeStyle='#000'; g.lineWidth=2; g.strokeRect(bx*T*c,by*T*c,T*c,T*c); g.lineWidth=1; }
+  function drawT(){
+    var T=+tT.value,mode=tMode.value,pad=+tPad.value,nb=N/T,nw=Math.ceil(T*T/32);
+    tW.max=nw-1; if(+tW.value>nw-1) tW.value=nw-1; tBx.max=tBy.max=nb-1; if(+tBx.value>nb-1)tBx.value=nb-1; if(+tBy.value>nb-1)tBy.value=nb-1;
+    var bx=+tBx.value,by=+tBy.value,w=+tW.value; $('tWo').textContent=w; $('tBxo').textContent=bx; $('tByo').textContent=by;
+    tPad.disabled=mode==='naive';
+    var r=transposeWarp(T,N,bx,by,w,mode,pad),tot=blockTotals(T,N,mode,pad);
+    mat($('tCa'),r.readCells,'#2563eb',bx,by,T); mat($('tCb'),r.writeCells,'#0f7a45',by,bx,T);
+    var ids=mode==='naive'?r.writeSectorIds:r.readSectorIds,chips='',first=ids[0];
+    r.lanes.forEach(function(l,i){ var hue=((ids[i]-first)*47%360+360)%360; chips+='<div class="chip" style="background:hsl('+hue+',55%,38%)">L'+(i)+'<small>s'+(ids[i]-first)+'</small></div>'; });
+    $('tChips').innerHTML=chips;
+    var L=r.lanes.length;
+    $('tAddr').textContent='lane0 read  '+hex(r.readAddr[0])+'  lane1 '+hex(r.readAddr[1]||0)+'  ... lane'+(L-1)+' '+hex(r.readAddr[L-1])+'  -> '+r.readSectors+' sector(s)\n'+
+      'lane0 write '+hex(r.writeAddr[0])+'  lane1 '+hex(r.writeAddr[1]||0)+'  ... lane'+(L-1)+' '+hex(r.writeAddr[L-1])+'  -> '+r.writeSectors+' sector(s)\n'+
+      'lane stride on write: '+((r.writeAddr[1]||0)-r.writeAddr[0])+' B   (read stride: '+((r.readAddr[1]||0)-r.readAddr[0])+' B)';
+    var bk='',bl='',b; for(b=0;b<32;b++){ var n=r.readBanks?r.readBanks[b]:0,h='';
+      for(var q=0;q<n;q++) h+='<i style="background:'+(n>1?'#c2410c':'#0f7a45')+'">'+(n>1?q+1:'')+'</i>';
+      bk+='<div class="bank'+(n>1?' hot':'')+'">'+h+'</div>'; bl+='<span>'+b+'</span>'; }
+    $('tBanks').innerHTML=mode==='tiled'?bk:'<div style="grid-column:1/-1;font-size:12px;color:#586174">(naive kernel uses no shared memory)</div>'; $('tBl').innerHTML=mode==='tiled'?bl:'';
+    var wEff=r.usefulBytes/r.writeFetched;
+    cnt($('tCnt'),[[r.readSectors,'read sectors (this warp)',r.readSectors<=r.usefulBytes/32+1?'ok':'bad'],
+      [r.writeSectors,'write sectors (this warp)',r.writeSectors<=r.usefulBytes/32+1?'ok':'bad'],
+      [pct(wEff),'write efficiency',wEff<.5?'bad':'ok'],
+      [mode==='tiled'?r.sharedReadWf+'x':'n/a','shared read passes',r.sharedReadWf>1?'bad':'ok'],
+      [mode==='tiled'?r.sharedWriteWf+'x':'n/a','shared write passes',r.sharedWriteWf>1?'bad':'ok'],
+      [tot.writeSec,'block write sectors ('+tot.warps+' warps)'],[tot.readWf+tot.writeWf,'block shared passes (ideal '+(mode==='tiled'?2*tot.warps:0)+')'],[T*T*4+' B','payload per block']]);
+    var rows=padSweep(T,N,[0,1,2,3]).map(function(x){ return '<tr><td>'+x.pad+'</td><td>'+x.pitch+'</td><td>'+x.writeWf+'</td><td>'+x.readWf+'</td></tr>'; }).join('');
+    $('tTab').innerHTML='<tr><th>pad</th><th>pitch P (words)</th><th>tile[ty][tx] write passes</th><th>tile[tx][ty] read passes</th></tr>'+rows;
+  }
+  [tT,tMode,tPad,tW,tBx,tBy].forEach(function(e){e.addEventListener('input',drawT);});
+  $('tPlay').addEventListener('click',function(){
+    if(timer){ clearInterval(timer); timer=null; this.textContent='Play warps'; return; }
+    var b=this; b.textContent='Pause';
+    timer=setInterval(function(){ var m=+tW.max+1; tW.value=(+tW.value+1)%m; drawT(); },600);
+  });
+  drawT();
+}
+if(typeof document!=='undefined'&&document.getElementById){
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
+}
+})(typeof window!=='undefined'?window:(typeof globalThis!=='undefined'?globalThis:this));
+</script>
+</body>
+</html>

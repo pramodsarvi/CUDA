@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CuTe layouts and swizzle - how it works on a real GPU</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#586174; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a45; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#c2410c; --bad-bg:#fde4d6;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:16px 24px 6px;max-width:1240px;margin:0 auto}
+header .back{font-size:13px}
+h1{margin:6px 0 0;font-size:24px}
+header p{margin:4px 0 0;color:var(--mute);max-width:900px}
+main{max-width:1240px;margin:0 auto;padding:6px 24px 30px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:16px 0;overflow:hidden}
+section>h2{margin:0;padding:12px 18px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,4fr);gap:0}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.vis{padding:14px 18px;min-width:0}
+.side{padding:14px 18px;border-left:1px solid var(--line);background:#fbfbfd}
+@media(max-width:900px){.side{border-left:0;border-top:1px solid var(--line)}}
+.side h3{margin:0 0 4px;font-size:16px}
+.side p{margin:6px 0;color:#2f3645;font-size:14px}
+.controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+select,button{font:inherit;font-size:14px;border:1px solid #c5ccd8;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--comp);outline-offset:2px}
+input[type=range]{min-width:150px}
+output{font:600 13px ui-monospace,Menlo,monospace;min-width:2.2em;display:inline-block}
+.counters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+@media(max-width:600px){.counters{grid-template-columns:repeat(2,1fr)}}
+.cnt{border-radius:10px;padding:7px 10px;background:var(--comp-bg)}
+.cnt.bad{background:var(--bad-bg)} .cnt.ok{background:var(--shared-bg)}
+.cnt .v{font-size:21px;font-weight:700}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:6px 0}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c);border:1px solid rgba(0,0,0,.2)}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+.def{font-size:13px;color:#2f3645;background:#f3f5fa;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0}
+.def b{color:var(--ink)}
+.notice,.caveat{border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px;border-left:4px solid}
+.notice{background:var(--shared-bg);border-color:var(--shared)}
+.caveat{background:var(--xfer-bg);border-color:var(--xfer);font-size:13px}
+/* lanes */
+.lanes{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px;margin:6px 0 10px}
+.lane{border:1px solid #cfd5e0;border-radius:5px;padding:2px 1px;text-align:center;font:10px/1.25 ui-monospace,Menlo,monospace;background:#fff;overflow:hidden}
+.lane b{display:block;font-size:11px}
+.lane .bk{display:block;border-radius:3px;color:#fff;font-weight:700;margin-top:1px}
+.lane.cur{outline:2px solid var(--ink)}
+/* bank rows */
+.phase{margin:6px 0}
+.phase h4{margin:0 0 2px;font-size:12px;color:var(--mute);font-weight:600}
+.banks{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px}
+.bank{display:flex;flex-direction:column;justify-content:flex-end;min-height:62px;border-radius:4px;background:#f1f2f5;border:1px solid #e0e3ea;padding:1px;gap:1px}
+.bank i{display:block;height:11px;border-radius:2px;font:8px/11px ui-monospace,monospace;text-align:center;color:#fff;font-style:normal;overflow:hidden}
+.bank.hot{border-color:var(--bad);background:var(--bad-bg)}
+.bank i.extra{outline:1px solid var(--bad)}
+.bank i.bc{background:var(--shared)!important}
+.blabels{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px;font:8px ui-monospace,monospace;text-align:center;color:var(--mute)}
+.addr{font:12px ui-monospace,Menlo,monospace;background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:8px 12px;margin:8px 0;overflow-x:auto;white-space:pre}
+/* tile */
+.tile{display:grid;gap:1px;margin:8px 0;max-width:640px}
+.tc{aspect-ratio:1;border-radius:2px;font:7px/1 ui-monospace,monospace;display:flex;align-items:center;justify-content:center;color:#fff;opacity:.38}
+.tc.pad{background:repeating-linear-gradient(45deg,#ddd,#ddd 2px,#bbb 2px,#bbb 4px)!important;opacity:1;color:#333}
+.tc.sel{opacity:1;outline:2px solid #000;z-index:1}
+.chart{display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid var(--line);margin:8px 0 2px}
+.chart div{flex:1;background:var(--comp);border-radius:2px 2px 0 0;min-width:3px;cursor:pointer}
+.chart div.bad{background:var(--bad)} .chart div.ok{background:var(--shared)} .chart div.sel{outline:2px solid #000}
+.cl{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+table.kv{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+table.kv th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);padding:5px 8px;border-bottom:2px solid var(--line)}
+table.kv td{padding:5px 8px;border-bottom:1px solid var(--line)}
+.sr{position:absolute;left:-9999px}
+</style>
+<style>
+textarea,input[type=text]{font:14px ui-monospace,Menlo,monospace;border:1px solid #c5ccd8;border-radius:8px;padding:5px 9px;width:230px;color:var(--ink);background:#fff}
+input.bad{border-color:var(--bad);background:var(--bad-bg)}
+.g2{display:grid;gap:2px;margin:8px 0;max-width:680px}
+.gc{border-radius:4px;color:#fff;text-align:center;font:600 11px/1.1 ui-monospace,monospace;padding:6px 0;min-width:0;overflow:hidden}
+.gc small{display:block;font-weight:400;font-size:8px;opacity:.85}
+.gc.dup{outline:3px solid #000}
+.mem{display:flex;flex-wrap:wrap;gap:1px;margin:6px 0;max-width:700px}
+.mc{width:20px;height:20px;border-radius:2px;background:#e8eaf0;font:8px/20px ui-monospace,monospace;text-align:center;color:#fff}
+.mc.hole{background:repeating-linear-gradient(45deg,#eee,#eee 3px,#ddd 3px,#ddd 6px);color:#999}
+.mc.dup{outline:2px solid #000}
+.mc.lb{margin-left:5px}
+.hist{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px;align-items:end;height:90px;border-bottom:1px solid var(--line);margin-top:8px}
+.hist div{background:var(--shared);border-radius:2px 2px 0 0;min-height:2px;color:#fff;font:9px ui-monospace,monospace;text-align:center}
+.hist div.hot{background:var(--bad)}
+.sgrid{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:1px;max-width:700px;margin:8px 0}
+.sc{aspect-ratio:1;border-radius:2px;font:7px/1 ui-monospace,monospace;color:#fff;display:flex;align-items:center;justify-content:center;opacity:.35}
+.sc.sel{opacity:1;outline:1px solid #000}
+.err{color:var(--bad);font-size:13px;min-height:18px}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">&larr; Back to index</a>
+  <h1>CuTe layouts: (shape):(stride), composition and swizzle</h1>
+  <p>A CuTe <b>layout</b> is just a function from a logical coordinate to a memory offset. This page shows that function as a grid, as a strip of real memory (4-byte words, 128-byte lines), and then shows how a <b>swizzle</b> rearranges the offsets so a 32-lane warp spreads over all 32 shared-memory banks.</p>
+  <div class="def"><b>Shape</b> = how many entries per mode (dimension). <b>Stride</b> = how far in memory one step in that mode moves, counted in elements. <b>Offset</b> = sum of coordinate x stride. <b>Bank</b> = one of 32 slices of shared memory, 4 bytes wide; bank = (byte address / 4) mod 32. <b>Warp</b> = 32 threads issuing together. Notation: nested parentheses mean a mode is itself split, e.g. <code>((2,2),(2,3)):((1,4),(2,8))</code>. Integer coordinates unroll <b>colexicographically</b> (leftmost mode varies fastest).</div>
+</header>
+<main>
+
+<section aria-labelledby="h1a">
+  <h2 id="h1a">1. Layout explorer: edit shape and stride</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Shape <input id="shape" type="text" value="(4,6)" aria-label="shape"></label>
+        <label>Stride <input id="stride" type="text" value="(1,4)" aria-label="stride"></label>
+        <label>Preset <select id="preset"></select></label>
+        <button id="coal" type="button">coalesce</button>
+      </div>
+      <div class="err" id="err1" role="status"></div>
+      <div class="legend"><span style="--c:hsl(210,60%,40%)">cell colour = bank (offset mod 32)</span><span style="--c:#ddd">hole: memory not addressed</span><span style="--c:#000">black outline: two coordinates hit the same offset</span></div>
+      <b style="font-size:12px">Logical grid (row = mode 0 unrolled, column = remaining modes); big number = offset</b>
+      <div id="grid" class="g2"></div>
+      <b style="font-size:12px">Memory strip: each box is one 4-byte word; a gap before a box starts a new 128-byte line</b>
+      <div id="mem" class="mem"></div>
+      <div class="counters" id="cnt1" aria-live="polite"></div>
+    </div>
+    <div class="side">
+      <h3>Reading it</h3>
+      <p>Layout <code id="lay">-</code> maps coordinate (i,j) to <code>i*s0 + j*s1</code> (for nested modes, each sub-coordinate gets its own stride).</p>
+      <p><b>Column-major</b> <code>(M,N):(1,M)</code>: neighbours down a column are adjacent words. <b>Row-major</b> <code>(M,N):(N,1)</code>: neighbours along a row are adjacent.</p>
+      <p>A <b>tiled</b> layout such as <code>((2,2),(2,3)):((1,4),(2,8))</code> keeps each 2x2 block contiguous (offsets 0..3 then next block), the shape tensor cores and <code>cp.async</code> like.</p>
+      <div class="notice"><b>What to notice:</b> a layout holds no data, only arithmetic. Try stride <code>(0,1)</code>: the broadcast layout, many coordinates share one offset (black outlines). Try <code>(1,8)</code> on shape (4,6): holes appear.</div>
+      <div class="caveat"><b>Real-hardware caveat:</b> 4-byte words, 32 banks and 128-byte lines are real. Offsets here are element offsets from an assumed base aligned to 128 B; a real kernel's base address and element size (2 B half, 16 B vector) change the byte numbers.</div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h2a">
+  <h2 id="h2a">2. Composition: A(B(i))</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>A <input id="ca" type="text" value="(4,6):(1,4)" aria-label="layout A"></label>
+        <label>B <input id="cb" type="text" value="(3,2):(2,8)" aria-label="layout B"></label>
+      </div>
+      <div class="err" id="err2" role="status"></div>
+      <div id="comp"></div>
+      <div class="counters" id="cnt2" aria-live="polite"></div>
+    </div>
+    <div class="side">
+      <h3>Step by step</h3>
+      <p>B takes a 1-D index <code>i</code> (unrolled colexicographically) to a number. A then treats that number as <i>its own</i> 1-D index, unrolls it over A's shape, and applies A's strides. Result: <code>R(i) = A(B(i))</code>.</p>
+      <p>This is how <code>logical_divide</code> and <code>local_tile</code> pick a CTA's tile out of a big tensor: B says which logical elements, A says where they live.</p>
+      <div class="notice"><b>What to notice:</b> with A = (4,6):(1,4) (column-major, so A(k)=k) composition just re-orders B's outputs. Change A to row-major (4,6):(6,1) and the same B now selects scattered memory.</div>
+      <div class="caveat"><b>Caveat:</b> real CuTe composition also simplifies the result into a new layout and requires divisibility conditions; this page evaluates the function pointwise and does not check them.</div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h3a">
+  <h2 id="h3a">3. Swizzle against 32 banks</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>B (bits) <select id="sb"><option>0</option><option>1</option><option>2</option><option>3</option><option selected>5</option></select></label>
+        <label>M (base bits) <select id="sm"><option selected>0</option><option>1</option><option>2</option><option>3</option></select></label>
+        <label>S (shift) <select id="ss"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option></select></label>
+        <label>Row length <select id="sw"><option value="32" selected>32 (stride 32)</option><option value="33">33 (padded)</option></select></label>
+        <label>Warp reads <select id="sdir"><option value="col" selected>one column (down rows)</option><option value="row">one row</option></select></label>
+        <label>Index <input id="sidx" type="range" min="0" max="31" value="0"><output id="sidxo">0</output></label>
+      </div>
+      <div class="addr" id="sform" aria-live="polite"></div>
+      <b style="font-size:12px">Tile of 32x32 floats; colour = bank holding that element after the swizzle; selected cells are what the 32 lanes read</b>
+      <div id="sgrid" class="sgrid"></div>
+      <b style="font-size:12px">Lanes per bank (height = lanes hitting that bank in one request)</b>
+      <div id="hist" class="hist"></div>
+      <div class="counters" id="cnt3" aria-live="polite"></div>
+    </div>
+    <div class="side">
+      <h3>What the swizzle does</h3>
+      <p><code>Swizzle&lt;B,M,S&gt;</code> XORs B bits of the offset with B other bits S positions higher: <code>off ^ ((off &amp; (mask&lt;&lt;(M+S))) &gt;&gt; S)</code>, where mask = 2^B - 1. It is a bijection, so nothing is lost; elements just move within their group.</p>
+      <p>Without it, a 32x32 float tile with row stride 32 puts all of a column in <b>one bank</b>: 32 lanes, 32 serial passes. With <code>Swizzle&lt;5,0,5&gt;</code> the column index is XORed with the row, so each row's element shifts to a different bank and a column read is conflict-free, <i>and</i> a row read stays conflict-free.</p>
+      <div class="notice"><b>What to notice:</b> set B=0 (no swizzle) and read a column: 32-way conflict. Choose B=5, M=0, S=5: 1 wavefront for both row and column reads. Padding (row length 33) also fixes columns but wastes 32 words per tile.</div>
+      <div class="caveat"><b>Real-hardware caveat:</b> 32 banks x 4 B and warp = 32 are real. CUTLASS's smem atoms swizzle in units of 16-byte vectors (so M is typically 3 for 2-byte elements, 4 for 1-byte) rather than single floats; this page uses 4-byte elements for clarity. Cycle cost per wavefront is not modelled.</div>
+    </div>
+  </div>
+</section>
+</main>
+<script>
+(function(){
+'use strict';
+/* ---------- pure functions ---------- */
+function parseTuple(s){
+  var p=0;s=s.replace(/\s+/g,'');
+  function node(){
+    if(s[p]==='('){p++;var a=[];
+      if(s[p]===')'){throw new Error('empty tuple');}
+      for(;;){a.push(node());if(s[p]===','){p++;continue;}if(s[p]===')'){p++;break;}throw new Error('expected , or ) at '+p);}
+      return a.length===1?a[0]:a;}
+    var m=/^-?\d+/.exec(s.slice(p));if(!m)throw new Error('expected integer at position '+p);
+    p+=m[0].length;var v=parseInt(m[0],10);if(!isFinite(v)||Math.abs(v)>1e9)throw new Error('number too large (max 1e9)');return v;}
+  var r=node();if(p!==s.length)throw new Error('unexpected text at '+p);return r;
+}
+function flat(t){return Array.isArray(t)?t.reduce(function(a,x){return a.concat(flat(x));},[]):[t];}
+function sameProfile(a,b){
+  if(Array.isArray(a)!==Array.isArray(b))return false;
+  if(!Array.isArray(a))return true;
+  return a.length===b.length&&a.every(function(x,i){return sameProfile(x,b[i]);});
+}
+function makeLayout(shape,stride){
+  var sh=typeof shape==='string'?parseTuple(shape):shape,st=typeof stride==='string'?parseTuple(stride):stride;
+  if(!sameProfile(sh,st))throw new Error('shape and stride must have the same nesting');
+  var fs=flat(sh);fs.forEach(function(x){if(x<1)throw new Error('shape entries must be >= 1');});
+  flat(st).forEach(function(x){if(x<0)throw new Error('strides must be >= 0 on this page');});
+  return {shape:sh,stride:st};
+}
+function parseLayout(str){
+  var i=str.indexOf(':');if(i<0)throw new Error('use shape:stride');
+  return makeLayout(str.slice(0,i),str.slice(i+1));
+}
+function size(t){return flat(t).reduce(function(a,b){return a*b;},1);}
+function modes(t){return Array.isArray(t)?t:[t];}
+/* colexicographic unroll of 1-D idx over a (possibly nested) shape, dot with stride */
+function evalIdx(shape,stride,idx){
+  var fs=flat(shape),ft=flat(stride),o=0;
+  for(var k=0;k<fs.length;k++){o+=(idx%fs[k])*ft[k];idx=Math.floor(idx/fs[k]);}
+  return o;
+}
+function evalLayout(L,idx){return evalIdx(L.shape,L.stride,idx);}
+function evalRC(L,r,c){
+  var m=modes(L.shape),s=modes(L.stride);
+  if(m.length===1)return evalIdx(m[0],s[0],c);
+  var o=evalIdx(m[0],s[0],r);
+  var rs=m.slice(1),ss=s.slice(1);
+  return o+evalIdx(rs.length===1?rs[0]:rs,ss.length===1?ss[0]:ss,c);
+}
+function gridDims(L){var m=modes(L.shape);return m.length===1?{rows:1,cols:size(m[0])}:{rows:size(m[0]),cols:size(m.slice(1))};}
+function offsets(L){var n=size(L.shape),a=[];for(var i=0;i<n;i++)a.push(evalLayout(L,i));return a;}
+function analyzeLayout(L){
+  var o=offsets(L),seen={},dups=0,mx=0;
+  o.forEach(function(v){if(seen[v])dups++;seen[v]=1;if(v>mx)mx=v;});
+  var cosize=Math.max.apply(null,o)+1,uniq=Object.keys(seen).length;
+  return {size:o.length,cosize:cosize,unique:uniq,injective:dups===0,dense:dups===0&&uniq===cosize,
+    lines:Object.keys(seen).reduce(function(a,k){a[Math.floor(k/32)]=1;return a;},{})};
+}
+function coalesce(L){
+  var fs=flat(L.shape),ft=flat(L.stride),S=[],D=[];
+  for(var i=0;i<fs.length;i++){if(fs[i]===1)continue;
+    if(S.length&&D[D.length-1]*S[S.length-1]===ft[i]){S[S.length-1]*=fs[i];}else{S.push(fs[i]);D.push(ft[i]);}}
+  if(!S.length)return makeLayout(1,0);
+  return S.length===1?makeLayout(S[0],D[0]):makeLayout(S,D);
+}
+function fmt(t){return Array.isArray(t)?'('+t.map(fmt).join(',')+')':String(t);}
+function fmtLayout(L){return fmt(L.shape)+':'+fmt(L.stride);}
+function compose(A,B){
+  var n=size(B.shape),rows=[];
+  for(var i=0;i<n;i++){var b=evalLayout(B,i);var ok=b<size(A.shape);rows.push({i:i,b:b,r:ok?evalIdx(A.shape,A.stride,b):null,inRange:ok});}
+  return rows;
+}
+/* Swizzle<B,M,S> on an element offset (S may be negative like CuTe) */
+function swizzle(off,B,M,S){
+  if(B===0)return off;
+  var mask=(1<<B)-1,yyy=mask<<(M+Math.max(0,S));
+  return S>=0?(off^((off&yyy)>>S)):(off^((off&yyy)<<(-S)));
+}
+function bankOf(off){return ((off%32)+32)%32;}
+function bankHistogram(offs){var h=new Array(32).fill(0);offs.forEach(function(o){h[bankOf(o)]++;});return h;}
+/* distinct words per bank: same word = broadcast, not a conflict */
+function wavefronts(offs){var m={};offs.forEach(function(o){var b=bankOf(o);(m[b]=m[b]||{})[o]=1;});
+  return Math.max.apply(null,Object.keys(m).map(function(b){return Object.keys(m[b]).length;}));}
+function isBijection(B,M,S,n){var s={};for(var i=0;i<n;i++){var v=swizzle(i,B,M,S);if(v<0||v>=n||s[v])return false;s[v]=1;}return true;}
+/* 32x32 tile, row length W (elements); returns swizzled offsets of the 32 lanes */
+function tileAccess(W,dir,idx,B,M,S){
+  var offs=[];
+  for(var l=0;l<32;l++){var r=dir==='col'?l:idx,c=dir==='col'?idx:l;offs.push(swizzle(r*W+c,B,M,S));}
+  return offs;
+}
+var api={parseTuple:parseTuple,parseLayout:parseLayout,makeLayout:makeLayout,evalLayout:evalLayout,evalRC:evalRC,gridDims:gridDims,
+  offsets:offsets,analyzeLayout:analyzeLayout,coalesce:coalesce,compose:compose,fmtLayout:fmtLayout,size:size,
+  swizzle:swizzle,bankOf:bankOf,bankHistogram:bankHistogram,wavefronts:wavefronts,isBijection:isBijection,tileAccess:tileAccess};
+if(typeof window!=='undefined')window.__calc=api;
+if(typeof globalThis!=='undefined')globalThis.__calc=api;
+if(typeof module!=='undefined'&&module.exports)module.exports=api;
+
+/* ---------- DOM ---------- */
+function init(){
+  function $(i){return document.getElementById(i);}
+  function hue(b){return 'hsl('+Math.round(b*360/32)+',60%,38%)';}
+  function cnt(el,items){el.innerHTML=items.map(function(x){return '<div class="cnt '+(x[2]||'')+'"><div class="v">'+x[1]+'</div><div class="k">'+x[0]+'</div></div>';}).join('');}
+  var PRESETS=[['Column-major 4x6','(4,6)','(1,4)'],['Row-major 4x6','(4,6)','(6,1)'],['Tiled 2x2 blocks (4x6)','((2,2),(2,3))','((1,4),(2,8))'],
+    ['Padded rows (4x6, ld=8)','(4,6)','(1,8)'],['Broadcast rows','(4,6)','(0,1)'],['Row-major 8x8','(8,8)','(8,1)'],['Strided 1-D','(8)','(4)']];
+  var ps=$('preset');PRESETS.forEach(function(p,i){var o=document.createElement('option');o.value=i;o.textContent=p[0];ps.appendChild(o);});
+  function upd1(){
+    var L;try{L=makeLayout($('shape').value,$('stride').value);$('err1').textContent='';$('shape').className=$('stride').className='';}
+    catch(e){$('err1').textContent='Error: '+e.message;$('shape').className=$('stride').className='bad';return;}
+    if(size(L.shape)>256){$('err1').textContent='Too large to draw (max 256 elements).';return;}
+    var d=gridDims(L),a=analyzeLayout(L),cnt0={};
+    offsets(L).forEach(function(o){cnt0[o]=(cnt0[o]||0)+1;});
+    var g=$('grid');g.style.gridTemplateColumns='repeat('+d.cols+',minmax(0,1fr))';g.innerHTML='';
+    for(var r=0;r<d.rows;r++)for(var c=0;c<d.cols;c++){var o=evalRC(L,r,c),e=document.createElement('div');
+      e.className='gc'+(cnt0[o]>1?' dup':'');e.style.background=hue(bankOf(o));
+      e.innerHTML=o+'<small>('+r+','+c+') b'+bankOf(o)+'</small>';g.appendChild(e);}
+    var m=$('mem');m.innerHTML='';
+    for(var k=0;k<a.cosize&&k<512;k++){var x=document.createElement('div');
+      x.className='mc'+(cnt0[k]?'':' hole')+(cnt0[k]>1?' dup':'')+(k%32===0&&k?' lb':'');
+      if(cnt0[k])x.style.background=hue(bankOf(k));x.textContent=k;x.title='word '+k+', byte '+(k*4)+', bank '+bankOf(k);m.appendChild(x);}
+    $('lay').textContent=fmtLayout(L);
+    cnt($('cnt1'),[['elements',a.size],['span (cosize) words',a.cosize,a.dense?'ok':''],['128-B lines touched',Object.keys(a.lines).length],
+      ['injective',a.injective?'yes':'no ('+(a.size-a.unique)+' aliased)',a.injective?'ok':'bad'],['bytes spanned (4 B)',a.cosize*4]]);
+  }
+  ['shape','stride'].forEach(function(i){$(i).addEventListener('input',upd1);});
+  ps.addEventListener('input',function(){var p=PRESETS[+ps.value];$('shape').value=p[1];$('stride').value=p[2];upd1();});
+  $('coal').addEventListener('click',function(){try{var L=coalesce(makeLayout($('shape').value,$('stride').value));
+    $('shape').value=fmt0(L.shape);$('stride').value=fmt0(L.stride);upd1();}catch(e){}});
+  function fmt0(t){return Array.isArray(t)?'('+t.map(fmt0).join(',')+')':'('+t+')'.replace(/^\((.*)\)$/,'$1');}
+  function upd2(){
+    var A,B;try{A=parseLayout($('ca').value);B=parseLayout($('cb').value);$('err2').textContent='';}
+    catch(e){$('err2').textContent='Error: '+e.message;return;}
+    if(size(B.shape)>4096){$('err2').textContent='B too large (max 4096 elements).';return;}
+    var rows=compose(A,B),oob=rows.filter(function(r){return !r.inRange;}).length;
+    var h='<table class="kv"><tr><th>i</th><th>B(i)</th><th>A(B(i))</th><th>offset on a 128-B line</th></tr>';
+    rows.slice(0,48).forEach(function(r){h+='<tr><td>'+r.i+'</td><td'+(r.inRange?'':' style="color:var(--bad)"')+'>'+r.b+'</td><td><b>'+(r.inRange?r.r:'out of range')+'</b></td><td>'+(r.inRange?'line '+Math.floor(r.r/32)+', word '+(r.r%32)+', bank '+bankOf(r.r):'-')+'</td></tr>';});
+    $('comp').innerHTML=h+'</table>';
+    cnt($('cnt2'),[['size of B',rows.length],['B outputs outside A',oob,oob?'bad':'ok'],['lines touched',Object.keys(rows.reduce(function(a,r){if(r.inRange)a[Math.floor(r.r/32)]=1;return a;},{})).length]]);
+  }
+  ['ca','cb'].forEach(function(i){$(i).addEventListener('input',upd2);});
+  function upd3(){
+    var B=+$('sb').value,M=+$('sm').value,S=+$('ss').value,W=+$('sw').value,dir=$('sdir').value,idx=+$('sidx').value;
+    $('sidxo').textContent=idx;
+    var offs=tileAccess(W,dir,idx,B,M,S),h=bankHistogram(offs),wf=wavefronts(offs),bij=isBijection(B,M,S,1024);
+    $('sform').textContent='Swizzle<'+B+','+M+','+S+'>(off) = off ^ ((off & '+(B?((((1<<B)-1)<<(M+S))>>>0):0)+') >> '+S+')\nlane 0..3 words: '+offs.slice(0,4).join(', ')+'  -> banks '+offs.slice(0,4).map(bankOf).join(', ')+'  (byte addr = word*4)';
+    var g=$('sgrid');g.innerHTML='';var sel={};offs.forEach(function(o){sel[o]=1;});
+    for(var r=0;r<32;r++)for(var c=0;c<32;c++){var raw=r*W+c,o=swizzle(raw,B,M,S),e=document.createElement('div');
+      e.className='sc'+(sel[o]?' sel':'');e.style.background=hue(bankOf(o));e.textContent=bankOf(o);g.appendChild(e);}
+    var hs=$('hist');hs.innerHTML='';
+    h.forEach(function(v,b){var e=document.createElement('div');e.style.height=Math.max(2,v*88/32)+'px';e.className=v>1?'hot':'';e.textContent=v||'';e.title='bank '+b+': '+v+' lanes';hs.appendChild(e);});
+    cnt($('cnt3'),[['wavefronts (passes)',wf,wf===1?'ok':'bad'],['conflict degree',wf+'-way',wf===1?'ok':'bad'],['banks used',h.filter(Boolean).length+'/32'],
+      ['effective bandwidth',Math.round(100/wf)+'%',wf===1?'ok':'bad'],['swizzle is bijection',bij?'yes':'no',bij?'ok':'bad']]);
+  }
+  ['sb','sm','ss','sw','sdir','sidx'].forEach(function(i){$(i).addEventListener('input',upd3);});
+  upd1();upd2();upd3();
+}
+if(typeof document!=='undefined'&&document.getElementById){
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+}
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tensor-core fragments: who holds what in mma.sync m16n8k16</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#596275; --line:#e3e6ec;
+  --xfer:#e8730c; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f9d58; --shared-bg:#e4f6ec;
+  --src:#8b5cf6; --src-bg:#f0e9ff;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{padding:14px 24px 6px}
+header a{color:var(--comp);font-size:13px;text-decoration:none}
+header a:hover,header a:focus{text-decoration:underline}
+h1{margin:4px 0 0;font-size:22px}
+header p{margin:2px 0 0;color:var(--mute);max-width:900px}
+.layout{display:grid;grid-template-columns:minmax(0,7fr) minmax(300px,5fr);gap:16px;padding:8px 24px 24px}
+@media(max-width:980px){.layout{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.panel h2{margin:0;padding:10px 14px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.body{padding:12px 14px}
+.controls{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+select,button{font:inherit;border:1px solid #b9c0cd;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,.cell:focus-visible{outline:3px solid #f59e0b;outline-offset:1px}
+input[type=range]{min-width:120px}
+.mats{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
+.mat h3{margin:0 0 4px;font-size:13px}
+.grid{display:grid;gap:2px}
+.axis{font:10px ui-monospace,Menlo,monospace;color:var(--mute);text-align:center;display:flex;align-items:center;justify-content:center}
+.cell{border:1px solid rgba(0,0,0,.18);border-radius:4px;font:10px/1.1 ui-monospace,Menlo,monospace;text-align:center;padding:0;height:30px;min-width:30px;color:#111;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.cell small{font-size:9px;opacity:.75}
+.cell.dim{opacity:.28}
+.cell.sel{outline:3px solid var(--ink);outline-offset:-1px;font-weight:700}
+.cell.src{box-shadow:inset 0 0 0 3px var(--src)}
+.lanes{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;margin-top:6px}
+.lane{padding:3px 0;font:11px ui-monospace,Menlo,monospace;border-radius:5px;border:1px solid rgba(0,0,0,.2);color:#111}
+.lane.sel{outline:3px solid var(--ink);outline-offset:-1px;font-weight:700}
+.regs{display:grid;grid-template-columns:auto repeat(4,1fr);gap:3px;font:12px ui-monospace,Menlo,monospace;margin-top:8px}
+.regs div{border:1px solid var(--line);border-radius:5px;padding:3px 6px;background:#fbfbfd}
+.regs .h{background:#eef0f5;font-weight:700}
+.regs .hit{background:var(--comp-bg);border-color:var(--comp)}
+.counters{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:12px 14px}
+.cnt{border-radius:10px;padding:8px 12px;background:var(--comp-bg)}
+.cnt.x{background:var(--xfer-bg)} .cnt.m{background:var(--shared-bg)}
+.cnt .v{font-size:21px;font-weight:700}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.banks{display:grid;grid-template-columns:repeat(32,1fr);gap:2px;margin-top:6px}
+.bank{height:34px;border:1px solid #cfd5e0;border-radius:3px;font:9px ui-monospace,Menlo,monospace;text-align:center;background:#fff;color:#111;display:flex;align-items:center;justify-content:center}
+.bank.h1{background:var(--shared-bg);border-color:var(--shared)}
+.bank.h2{background:#fecaca;border-color:#dc2626;font-weight:700}
+.smem{font:11px ui-monospace,Menlo,monospace;overflow:auto}
+.smem table{border-collapse:collapse}
+.smem td{border:1px solid #cfd5e0;padding:1px 4px;text-align:center;min-width:34px}
+.smem td.on{background:var(--src-bg);border-color:var(--src);font-weight:700}
+.smem th{font-weight:400;color:var(--mute);padding:1px 4px}
+.explain h3{margin:0 0 4px;font-size:17px}
+.explain p{margin:6px 0;color:#2f3645}
+.steps{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.legend{font-size:12px;color:var(--mute);display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c)}
+.callout{border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px;border-left:4px solid}
+.callout.tip{background:var(--shared-bg);border-color:var(--shared)}
+.callout.warn{background:var(--xfer-bg);border-color:var(--xfer)}
+.callout ul{margin:4px 0 0;padding-left:18px}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+dl{margin:0;font-size:13.5px} dt{font-weight:700;margin-top:6px} dd{margin:0;color:#2f3645}
+.info{font:13px/1.6 ui-monospace,Menlo,monospace;background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:8px 12px;margin-top:10px;min-height:5.5em;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header>
+  <a href="index.html">&larr; Back to the visual index</a>
+  <h1>Tensor-core fragments: who holds what in <code>mma.sync.m16n8k16</code></h1>
+  <p>One instruction, 32 threads (a <b>warp</b>), one 16x8 output tile. Nobody owns a whole row: every <b>lane</b> (thread number 0-31 inside the warp) holds a few scattered elements in its <b>registers</b> (the fastest per-thread storage). Click any element to see exactly which lane and register holds it.</p>
+</header>
+
+<div class="layout">
+<div>
+  <section class="panel" aria-label="Fragment map">
+    <h2>1. Fragment map: element &harr; lane / register</h2>
+    <div class="controls">
+      <label>Operand
+        <select id="op"><option value="A">A (16x16, FP16)</option><option value="B">B (16x8, FP16)</option><option value="C">C / D (16x8, FP32)</option><option value="ALL">All three</option></select>
+      </label>
+      <label>Colour by
+        <select id="colorBy"><option value="lane">lane</option><option value="reg">register</option><option value="g">group g = lane/4</option></select>
+      </label>
+      <label>Memory layout
+        <select id="layout"><option value="row">A row-major, B col-major (.row.col)</option><option value="swap">A col-major, B row-major (needs ldmatrix.trans or scalar loads for .row.col)</option></select>
+      </label>
+    </div>
+    <div class="body">
+      <div class="mats" id="mats"></div>
+      <div class="legend" id="legend"></div>
+      <h3 style="font-size:13px;margin:12px 0 2px">Warp lanes (click a lane to see all its elements)</h3>
+      <div class="lanes" id="lanes"></div>
+      <div class="regs" id="regs"></div>
+      <div class="info" id="info" aria-live="polite">Click an element in a matrix.</div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="ldmatrix">
+    <h2>2. <code>ldmatrix.x4</code>: shared memory &rarr; A fragment</h2>
+    <div class="controls">
+      <label>Row stride in smem
+        <select id="stride"><option value="plain">32 B (tight, 16 halves)</option><option value="pad">48 B (padded +8 halves)</option><option value="swz">32 B + XOR swizzle</option></select>
+      </label>
+      <label>Phase
+        <input type="range" id="phase" min="0" max="3" value="0" aria-label="ldmatrix phase">
+        <span id="phaseTxt">0</span>
+      </label>
+      <button id="play" class="primary">Play phases</button>
+    </div>
+    <div class="body">
+      <p class="mute" style="margin:0 0 6px;color:var(--mute);font-size:13px"><b>Shared memory</b> is on-chip scratchpad split into <b>32 banks</b>, each 4 bytes wide; a bank serves one 4-byte word per cycle, so two lanes hitting the same bank (different words) are a <b>bank conflict</b> and take extra passes. Each <code>ldmatrix</code> phase reads 8 rows x 16 B = 128 B = all 32 banks, if the rows are spread out.</p>
+      <div class="smem" id="smem"></div>
+      <h3 style="font-size:13px;margin:12px 0 2px">The 32 banks during this phase (number = how many of the 8 row-reads hit that bank)</h3>
+      <div class="banks" id="banks"></div>
+      <div class="info" id="ldinfo" aria-live="polite"></div>
+    </div>
+    <div class="counters">
+      <div class="cnt m"><div class="v" id="cWave">-</div><div class="k">smem wavefronts (4 ideal)</div></div>
+      <div class="cnt x"><div class="v" id="cConf">-</div><div class="k">extra conflict passes</div></div>
+      <div class="cnt"><div class="v" id="cUtil">-</div><div class="k">smem bandwidth used</div></div>
+    </div>
+  </section>
+</div>
+
+<aside>
+  <section class="panel explain" aria-label="Step by step">
+    <h2>Step by step</h2>
+    <div class="body">
+      <div class="steps"><button id="prev">&larr; Prev</button><button id="next" class="primary">Next &rarr;</button><span id="stepNo" class="mute" style="color:var(--mute)"></span></div>
+      <h3 id="stepTitle"></h3>
+      <div id="stepText"></div>
+    </div>
+  </section>
+  <section class="panel" aria-label="Live counters">
+    <h2>Live counters</h2>
+    <div class="counters" style="grid-template-columns:repeat(2,1fr)">
+      <div class="cnt"><div class="v" id="kEl">-</div><div class="k">elements in tile</div></div>
+      <div class="cnt"><div class="v" id="kPer">-</div><div class="k">elements per lane</div></div>
+      <div class="cnt m"><div class="v" id="kReg">-</div><div class="k">32-bit regs per lane</div></div>
+      <div class="cnt x"><div class="v" id="kBytes">-</div><div class="k">register-file bytes (warp)</div></div>
+      <div class="cnt"><div class="v" id="kFma">2048</div><div class="k">FMAs per instruction</div></div>
+      <div class="cnt m"><div class="v" id="kPair">-</div><div class="k">pair = one 32-bit load?</div></div>
+    </div>
+  </section>
+  <section class="panel" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="body">
+      <div class="callout tip"><b>What to notice</b>
+        <ul>
+          <li>Lane = 4g + t. Group <code>g</code> (0-7) picks the <em>row</em> (A, C) or <em>column</em> (B); <code>t</code> (0-3) picks a <em>pair</em> of neighbours.</li>
+          <li>Every 32-bit register holds <em>two adjacent</em> FP16 values (or one FP32 for C/D), which is why layout matters for loading.</li>
+          <li>A's four registers cover the four 8x8 quadrants: exactly the four matrices <code>ldmatrix.x4</code> delivers.</li>
+          <li>With a tight 32 B row stride, rows i and i+4 start on the same banks: a 2-way conflict. Padding or swizzling removes it.</li>
+        </ul>
+      </div>
+      <dl>
+        <dt>Warp</dt><dd>32 threads that execute one instruction together.</dd>
+        <dt>Fragment</dt><dd>The slice of a matrix tile one lane holds in registers.</dd>
+        <dt>mma.sync</dt><dd>Warp-wide matrix multiply-accumulate: D = A x B + C.</dd>
+        <dt>ldmatrix</dt><dd>Warp-wide load where each lane supplies one 16 B row address and hardware shuffles the data into fragment layout.</dd>
+        <dt>Row-/col-major</dt><dd>Which index is contiguous in memory: row-major puts neighbours in a row next to each other.</dd>
+      </dl>
+      <div class="callout warn"><b>Real-hardware caveat.</b> Real: warp = 32, 32 banks x 4 B, FP16 = 2 B, m16n8k16 = 2048 FMAs, and the fragment formulas (<code>g = lane/4</code>, <code>t = lane%4</code>) as in the course README (Lesson 6-7) and the PTX ISA section "Matrix Fragments for mma.m16n8k16". The ISA is authoritative if anything differs. The smem base address, padding choice and swizzle shown here are illustrative; real kernels choose their own. Bank conflicts are modelled per 128 B phase, which is a simplification of the real hardware scheduling.</div>
+    </div>
+  </section>
+</aside>
+</div>
+
+<script>
+/* ---------- pure calculation layer ---------- */
+(function(root){
+  var calc = {};
+  // A: 4 regs x 2 halves. reg0:(g,2t) reg1:(g+8,2t) reg2:(g,2t+8) reg3:(g+8,2t+8); half h adds +h to the column
+  calc.fragA = function(lane, reg, half){
+    var g = lane>>2, t = lane&3;
+    return { r: g + ((reg&1)?8:0), c: 2*t + ((reg&2)?8:0) + half };
+  };
+  // B: 2 regs x 2 halves. reg0: rows 2t,2t+1 ; reg1: rows 2t+8,2t+9 ; column g
+  calc.fragB = function(lane, reg, half){
+    var g = lane>>2, t = lane&3;
+    return { r: 2*t + (reg?8:0) + half, c: g };
+  };
+  // C/D: 4 FP32 regs: c0:(g,2t) c1:(g,2t+1) c2:(g+8,2t) c3:(g+8,2t+1)
+  calc.fragC = function(lane, reg){
+    var g = lane>>2, t = lane&3;
+    return { r: g + ((reg&2)?8:0), c: 2*t + (reg&1) };
+  };
+  calc.dims = { A:{R:16,C:16,regs:4,per:2,bytes:2}, B:{R:16,C:8,regs:2,per:2,bytes:2}, C:{R:16,C:8,regs:4,per:1,bytes:4} };
+  // inverse: element -> owner
+  calc.owner = function(op, r, c){
+    var d = calc.dims[op], f = op==='A'?calc.fragA:op==='B'?calc.fragB:calc.fragC;
+    for(var lane=0;lane<32;lane++) for(var reg=0;reg<d.regs;reg++) for(var h=0;h<d.per;h++){
+      var p = f(lane,reg,h);
+      if(p.r===r && p.c===c) return {lane:lane, reg:reg, half:h};
+    }
+    return null;
+  };
+  calc.ownerTable = function(op){
+    var d = calc.dims[op], t = [];
+    for(var r=0;r<d.R;r++){ t.push([]); for(var c=0;c<d.C;c++) t[r].push(calc.owner(op,r,c)); }
+    return t;
+  };
+  calc.laneElements = function(op, lane){
+    var d = calc.dims[op], f = op==='A'?calc.fragA:op==='B'?calc.fragB:calc.fragC, out=[];
+    for(var reg=0;reg<d.regs;reg++) for(var h=0;h<d.per;h++){ var p=f(lane,reg,h); out.push({reg:reg,half:h,r:p.r,c:p.c}); }
+    return out;
+  };
+  calc.regFileBytes = function(op){ var d=calc.dims[op]; return 32*d.regs*4; };
+  // byte offset of element in smem tile. layout 'row' = row-major (ld = number of columns), 'col' = col-major (ld = number of rows)
+  calc.elemAddr = function(op, r, c, major, base){
+    var d = calc.dims[op], eb = d.bytes;
+    return (base||0) + (major==='row' ? (r*d.C + c) : (c*d.R + r)) * eb;
+  };
+  // which memory major is natural for mma .row.col
+  calc.needMajor = function(op){ return op==='B' ? 'col' : 'row'; };
+  // is the register's 2-element pair contiguous (one 32-bit load) in the given layout?
+  calc.pairContiguous = function(op, major){
+    if(op==='C') return true; // FP32, one element per register
+    var a = calc.elemAddr, p0 = op==='A'? [0,0]:[0,0], p1 = op==='A'? [0,1]:[1,0];
+    return Math.abs(a(op,p1[0],p1[1],major) - a(op,p0[0],p0[1],major)) === 2;
+  };
+  // ldmatrix: lane -> smem byte address of its row. tile is 16x16 halves; lanes 8m..8m+7 supply matrix m
+  // matrix m: rows (m&1)*8 .. +7 ; cols (m>>1)*8 .. +7  (so r_m == a_m of the A fragment)
+  calc.strideBytes = function(mode){ return mode==='pad' ? 48 : 32; };
+  calc.ldAddr = function(lane, mode, base){
+    var m = lane>>3, i = lane&7;
+    var row = (m&1)*8 + i, chunk = m>>1;           // chunk = 16 B column block (0 or 1)
+    if(mode==='swz') chunk ^= (row>>2)&1;
+    return (base||0) + row*calc.strideBytes(mode) + chunk*16;
+  };
+  calc.ldTile = function(lane){ var m=lane>>3,i=lane&7; return {m:m,row:(m&1)*8+i,col:(m>>1)*8}; };
+  // banks touched by a 16 B read at byte address
+  calc.banksOf = function(addr){ var w=Math.floor(addr/4), b=[]; for(var k=0;k<4;k++) b.push((w+k)%32); return b; };
+  // per-phase bank hit counts and wavefronts (max distinct 16B rows on a bank; identical address would broadcast, never happens here)
+  calc.phaseBanks = function(phase, mode, base){
+    var hits = new Array(32).fill(0);
+    for(var i=0;i<8;i++){ calc.banksOf(calc.ldAddr(phase*8+i, mode, base)).forEach(function(b){hits[b]++;}); }
+    return { hits:hits, wavefronts:Math.max.apply(null,hits) };
+  };
+  calc.ldTotals = function(mode, base){
+    var w=0; for(var p=0;p<4;p++) w += calc.phaseBanks(p,mode,base).wavefronts;
+    return { wavefronts:w, extra:w-4, bytes:512, util:512/(w*128) };
+  };
+  // each lane after ldmatrix receives from matrix m: row lane>>2, cols 2*(lane&3),+1  -> equals A reg m
+  calc.ldmatrixResult = function(lane, m){ return { m:m, r:(m&1)*8 + (lane>>2), c:(m>>1)*8 + 2*(lane&3) }; };
+  root.__calc = calc;
+})(typeof window!=='undefined' ? window : (typeof globalThis!=='undefined' ? globalThis : this));
+
+/* ---------- DOM layer ---------- */
+if(typeof document!=='undefined'){
+(function(){
+  var calc = window.__calc;
+  var $ = function(id){ return document.getElementById(id); };
+  var state = { op:'A', color:'lane', layout:'row', sel:null, selLane:null, stride:'plain', phase:0, step:0, timer:null };
+  var regHue = [210, 30, 140, 300];
+  function colorFor(kind, o){
+    if(kind==='lane') return 'hsl('+(((o.lane>>2)*45)%360)+','+(55+ (o.lane&3)*10)+'%,'+(88-(o.lane&3)*7)+'%)';
+    if(kind==='reg') return 'hsl('+regHue[o.reg]+',65%,'+(o.half?76:86)+'%)';
+    return 'hsl('+((o.lane>>2)*45)+',60%,84%)';
+  }
+  var STEPS = [
+    {t:'One warp, one tile', op:'ALL', text:'<p><code>mma.sync.aligned.m16n8k16</code> multiplies A (16x16) by B (16x8) and adds C (16x8). The 32 lanes of one warp run it together; the output tile has 16x8 = 128 values, so each lane owns 128/32 = 4 of them.</p><p>Click any cell: it names the lane and register.</p>'},
+    {t:'C / D: the accumulator', op:'C', text:'<p>FP32, 4 registers per lane. With g = lane/4 and t = lane%4: <code>c0=(g,2t) c1=(g,2t+1) c2=(g+8,2t) c3=(g+8,2t+1)</code>. Four lanes (same g) share a row, each owning 2 neighbouring columns. Writing D to memory is therefore 8-byte pieces per lane per row.</p>'},
+    {t:'A: 16x16 FP16', op:'A', text:'<p>256 halves / 32 lanes = 8 per lane = 4 registers of 2 halves. <code>a0=(g,2t..2t+1) a1=(g+8,2t..) a2=(g,2t+8..) a3=(g+8,2t+8..)</code>. Switch <em>Colour by</em> to <b>register</b> to see the four 8x8 quadrants.</p>'},
+    {t:'B: 16x8 FP16', op:'B', text:'<p>128 halves / 32 = 4 per lane = 2 registers. Lane (g,t) owns column g, rows 2t,2t+1 (b0) and 2t+8,2t+9 (b1). The pair runs down a <em>column</em>, so B should be stored column-major for the pair to be contiguous. Flip the <em>Memory layout</em> select and watch the counter "pair = one 32-bit load?".</p>'},
+    {t:'ldmatrix: feeding A', op:'A', text:'<p>Instead of every lane gathering 2-byte pairs, <code>ldmatrix.x4</code> has lane l give the address of one 16 B row: lanes 0-7 &rarr; matrix 0 (rows 0-7, cols 0-7), 8-15 &rarr; matrix 1 (rows 8-15, cols 0-7), 16-23 &rarr; matrix 2 (rows 0-7, cols 8-15), 24-31 &rarr; matrix 3. Register r<sub>m</sub> of every lane receives matrix m: lane l gets row l/4, cols 2(l%4),+1, i.e. exactly a<sub>m</sub>. Drag the phase slider below.</p>'},
+    {t:'Bank conflicts in ldmatrix', op:'A', text:'<p>Each phase reads 8 rows x 16 B = 128 B. With a 32 B row stride, rows i and i+4 map to the same 4 banks (2-way conflict, 8 wavefronts instead of 4 in total). Pick <b>48 B padded</b> or <b>XOR swizzle</b> and the counters drop to the ideal 4.</p>', stride:'plain'}
+  ];
+  function buildMat(op){
+    var d = calc.dims[op], f = calc.ownerTable(op), wrap = document.createElement('div');
+    wrap.className='mat';
+    var title = {A:'A  (16 x 16, FP16)',B:'B  (16 x 8, FP16)',C:'C / D  (16 x 8, FP32)'}[op];
+    wrap.innerHTML = '<h3>'+title+'</h3>';
+    var g = document.createElement('div'); g.className='grid';
+    g.style.gridTemplateColumns = '16px repeat('+d.C+', minmax(30px,1fr))';
+    var corner = document.createElement('div'); g.appendChild(corner);
+    for(var c=0;c<d.C;c++){ var a=document.createElement('div'); a.className='axis'; a.textContent=c; g.appendChild(a); }
+    for(var r=0;r<d.R;r++){
+      var ax=document.createElement('div'); ax.className='axis'; ax.textContent=r; g.appendChild(ax);
+      for(var c2=0;c2<d.C;c2++){
+        var o=f[r][c2], b=document.createElement('button'); b.className='cell'; b.type='button';
+        b.dataset.op=op; b.dataset.r=r; b.dataset.c=c2;
+        b.style.background = colorFor(state.color,o);
+        b.innerHTML = 'L'+o.lane+'<small>'+(op==='C'?'c':op==='A'?'a':'b')+o.reg+(d.per>1?'.'+(o.half?'hi':'lo'):'')+'</small>';
+        b.setAttribute('aria-label', op+' row '+r+' col '+c2+': lane '+o.lane+' register '+o.reg+(d.per>1?(o.half?' high half':' low half'):''));
+        b.onclick = (function(op,r,c){ return function(){ state.sel={op:op,r:r,c:c}; state.selLane=calc.owner(op,r,c).lane; render(false); }; })(op,r,c2);
+        g.appendChild(b);
+      }
+    }
+    wrap.appendChild(g); return wrap;
+  }
+  function render(rebuild){
+    var ops = state.op==='ALL' ? ['A','B','C'] : [state.op];
+    if(rebuild!==false){
+      var m=$('mats'); m.innerHTML=''; ops.forEach(function(o){ m.appendChild(buildMat(o)); });
+      var L=$('lanes'); L.innerHTML='';
+      for(var l=0;l<32;l++){
+        var b=document.createElement('button'); b.className='lane'; b.type='button'; b.textContent=l;
+        b.style.background = colorFor('lane',{lane:l,reg:0,half:0});
+        b.setAttribute('aria-label','lane '+l);
+        b.onclick=(function(l){return function(){ state.selLane=l; state.sel=null; render(false); };})(l);
+        L.appendChild(b);
+      }
+      var lg=$('legend');
+      lg.innerHTML = state.color==='reg' ? [0,1,2,3].map(function(r){return '<span style="--c:hsl('+regHue[r]+',65%,81%)">register '+r+' (lighter shade = low half, darker = high half)</span>';}).join('')
+        : '<span style="--c:hsl(0,60%,84%)">hue = group g (lane/4)</span><span style="--c:#111">black ring = selected</span>';
+    }
+    // selection highlighting
+    var sl = state.selLane;
+    Array.prototype.forEach.call(document.querySelectorAll('.cell'), function(b){
+      var op=b.dataset.op, o=calc.owner(op,+b.dataset.r,+b.dataset.c);
+      var isSel = state.sel && state.sel.op===op && state.sel.r==b.dataset.r && state.sel.c==b.dataset.c;
+      b.classList.toggle('sel', !!isSel);
+      b.classList.toggle('dim', sl!==null && o.lane!==sl);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.lane'), function(b,i){ b.classList.toggle('sel', i===sl); });
+    // register grid + info
+    var R=$('regs'); R.innerHTML=''; var info='Click an element in a matrix, or a lane.';
+    if(sl!==null){
+      var html='<div class="h">lane '+sl+'</div><div class="h">reg 0</div><div class="h">reg 1</div><div class="h">reg 2</div><div class="h">reg 3</div>';
+      var lines=['Lane '+sl+':  g = '+(sl>>2)+', t = '+(sl&3)];
+      ops.forEach(function(op){
+        var d=calc.dims[op], els=calc.laneElements(op,sl), nm={A:'a',B:'b',C:'c'}[op];
+        html+='<div>'+op+'</div>';
+        for(var r=0;r<4;r++){
+          if(r>=d.regs){ html+='<div style="opacity:.3">-</div>'; continue; }
+          var mine=els.filter(function(e){return e.reg===r;});
+          var hit = state.sel && state.sel.op===op && mine.some(function(e){return e.r===state.sel.r&&e.c===state.sel.c;});
+          html+='<div class="'+(hit?'hit':'')+'">'+mine.map(function(e){return '('+e.r+','+e.c+')';}).join(' ')+'</div>';
+        }
+        lines.push(op+': '+els.map(function(e){return nm+e.reg+(d.per>1?(e.half?'.hi':'.lo'):'')+'=('+e.r+','+e.c+')';}).join('  '));
+      });
+      R.innerHTML=html;
+      if(state.sel){
+        var s=state.sel, o=calc.owner(s.op,s.r,s.c);
+        var major = s.op==='C' ? 'row' : (state.layout==='row' ? calc.needMajor(s.op) : (calc.needMajor(s.op)==='row'?'col':'row'));
+        var addr = calc.elemAddr(s.op,s.r,s.c,major,0);
+        lines.unshift(s.op+'['+s.r+','+s.c+'] is held by lane '+o.lane+', register '+(s.op==='C'?'c':s.op==='A'?'a':'b')+o.reg+(s.op==='C'?'':(o.half?' (high 16 bits)':' (low 16 bits)'))+'\nbyte offset in a '+major+'-major tile: '+addr+' (0x'+addr.toString(16)+')');
+      }
+      info=lines.join('\n');
+    }
+    $('info').textContent=info;
+    // counters
+    var cop = state.op==='ALL'?'A':state.op, d=calc.dims[cop];
+    $('kEl').textContent = d.R*d.C; $('kPer').textContent = d.R*d.C/32; $('kReg').textContent=d.regs;
+    $('kBytes').textContent = calc.regFileBytes(cop)+' B';
+    var major = state.layout==='row' ? calc.needMajor(cop) : (calc.needMajor(cop)==='row'?'col':'row');
+    var pc = calc.pairContiguous(cop, major);
+    $('kPair').textContent = cop==='C' ? 'n/a (FP32)' : (pc?'yes (4 B)':'no (stride '+(cop==='A'?'32':'16')+' B apart)');
+    renderLd();
+  }
+  function renderLd(){
+    var mode=state.stride, ph=state.phase, sb=calc.strideBytes(mode);
+    var rows = 16, wordsPerRow = sb/4, html='<table><tr><th></th>';
+    for(var w=0;w<wordsPerRow;w++) html+='<th>w'+w+'</th>';
+    html+='<th>byte@row</th></tr>';
+    var lit={}; 
+    for(var i=0;i<8;i++){ var a=calc.ldAddr(ph*8+i,mode,0); lit[a]=(lit[a]||[]).concat([ph*8+i]); }
+    for(var r=0;r<rows;r++){
+      html+='<tr><th>row '+r+'</th>';
+      for(var w2=0;w2<wordsPerRow;w2++){
+        var a2=r*sb+w2*4, on=false, tag='';
+        for(var k in lit){ k=+k; if(a2>=k && a2<k+16){ on=true; tag=(a2===k?'L'+lit[k][0]:''); } }
+        html+='<td class="'+(on?'on':'')+'" title="byte '+a2+', bank '+((a2/4)%32)+'">'+(tag||('b'+((a2/4)%32)))+'</td>';
+      }
+      html+='<td>'+(r*sb)+'</td></tr>';
+    }
+    $('smem').innerHTML=html+'</table>';
+    var pb=calc.phaseBanks(ph,mode,0), bk=$('banks'); bk.innerHTML='';
+    pb.hits.forEach(function(h,i){ var d=document.createElement('div'); d.className='bank'+(h===1?' h1':h>1?' h2':''); d.textContent=h?h:i; d.title='bank '+i+': '+h+' hit(s)'; bk.appendChild(d); });
+    var tot=calc.ldTotals(mode,0), m=ph, lanes='lanes '+(m*8)+'-'+(m*8+7);
+    var t0=calc.ldTile(m*8);
+    var lines=['Phase '+ph+': '+lanes+' supply matrix '+m+' = rows '+t0.row+'..'+(t0.row+7)+', cols '+t0.col+'..'+(t0.col+7)];
+    for(var j=0;j<3;j++){ var ln=m*8+j; var ad=calc.ldAddr(ln,mode,0); lines.push('lane '+ln+' -> smem byte '+ad+'  banks '+calc.banksOf(ad)[0]+'-'+calc.banksOf(ad)[3]); }
+    lines.push('this phase: '+pb.wavefronts+' wavefront(s)  '+(pb.wavefronts>1?'(CONFLICT: red banks)':'(conflict-free)'));
+    var r0=calc.ldmatrixResult(5,m); lines.push('after the phase, lane 5 receives r'+m+' = row '+r0.r+', cols '+r0.c+','+(r0.c+1)+'  (= a'+m+')');
+    $('ldinfo').textContent=lines.join('\n');
+    $('cWave').textContent=tot.wavefronts; $('cConf').textContent=tot.extra; $('cUtil').textContent=Math.round(tot.util*100)+'%';
+    $('phaseTxt').textContent=ph;
+  }
+  function setStep(n){
+    state.step=Math.max(0,Math.min(STEPS.length-1,n));
+    var s=STEPS[state.step];
+    $('stepNo').textContent='step '+(state.step+1)+' / '+STEPS.length;
+    $('stepTitle').textContent=s.t; $('stepText').innerHTML=s.text;
+    state.op=s.op; $('op').value=s.op;
+    if(s.stride){ state.stride=s.stride; $('stride').value=s.stride; }
+    $('prev').disabled=state.step===0; $('next').disabled=state.step===STEPS.length-1;
+    state.sel=null; state.selLane=null; render(true);
+  }
+  $('op').onchange=function(){ state.op=this.value; state.sel=null; state.selLane=null; render(true); };
+  $('colorBy').onchange=function(){ state.color=this.value; render(true); };
+  $('layout').onchange=function(){ state.layout=this.value; render(false); };
+  $('stride').onchange=function(){ state.stride=this.value; renderLd(); };
+  $('phase').oninput=function(){ state.phase=+this.value; renderLd(); };
+  $('prev').onclick=function(){ setStep(state.step-1); };
+  $('next').onclick=function(){ setStep(state.step+1); };
+  $('play').onclick=function(){
+    if(state.timer){ clearInterval(state.timer); state.timer=null; this.textContent='Play phases'; return; }
+    var btn=this; btn.textContent='Pause';
+    state.timer=setInterval(function(){ state.phase=(state.phase+1)%4; $('phase').value=state.phase; renderLd(); },1100);
+  };
+  setStep(0);
+})();
+}
+</script>
+</body>
+</html>

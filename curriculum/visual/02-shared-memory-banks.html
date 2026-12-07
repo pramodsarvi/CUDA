@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared memory banks - how it works on a real GPU</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#586174; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a45; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#c2410c; --bad-bg:#fde4d6;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:16px 24px 6px;max-width:1240px;margin:0 auto}
+header .back{font-size:13px}
+h1{margin:6px 0 0;font-size:24px}
+header p{margin:4px 0 0;color:var(--mute);max-width:900px}
+main{max-width:1240px;margin:0 auto;padding:6px 24px 30px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:16px 0;overflow:hidden}
+section>h2{margin:0;padding:12px 18px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,4fr);gap:0}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.vis{padding:14px 18px;min-width:0}
+.side{padding:14px 18px;border-left:1px solid var(--line);background:#fbfbfd}
+@media(max-width:900px){.side{border-left:0;border-top:1px solid var(--line)}}
+.side h3{margin:0 0 4px;font-size:16px}
+.side p{margin:6px 0;color:#2f3645;font-size:14px}
+.controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+select,button{font:inherit;font-size:14px;border:1px solid #c5ccd8;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--comp);outline-offset:2px}
+input[type=range]{min-width:150px}
+output{font:600 13px ui-monospace,Menlo,monospace;min-width:2.2em;display:inline-block}
+.counters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+@media(max-width:600px){.counters{grid-template-columns:repeat(2,1fr)}}
+.cnt{border-radius:10px;padding:7px 10px;background:var(--comp-bg)}
+.cnt.bad{background:var(--bad-bg)} .cnt.ok{background:var(--shared-bg)}
+.cnt .v{font-size:21px;font-weight:700}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:6px 0}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c);border:1px solid rgba(0,0,0,.2)}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+.def{font-size:13px;color:#2f3645;background:#f3f5fa;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0}
+.def b{color:var(--ink)}
+.notice,.caveat{border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px;border-left:4px solid}
+.notice{background:var(--shared-bg);border-color:var(--shared)}
+.caveat{background:var(--xfer-bg);border-color:var(--xfer);font-size:13px}
+/* lanes */
+.lanes{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px;margin:6px 0 10px}
+.lane{border:1px solid #cfd5e0;border-radius:5px;padding:2px 1px;text-align:center;font:10px/1.25 ui-monospace,Menlo,monospace;background:#fff;overflow:hidden}
+.lane b{display:block;font-size:11px}
+.lane .bk{display:block;border-radius:3px;color:#fff;font-weight:700;margin-top:1px}
+.lane.cur{outline:2px solid var(--ink)}
+/* bank rows */
+.phase{margin:6px 0}
+.phase h4{margin:0 0 2px;font-size:12px;color:var(--mute);font-weight:600}
+.banks{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px}
+.bank{display:flex;flex-direction:column;justify-content:flex-end;min-height:62px;border-radius:4px;background:#f1f2f5;border:1px solid #e0e3ea;padding:1px;gap:1px}
+.bank i{display:block;height:11px;border-radius:2px;font:8px/11px ui-monospace,monospace;text-align:center;color:#fff;font-style:normal;overflow:hidden}
+.bank.hot{border-color:var(--bad);background:var(--bad-bg)}
+.bank i.extra{outline:1px solid var(--bad)}
+.bank i.bc{background:var(--shared)!important}
+.blabels{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px;font:8px ui-monospace,monospace;text-align:center;color:var(--mute)}
+.addr{font:12px ui-monospace,Menlo,monospace;background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:8px 12px;margin:8px 0;overflow-x:auto;white-space:pre}
+/* tile */
+.tile{display:grid;gap:1px;margin:8px 0;max-width:640px}
+.tc{aspect-ratio:1;border-radius:2px;font:7px/1 ui-monospace,monospace;display:flex;align-items:center;justify-content:center;color:#fff;opacity:.38}
+.tc.pad{background:repeating-linear-gradient(45deg,#ddd,#ddd 2px,#bbb 2px,#bbb 4px)!important;opacity:1;color:#333}
+.tc.sel{opacity:1;outline:2px solid #000;z-index:1}
+.chart{display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid var(--line);margin:8px 0 2px}
+.chart div{flex:1;background:var(--comp);border-radius:2px 2px 0 0;min-width:3px;cursor:pointer}
+.chart div.bad{background:var(--bad)} .chart div.ok{background:var(--shared)} .chart div.sel{outline:2px solid #000}
+.cl{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+table.kv{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+table.kv th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);padding:5px 8px;border-bottom:2px solid var(--line)}
+table.kv td{padding:5px 8px;border-bottom:1px solid var(--line)}
+.sr{position:absolute;left:-9999px}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">&larr; Back to index</a>
+  <h1>Shared memory: 32 banks &times; 4 bytes</h1>
+  <p>Shared memory is a small, very fast on-chip memory inside each SM (streaming multiprocessor, one of the GPU's compute blocks). It is built from 32 independent <b>banks</b>. This page draws the real byte addresses, shows which bank each of the 32 lanes of a warp lands on, and counts how many cycles that access really costs.</p>
+  <div class="def"><b>Warp</b> = 32 threads that run together; each thread is a <b>lane</b> (0..31). <b>Bank</b> = one SRAM slice that can serve one 4-byte word per cycle. <b>Wavefront</b> = one pass through the banks; an access needing N wavefronts takes about N times as long as an ideal one.</div>
+</header>
+<main>
+
+<section id="s1" aria-labelledby="h1a">
+  <h2 id="h1a">1. Address to bank, and conflict degree for any stride</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Stride (elements) <input id="stride" type="range" min="0" max="64" value="1" aria-describedby="stout"><output id="stout">1</output></label>
+        <label>Access width <select id="width"><option value="4">4 B (float)</option><option value="8">8 B (float2)</option><option value="16">16 B (float4)</option></select></label>
+        <label>Base offset (words) <input id="base" type="range" min="0" max="31" value="0"><output id="baseout">0</output></label>
+        <button id="s1sweep" class="primary" type="button">Sweep strides</button>
+      </div>
+      <div class="addr" id="s1formula" aria-live="polite"></div>
+      <div id="s1lanes" class="lanes" role="list"></div>
+      <div id="s1banks"></div>
+      <div class="counters" id="s1cnt" aria-live="polite"></div>
+      <div class="legend"><span style="--c:hsl(210,60%,45%)">one hue per bank</span><span style="--c:#c2410c">same bank, different word (serialised)</span><span style="--c:#0f7a45">broadcast: same word, free</span></div>
+      <h4 style="margin:12px 0 0;font-size:13px">Conflict degree for every 4-byte stride 1..64 (click a bar)</h4>
+      <div class="chart" id="s1chart" role="img" aria-label="Bar chart of conflict degree versus stride"></div>
+      <div class="cl"><span>stride 1</span><span>32</span><span>64</span></div>
+    </div>
+    <div class="side">
+      <h3>How it works</h3>
+      <p>Take the byte address, divide by 4 to get the <b>word index</b>, then take it modulo 32. That is the bank: <code>bank = (addr / 4) % 32</code>. Bytes 0-3 are bank 0, bytes 4-7 bank 1, ... bytes 124-127 bank 31, then byte 128 wraps back to bank 0.</p>
+      <p>In one cycle every bank can serve <b>one</b> word. If 32 lanes hit 32 different banks the warp is served in 1 wavefront (128 B per cycle, the peak). If k lanes want <i>different words in the same bank</i>, that bank must serve them one at a time: a <b>k-way bank conflict</b>.</p>
+      <p>For stride s (in 4-byte words) the degree is <code>gcd(s, 32)</code>. Odd strides are always conflict-free; stride 32 is the worst case, 32-way. Stride 0 means every lane reads the same word, which is a free broadcast.</p>
+      <p><b>8 B and 16 B accesses.</b> A lane then covers 2 or 4 banks, so a full warp needs at least 2 or 4 wavefronts just to move 256 B or 512 B. Hardware serves them in groups of lanes (half-warp for 8 B, quarter-warp for 16 B in this model), and conflicts only count within a group. Rows below show each group.</p>
+      <div class="notice"><b>What to notice:</b> drag stride from 1 to 2, 4, 8, 16, 32 and watch the degree double each time; then try 33 or 3. Switch to 16 B: stride 1 is already "perfect" at 4 wavefronts, and the efficiency counter still says 100%.</div>
+      <div class="caveat"><b>Real-hardware caveat:</b> 32 banks &times; 4 B and warp = 32 are real on current NVIDIA GPUs. The lane grouping for 8/16 B accesses is a simplified model of what the hardware does; Nsight Compute reports the true wavefront counts. Older architectures (Kepler) had an optional 8-byte bank mode; modern ones use 4 B.</div>
+    </div>
+  </div>
+</section>
+
+<section id="s2" aria-labelledby="h2a">
+  <h2 id="h2a">2. Transpose tile: padding and XOR swizzle</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Layout <select id="tmode"><option value="none">None: tile[32][32]</option><option value="pad">Pad: tile[32][33]</option><option value="xor">XOR swizzle: col ^ row</option></select></label>
+        <label>Column being read <input id="tcol" type="range" min="0" max="31" value="0"><output id="tcolout">0</output></label>
+        <button id="tplay" class="primary" type="button">Play</button>
+      </div>
+      <div class="addr" id="tformula"></div>
+      <div id="tile" class="tile" role="img" aria-label="32 by 32 shared memory tile coloured by bank"></div>
+      <div id="tbanks"></div>
+      <div class="counters" id="tcnt" aria-live="polite"></div>
+      <div class="legend"><span style="--c:hsl(210,60%,45%)">cell colour = bank</span><span style="--c:#000">column read by the warp</span><span style="--c:#bbb">pad word (unused)</span></div>
+    </div>
+    <div class="side">
+      <h3>How it works</h3>
+      <p>A transpose kernel stages a 32&times;32 float tile (4096 B) in shared memory: lanes <b>write a row</b> (lane t writes column t), then <b>read a column</b> (lane t reads row t). Row-major word index is <code>row*pitch + col</code>.</p>
+      <p><b>No padding</b> (pitch 32): all 32 cells of a column have word index <code>t*32 + c</code>, so the same bank <code>c</code>. All 32 lanes hit one bank: <span style="color:var(--bad);font-weight:700">32-way conflict</span>, 32 wavefronts.</p>
+      <p><b>+1 padding</b> (pitch 33): word <code>t*33 + c</code> gives bank <code>(t + c) % 32</code>, every lane a different bank. Cost: 32 extra words = 128 B per tile.</p>
+      <p><b>XOR swizzle</b>: store logical (r, c) at physical column <code>c ^ r</code>. Lane t reads physical column <code>c ^ t</code>, which is a permutation of 0..31, so again one lane per bank, and no wasted memory. Swizzles are what CUTLASS and Hopper TMA use for bigger tiles.</p>
+      <div class="notice"><b>What to notice:</b> with "None" the black column is the same colour all the way down. With padding the column is a diagonal rainbow. With XOR the column is scattered but each colour appears once. Totals (write + read of a whole tile) fall from 1056 wavefronts to 64.</div>
+      <div class="caveat"><b>Real-hardware caveat:</b> the counts are exact for the 32-bank model; the actual time saved depends on whether shared memory is the bottleneck. The tile here holds 4-byte floats; for 8-byte elements the pad/swizzle must be re-derived (try the 8 B mode in section 1).</div>
+    </div>
+  </div>
+</section>
+
+<section id="s3" aria-labelledby="h3a">
+  <h2 id="h3a">3. Broadcast versus conflict</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Scenario <select id="scn"></select></label>
+      </div>
+      <div class="addr" id="s3formula"></div>
+      <div id="s3lanes" class="lanes" role="list"></div>
+      <div id="s3banks"></div>
+      <div class="counters" id="s3cnt" aria-live="polite"></div>
+    </div>
+    <div class="side">
+      <h3>How it works</h3>
+      <p>A bank conflict needs <b>different words</b> in the <b>same bank</b>. Many lanes reading the <b>same word</b> is a <b>broadcast</b>: the bank reads once and the value fans out to every lane that asked. Lanes reading different bytes of one word are also the same word, so no conflict.</p>
+      <p>Writes are different: if two lanes write the same word, only one value survives (which one is unspecified), so do not rely on it.</p>
+      <div class="notice"><b>What to notice:</b> "all lanes same word" costs 1 wavefront; "all lanes same bank, different words" costs 32. Bank number alone is not the problem; word identity is.</div>
+      <div class="caveat"><b>Real-hardware caveat:</b> multicast of a word to a subset of lanes is also free on current GPUs. Exact behaviour for sub-word (1 or 2 byte) accesses is documented in the CUDA Programming Guide; this model treats any bytes in one word as one word.</div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h4a">
+  <h2 id="h4a">4. Cheat sheet</h2>
+  <div class="vis">
+    <table class="kv">
+      <tr><th>Pattern (4 B, lane t)</th><th>Word index</th><th>Degree</th><th>Wavefronts</th></tr>
+      <tr><td>Consecutive</td><td><code>t</code></td><td>1</td><td>1</td></tr>
+      <tr><td>Stride 2</td><td><code>2t</code></td><td>2</td><td>2</td></tr>
+      <tr><td>Column of [32][32]</td><td><code>32t + c</code></td><td>32</td><td>32</td></tr>
+      <tr><td>Column of [32][33]</td><td><code>33t + c</code></td><td>1</td><td>1</td></tr>
+      <tr><td>All lanes same word</td><td><code>w</code></td><td>1 (broadcast)</td><td>1</td></tr>
+    </table>
+    <div class="caveat"><b>Course link:</b> matches Lesson 4 of 21-memory-optimisation (<code>code/03_transpose_bank_conflicts.cu</code>). Profile with Nsight Compute shared-memory bank-conflict metrics (names vary by version).</div>
+  </div>
+</section>
+</main>
+
+<script>
+(function(){
+'use strict';
+var NB=32, WARP=32;
+/* ---------- pure calculation ---------- */
+function gcd(a,b){a=Math.abs(a);b=Math.abs(b);while(b){var t=a%b;a=b;b=t;}return a;}
+function bankOf(addr){return Math.floor(addr/4)%NB;}
+function wordOf(addr){return Math.floor(addr/4);}
+function strideDegree(s){ if(s===0) return 1; return gcd(s,NB); }
+function strideAddrs(stride,width,baseWord){
+  var a=[],i;
+  for(i=0;i<WARP;i++) a.push((baseWord||0)*4+i*stride*width);
+  return a;
+}
+function lanesPerPhase(width){ return Math.max(1,Math.min(WARP,128/width)); }
+/* analyze: addrs = byte address per lane, width = 4|8|16 */
+function analyze(addrs,width){
+  var lpp=lanesPerPhase(width), nw=width/4, phases=[], p, l, k, total=0, maxDeg=1, touched=0;
+  for(p=0;p*lpp<addrs.length;p++){
+    var per=[],b;
+    for(b=0;b<NB;b++) per.push({words:[],lanes:[]});
+    for(l=p*lpp;l<Math.min(addrs.length,(p+1)*lpp);l++){
+      var w0=wordOf(addrs[l]);
+      for(k=0;k<nw;k++){
+        var w=w0+k, bk=((w%NB)+NB)%NB, slot=per[bk], idx=slot.words.indexOf(w);
+        if(idx<0){slot.words.push(w);slot.lanes.push([l]);} else slot.lanes[idx].push(l);
+      }
+    }
+    var deg=1;
+    for(b=0;b<NB;b++){ if(per[b].words.length>deg) deg=per[b].words.length; if(per[b].words.length>0) touched++; }
+    phases.push({banks:per,degree:deg});
+    total+=deg; if(deg>maxDeg) maxDeg=deg;
+  }
+  var ideal=nw*(WARP/ (WARP)) ; /* min wavefronts for a full warp = width/4 */
+  var bytes=addrs.length*width;
+  return {phases:phases,wavefronts:total,ideal:ideal,maxDegree:maxDeg,
+    efficiency:Math.min(1,ideal/total),bytesPerWavefront:bytes/total,bytes:bytes};
+}
+/* transpose tile */
+function tileWord(r,c,mode){ if(mode==='pad') return r*33+c; if(mode==='xor') return r*32+(c^r); return r*32+c; }
+function colAddrs(c,mode){ var a=[],t; for(t=0;t<WARP;t++) a.push(tileWord(t,c,mode)*4); return a; }
+function rowAddrs(r,mode){ var a=[],t; for(t=0;t<WARP;t++) a.push(tileWord(r,t,mode)*4); return a; }
+function transposeCost(mode){
+  var wr=0,rd=0,i;
+  for(i=0;i<32;i++){ wr+=analyze(rowAddrs(i,mode),4).wavefronts; rd+=analyze(colAddrs(i,mode),4).wavefronts; }
+  return {write:wr,read:rd,total:wr+rd,tileBytes:(mode==='pad'?33:32)*32*4};
+}
+/* scenarios for section 3 */
+function range32(f){var a=[],i;for(i=0;i<WARP;i++)a.push(f(i));return a;}
+var SCENARIOS=[
+  {id:'bc',name:'All 32 lanes read the same word (broadcast)',addrs:function(){return range32(function(){return 40;});}},
+  {id:'bytes',name:'Lanes read different bytes of the same word',addrs:function(){return range32(function(i){return 40+(i%4);});}},
+  {id:'seq',name:'Consecutive words (lane t reads word t)',addrs:function(){return range32(function(i){return i*4;});}},
+  {id:'bank0',name:'All lanes same bank, different words (stride 32)',addrs:function(){return range32(function(i){return i*128;});}},
+  {id:'two',name:'Pairs share a word (broadcast within pairs)',addrs:function(){return range32(function(i){return (i>>1)*4;});}},
+  {id:'mix',name:'Half broadcast, half hitting bank 5 differently',addrs:function(){return range32(function(i){return i<16?20:i*128+20;});}},
+  {id:'two8',name:'Two words per bank (lane t reads word 2t mod 64)',addrs:function(){return range32(function(i){return i*8;});}}
+];
+var api={bankOf:bankOf,wordOf:wordOf,strideDegree:strideDegree,strideAddrs:strideAddrs,analyze:analyze,
+  tileWord:tileWord,colAddrs:colAddrs,rowAddrs:rowAddrs,transposeCost:transposeCost,
+  lanesPerPhase:lanesPerPhase,SCENARIOS:SCENARIOS,gcd:gcd};
+var root=(typeof window!=='undefined')?window:globalThis;
+root.__calc=api;
+
+/* ---------- DOM ---------- */
+function hue(b){return 'hsl('+Math.round(b*360/NB)+',60%,'+(b%2?42:34)+'%)';}
+function $(id){return document.getElementById(id);}
+function counters(el,res,extra){
+  var cls=res.wavefronts===res.ideal?'ok':'bad';
+  var h='<div class="cnt '+cls+'"><div class="v">'+res.wavefronts+'</div><div class="k">wavefronts (min '+res.ideal+')</div></div>'+
+    '<div class="cnt '+(res.maxDegree===1?'ok':'bad')+'"><div class="v">'+res.maxDegree+'-way</div><div class="k">worst bank conflict</div></div>'+
+    '<div class="cnt"><div class="v">'+Math.round(res.efficiency*100)+'%</div><div class="k">bank utilisation</div></div>'+
+    '<div class="cnt"><div class="v">'+Math.round(res.bytesPerWavefront)+' B</div><div class="k">bytes/wavefront (peak 128)</div></div>';
+  el.innerHTML=h+(extra||'');
+}
+function drawLanes(el,addrs,width){
+  var h='';
+  addrs.forEach(function(a,i){
+    h+='<div class="lane" role="listitem" title="lane '+i+' byte '+a+' bank '+bankOf(a)+'"><b>L'+i+'</b>'+a+'<span class="bk" style="background:'+hue(bankOf(a))+'">B'+bankOf(a)+(width>4?'+':'')+'</span></div>';
+  });
+  el.innerHTML=h;
+}
+function drawBanks(el,res){
+  var h='';
+  res.phases.forEach(function(ph,pi){
+    h+='<div class="phase"><h4>'+(res.phases.length>1?'Group '+(pi+1)+' of '+res.phases.length+' (lanes '+(pi*lanesPerPhase(res.bytes/WARP))+'..'+((pi+1)*lanesPerPhase(res.bytes/WARP)-1)+') - ':'')+'degree '+ph.degree+'</h4><div class="banks">';
+    ph.banks.forEach(function(s,b){
+      var inner='';
+      s.words.forEach(function(w,wi){
+        var n=s.lanes[wi].length, cls=(wi>0?'extra':'')+(n>1?' bc':'');
+        inner+='<i class="'+cls+'" style="background:'+hue(b)+'" title="word '+w+' lanes '+s.lanes[wi].join(',')+'">'+(n>1?'x'+n:s.lanes[wi][0])+'</i>';
+      });
+      h+='<div class="bank'+(s.words.length>1?' hot':'')+'">'+inner+'</div>';
+    });
+    h+='</div><div class="blabels">';
+    for(var b=0;b<NB;b++) h+='<span>'+b+'</span>';
+    h+='</div></div>';
+  });
+  el.innerHTML=h;
+}
+function init(){
+  /* section 1 */
+  var st=$('stride'),wd=$('width'),bs=$('base'),sweepT=null;
+  function upd1(){
+    var s=+st.value,w=+wd.value,b=+bs.value;
+    b-=b%(w/4); bs.value=b; /* 8 B / 16 B accesses must be naturally aligned */
+    $('stout').textContent=s; $('baseout').textContent=b;
+    var ad=strideAddrs(s,w,b), r=analyze(ad,w);
+    $('s1formula').textContent='addr(lane) = '+(b*4)+' + lane x '+s+' x '+w+' B     bank = (addr / 4) mod 32\n'+
+      'lane 0 -> '+ad[0]+' -> bank '+bankOf(ad[0])+',  lane 1 -> '+ad[1]+' -> bank '+bankOf(ad[1])+',  lane 31 -> '+ad[31]+' -> bank '+bankOf(ad[31]);
+    drawLanes($('s1lanes'),ad,w); drawBanks($('s1banks'),r); counters($('s1cnt'),r);
+    var bars=$('s1chart').children,i;
+    for(i=0;i<bars.length;i++) bars[i].classList.toggle('sel',(i+1)===s&&w===4);
+  }
+  var ch='',i;
+  for(i=1;i<=64;i++){var d=strideDegree(i);ch+='<div data-s="'+i+'" class="'+(d===1?'ok':d>=8?'bad':'')+'" style="height:'+Math.round(d/32*100)+'%" title="stride '+i+': '+d+'-way"></div>';}
+  $('s1chart').innerHTML=ch;
+  $('s1chart').addEventListener('click',function(e){var s=e.target.getAttribute&&e.target.getAttribute('data-s');if(s){wd.value='4';st.value=s;upd1();}});
+  [st,wd,bs].forEach(function(e){e.addEventListener('input',upd1);});
+  $('s1sweep').addEventListener('click',function(){
+    if(sweepT){clearInterval(sweepT);sweepT=null;this.textContent='Sweep strides';return;}
+    var btn=this;btn.textContent='Stop';st.value=0;wd.value='4';
+    sweepT=setInterval(function(){var n=+st.value+1;if(n>64){clearInterval(sweepT);sweepT=null;btn.textContent='Sweep strides';return;}st.value=n;upd1();},350);
+  });
+  upd1();
+  /* section 2 */
+  var tm=$('tmode'),tc=$('tcol'),tp=null;
+  function upd2(){
+    var mode=tm.value,c=+tc.value,pitch=mode==='pad'?33:32;
+    $('tcolout').textContent=c;
+    var cost=transposeCost(mode),ad=colAddrs(c,mode),r=analyze(ad,4);
+    $('tformula').textContent=(mode==='none'?'word(r,c) = r*32 + c':mode==='pad'?'word(r,c) = r*33 + c':'word(r,c) = r*32 + (c XOR r)')+
+      '\nReading column '+c+': lane t reads row t  ->  banks '+ad.slice(0,6).map(bankOf).join(',')+',...';
+    var t=$('tile');t.style.gridTemplateColumns='repeat('+pitch+',1fr)';
+    var h='',rr,pp,sel={};
+    for(rr=0;rr<32;rr++){
+      for(pp=0;pp<pitch;pp++){
+        var word=rr*pitch+pp,lc;
+        if(mode==='pad'){ if(pp===32){h+='<div class="tc pad">pad</div>';continue;} lc=pp; }
+        else if(mode==='xor') lc=pp^rr; else lc=pp;
+        h+='<div class="tc'+(lc===c?' sel':'')+'" style="background:'+hue(word%NB)+'"></div>';
+      }
+    }
+    t.innerHTML=h;
+    drawBanks($('tbanks'),r);
+    counters($('tcnt'),r,'<div class="cnt '+(cost.total<=64?'ok':'bad')+'" style="grid-column:1/-1"><div class="v">'+cost.total+' wavefronts for the whole tile</div><div class="k">32 row writes ('+cost.write+') + 32 column reads ('+cost.read+'), tile uses '+cost.tileBytes+' B</div></div>');
+  }
+  [tm,tc].forEach(function(e){e.addEventListener('input',upd2);});
+  $('tplay').addEventListener('click',function(){
+    if(tp){clearInterval(tp);tp=null;this.textContent='Play';return;}
+    var b=this;b.textContent='Pause';
+    tp=setInterval(function(){tc.value=(+tc.value+1)%32;upd2();},500);
+  });
+  upd2();
+  /* section 3 */
+  var sel=$('scn');
+  SCENARIOS.forEach(function(s,i){var o=document.createElement('option');o.value=i;o.textContent=s.name;sel.appendChild(o);});
+  function upd3(){
+    var s=SCENARIOS[+sel.value],ad=s.addrs(),r=analyze(ad,4);
+    $('s3formula').textContent=s.name+'\nbyte addresses: '+ad.slice(0,8).join(', ')+', ...';
+    drawLanes($('s3lanes'),ad,4);drawBanks($('s3banks'),r);counters($('s3cnt'),r);
+  }
+  sel.addEventListener('input',upd3);upd3();
+}
+if(typeof document!=='undefined'&&document.getElementById){
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
+}
+})();
+</script>
+</body>
+</html>

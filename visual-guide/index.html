@@ -182,7 +182,53 @@ ol.mist{padding-left:20px}ol.mist li{margin:6px 0}
 .bar.w{background:repeating-linear-gradient(45deg,#e4e7ee,#e4e7ee 5px,#d4d9e3 5px,#d4d9e3 10px);color:#586174}
 .bar.f{background:#bfe9d0;color:#14532d}.bar.h{background:#8793a8}.bar.m{background:var(--shared)}
 .maptable td{vertical-align:middle}
+.side{display:flex;gap:22px;flex-wrap:wrap}
+.pat .patd small{font-size:10px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.pat .cells{margin:2px 0 6px}
 .counters{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))!important}
+
+/* ---- GPU die / SM / HBM diagrams ---- */
+.smrow{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0}
+.smmini{border:1.5px dashed #c7cedb;border-radius:10px;padding:6px 10px;min-width:120px;background:#fafbfc}
+.smmini.busy{border:1.5px solid var(--shared);background:var(--shared-bg)}
+.smmini b{display:block;font-size:12px;margin-bottom:3px}
+.idlesm{font-size:12px;color:#a2a9b6}
+.smmini .bk{display:block}
+.board{display:grid;grid-template-columns:110px 1fr 110px;gap:12px;align-items:stretch;background:#eef1f7;border:1px solid var(--line);border-radius:14px;padding:12px}
+.hbmcol{display:flex;flex-direction:column;gap:12px;justify-content:space-around}
+.hbm{background:#f3ecff;border:1.5px solid #8b5cf6;border-radius:8px;padding:6px;text-align:center;font-size:11px}
+.hbm i{display:block;height:9px;background:#8b5cf6;opacity:.8;border-radius:2px;margin:3px 0}
+.hbm u{display:block;text-decoration:none;background:#c4b5fd;border-radius:2px;font-size:9px;margin-top:3px}
+.die{background:#fff;border:2px solid #475569;border-radius:12px;padding:10px;position:relative}
+.dielabel{position:absolute;top:-10px;left:14px;background:#475569;color:#fff;font-size:11px;padding:1px 10px;border-radius:999px}
+.sched{background:#e0e7ff;border-radius:6px;text-align:center;font-size:12px;padding:5px;margin:6px 0}
+.gpcs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.gpc{border:1px dashed #94a3b8;border-radius:8px;padding:4px 6px;background:#f8fafc}
+.gpc small{font-size:10px;color:var(--mute)}
+.smgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
+.smc{background:var(--shared-bg);border:1px solid var(--shared);border-radius:4px;text-align:center;font-size:9px;padding:6px 0}
+.l2{background:#dbeafe;border:1px solid var(--comp);border-radius:6px;text-align:center;font-size:12px;padding:7px;margin:8px 0 4px}
+.mc{background:#f3ecff;border:1px solid #8b5cf6;border-radius:6px;text-align:center;font-size:12px;padding:5px;margin:4px 0}
+.io{background:var(--xfer-bg);border:1px solid var(--xfer);border-radius:6px;text-align:center;font-size:12px;padding:5px;margin:4px 0}
+.smzoom{border:2px solid var(--shared);border-radius:12px;padding:10px;background:#f8fdf9}
+.smhead{font-weight:700;font-size:13px;margin-bottom:8px;color:#14532d}
+.parts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+@media(max-width:900px){.parts{grid-template-columns:1fr 1fr}.board{grid-template-columns:70px 1fr 70px}}
+.part{background:#fff;border:1px solid #bfe3cc;border-radius:8px;padding:6px}
+.ws{background:#e0e7ff;border-radius:5px;font-size:10px;text-align:center;padding:3px;margin-bottom:5px}
+.cores{display:grid;grid-template-columns:repeat(8,1fr);gap:2px}
+.cores i{aspect-ratio:1;background:var(--shared);border-radius:2px;opacity:.8}
+.tc{background:#fde68a;border-radius:5px;font-size:10px;text-align:center;padding:3px;margin-top:5px}
+.smmem{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+@media(max-width:900px){.smmem{grid-template-columns:1fr}}
+.rf{background:#fee2e2;border:1px solid #ef4444;border-radius:6px;padding:7px;font-size:12px;text-align:center}
+.shm{background:var(--shared-bg);border:1px solid var(--shared);border-radius:6px;padding:7px;font-size:12px;text-align:center}
+.lsu{background:#dbeafe;border:1px solid var(--comp);border-radius:6px;padding:7px;font-size:12px;text-align:center}
+.path{display:flex;gap:6px;align-items:stretch;flex-wrap:wrap;margin:8px 0}
+.hop{border:1.5px solid var(--line);border-radius:10px;padding:8px 12px;min-width:120px;text-align:center;background:#fbfbfd}
+.hop b{display:block}.hop span{display:block;font-size:12px;color:var(--xfer);font-weight:700}.hop small{color:var(--mute)}
+.hop.hbm1{background:#f3ecff;border-color:#8b5cf6}.hop.reg{background:#fee2e2;border-color:#ef4444}.hop.core{background:var(--shared-bg);border-color:var(--shared)}
+.ar{align-self:center;font-size:20px;color:var(--mute)}
 </style>
 </head>
 <body>
@@ -300,7 +346,7 @@ function ex1(){
     viz: threadStrip(256, 15, 0, 'idle', 'Grid: 1 block × 256 threads (not launched yet)') });
   b.push({ hl:[20], kind:'c', title:'Launch the kernel: 256 threads start together',
     text:'<code>&lt;&lt;&lt;1, 256&gt;&gt;&gt;</code> = 1 block of 256 threads. Every thread runs the <b>same function</b> at the same time, each with its own <code>threadIdx.x</code>. The launch is <b>asynchronous</b>: the CPU moves on immediately.',
-    viz: threadStrip(256, 15, 256, 'run', '256 threads running vectorAdd') });
+    viz: threadStrip(256, 15, 256, 'run', '256 threads running vectorAdd') + smView({0:['Block 0 · 256 threads']},4,'On the hardware: the single block lands on ONE SM; the other SMs stay idle') });
   b.push({ hl:[1], kind:'c', title:'Each thread computes its own index',
     text:'<code>i = blockIdx.x * blockDim.x + threadIdx.x</code>. With one block (blockIdx.x = 0), thread T3 gets i = 0·256 + 3 = <b>3</b>. This is how one program becomes 256 different jobs.',
     viz: threadStrip(256, 15, 256, 'idx', 'Every thread now knows “its” element') });
@@ -359,7 +405,7 @@ function ex2(){
     mutate:s=>{ const o=b.get('global','d_out'); o.vals=[0]; o.nw=[0]; } });
   b.push({ hl:[17], kind:'c', title:'Launch: each block reduces its own slice',
     text:'Many blocks run in parallel; each handles a slice of the input. We follow <b>one block</b> of 8 threads (T0…T7). Next, the block gets a small private scratchpad.',
-    viz: threadStrip8('all threads start', 8, 'run') });
+    viz: threadStrip8('all threads start', 8, 'run') + smView({0:['B0','B4'],1:['B1','B5'],2:['B2','B6'],3:['B3','B7']},4,'8 blocks spread over 4 SMs (we follow Block 0)') });
   b.push({ hl:[2], kind:'m', title:'__shared__: fast on-chip memory for the block',
     text:'<code>tile</code> lives in <b>shared memory</b>: on the GPU chip next to the cores, shared by the threads of <b>one block only</b>, and ~100× faster than global memory (a few cycles). It is empty at first.',
     mutate:s=>{ s.shared=[arr('tile',Array(8).fill(Q))]; } });
@@ -868,7 +914,526 @@ function exBlur(){
     cnt:[{k:'gr',l:'Global reads',u:'',c:'x'},{k:'sr',l:'Shared reads',u:'',c:'c'},{k:'ops',l:'Additions',u:'',c:'c'}] };
 }
 
-const EXAMPLES = [ex1(), ex2(), exTiled(), ex3(), exHist(), exScan(), exConv(), exUM(), exShfl(), exBlur()];
+/* ============================================================
+   Example 14 – Matrix transpose (014): 4x4, TILE=4, 4 "banks"
+   ============================================================ */
+const side = (...p) => '<div class="side">'+p.join('')+'</div>';
+function exTranspose(){
+  const code = [
+'#define TILE 32   // diagram: 4×4 tile, 4 banks (real GPUs: 32)',
+'__global__ void transposeNaive(const float* in, float* out, int W, int H) {',
+'    int x = blockIdx.x * TILE + threadIdx.x;',
+'    int y = blockIdx.y * TILE + threadIdx.y;',
+'    if (x < W && y < H) out[x * H + y] = in[y * W + x];',
+'}',
+'',
+'__global__ void transposeTiled(const float* in, float* out, int W, int H) {',
+'    __shared__ float t[TILE][TILE + 1];            // +1 = padding',
+'    int x = blockIdx.x * TILE + threadIdx.x;',
+'    int y = blockIdx.y * TILE + threadIdx.y;',
+'    if (x < W && y < H) t[threadIdx.y][threadIdx.x] = in[y * W + x];',
+'    __syncthreads();',
+'    int ox = blockIdx.y * TILE + threadIdx.x;      // block coords swapped',
+'    int oy = blockIdx.x * TILE + threadIdx.y;',
+'    if (ox < H && oy < W) out[oy * H + ox] = t[threadIdx.x][threadIdx.y];',
+'}'];
+  const v = (x,y)=>y*4+x;
+  const M = (cls) => (x,y)=>cls(x,y);
+  const inG = (cls,t)=>imgGrid(4,4,(x,y)=>v(x,y),cls,t);
+  const outG = (cls,t)=>imgGrid(4,4,(x,y)=>'in'+(x*4+y),cls,t);   // out[r][c] = in[c][r]
+  const none = ()=>'';
+  const rowHi = r => (x,y)=> y===r ? 'blk' : '';
+  const colHi = c => (x,y)=> x===c ? 'halo' : '';
+  const steps = [
+    { hl:[0], kind:'m', title:'Goal: out[x][y] = in[y][x]',
+      text:'Transposing does <b>no arithmetic</b>. Every output is just a copied input from a different place, so speed is decided <i>only</i> by how the memory is accessed. We shrink to a 4×4 matrix. Numbers in the output show which input cell they came from.',
+      viz: side(inG(none,'Input (row-major in memory)'), outG(none,'Output = transpose')) },
+    { hl:[1,2,3,4], kind:'c', title:'Naive: one warp reads a row of the input…',
+      text:'Threads 0–3 (a mini warp) read <code>in[y*W + x]</code> for consecutive x: <b>adjacent addresses</b> → the hardware merges them into <b>1 memory transaction</b> (coalesced).',
+      d:{gt:1},
+      viz: side(inG(rowHi(0),'Reads input row 0: contiguous → 1 transaction'), outG(none,'Output')) },
+    { hl:[4], kind:'x', title:'…but writes a column of the output',
+      text:'The same threads write <code>out[x*H + y]</code>: consecutive x means addresses <b>H apart</b> (stride). In the output, one thread-row lands in a <b>column</b>: 4 different memory segments = <b>4 transactions</b> for 4 floats. With a real warp that is up to 32 transactions. This is the strided pattern from the “Coalescing” page.',
+      d:{gt:4},
+      viz: side(inG(rowHi(0),'Input row 0'), outG((x,y)=> x===0?'halo':'','Output: the same 4 values land in a column → 4 transactions')) },
+    { hl:[8,9,10,11], kind:'m', title:'Tiled: read a tile of the input as rows (coalesced)',
+      text:'Instead of writing the transposed data directly, the block first loads a whole <b>tile</b> into shared memory exactly as it sits in the input: row by row, fully coalesced (4 transactions for 16 floats here; 1 per row).',
+      d:{gt:4},
+      viz: side(inG(()=>'blk','Input tile (read row by row)'), imgGrid(4,4,(x,y)=>v(x,y),()=>'cur','Shared-memory tile t[ty][tx] (same layout)')) },
+    { hl:[12], kind:'c', title:'__syncthreads(): the tile must be complete',
+      text:'Next, threads read values that <i>other</i> threads loaded (the tile is going to be read transposed), so everyone waits first.',
+      viz: side(imgGrid(4,4,(x,y)=>v(x,y),()=>'cur','Shared tile fully loaded')) },
+    { hl:[13,14,15], kind:'m', title:'Read the tile flipped, write rows of the output (coalesced)',
+      text:'Thread (tx,ty) reads <code>t[tx][ty]</code> (rows ↔ columns swapped) and writes <code>out[oy*H + ox]</code>. Consecutive threads now write <b>consecutive output addresses</b> → 1 transaction per row, 4 for the tile. The strided access moved from slow global memory into fast shared memory. <br><b>Scorecard:</b> global write transactions drop from 16 to 4.',
+      d:{gt:4},
+      viz: side(imgGrid(4,4,(x,y)=>v(y,x),(x,y)=> y===0?'halo':'cur','Shared tile read as t[tx][ty]'), outG((x,y)=> y===0?'blk':'','Output row 0 written contiguously')) },
+    { hl:[8], kind:'m', title:'Bank conflicts: why the “+ 1”?',
+      text:'Shared memory has <b>banks</b> (4 here, 32 on real GPUs); address k lives in bank <code>k % banks</code>. A warp reading a <b>column</b> of an unpadded tile hits the <b>same bank 4 times</b> (a 4-way conflict, serialized). Padding each row with one extra float shifts every row by one bank, so the column now spans all 4 banks.',
+      viz: side(
+        imgGrid(4,4,(x,y)=>'b'+((y*4+x)%4),(x,y)=> x===0?'halo':'','t[4][4]: column 0 → banks 0,0,0,0 ✗ conflict'),
+        imgGrid(4,4,(x,y)=>'b'+((y*5+x)%4),(x,y)=> x===0?'blk':'','t[4][5]: column 0 → banks 0,1,2,3 ✓ none')) }
+  ];
+  return { id:'trans', name:'014 · Matrix transpose', code, steps, counters:true, shared:false, noMem:true,
+    cnt:[{k:'gt',l:'Global transactions',u:'',c:'x'}] };
+}
+
+/* ============================================================
+   Example 15 – Bitonic sort (015), simulated for n = 8
+   ============================================================ */
+function exBitonic(){
+  const code = [
+'__global__ void bitonicStep(int* d, int j, int k, int n) {',
+'    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;',
+'    unsigned partner = i ^ j;                 // flip bit j',
+'    if (i < n && partner > i) {               // lower index acts',
+'        bool ascending = ((i & k) == 0);      // direction from bit k',
+'        if ((d[i] > d[partner]) == ascending) // out of order?',
+'            { int t = d[i]; d[i] = d[partner]; d[partner] = t; }',
+'    }',
+'}',
+'// host:',
+'for (int k = 2; k <= n; k <<= 1)              // sorted-run size doubles',
+'    for (int j = k >> 1; j > 0; j >>= 1)      // compare at distance k/2 … 1',
+'        bitonicStep<<<grid, block>>>(d, j, k, n);'];
+  const n = 8, steps = [], state = [5,2,8,1,9,3,7,4];
+  const idx = a => a;
+  steps.push({ hl:[9], kind:'m', title:'Goal: sort 8 numbers with a fixed pattern of compares',
+    text:'A <b>sorting network</b> always compares the same pairs in the same order, whatever the data. That makes every compare in a stage independent, so 4 threads can do 4 compares at once. Needs n = power of two. 6 stages will sort 8 numbers.',
+    mem:{ host:[], global:[arr('d',[...state])], shared:[] } });
+  const labels = {2:'pairs of 2',4:'runs of 4',8:'whole array'};
+  let launches = 0;
+  for (let k=2;k<=n;k<<=1) for (let j=k>>1;j>0;j>>=1){
+    const hi=[], src=[], dirs=[];
+    for (let i=0;i<n;i++){ const p=i^j; if (p>i){ const asc=((i&k)===0); hi.push(i); src.push(p); dirs.push(asc); if ((state[i]>state[p])===asc){ const t=state[i]; state[i]=state[p]; state[p]=t; } } }
+    launches++;
+    const stageNo = launches;
+    const first = j === (k>>1);
+    steps.push({ hl:[10,11,12,2,3,4,5,6], kind:'c',
+      title:'Stage '+stageNo+' of 6 · k = '+k+', j = '+j,
+      text:(first ? '<b>Start of merge level k = '+k+'</b> (building sorted '+labels[k]+'). ' : '')+
+        'Thread <i>i</i> compares with partner <code>i XOR '+j+'</code> (the index with bit '+Math.log2(j)+' flipped): pairs '+hi.map((a,q)=>'('+a+','+src[q]+')').join(' ')+'. '+
+        'Direction comes from <code>(i &amp; '+k+')</code>: '+(k===n?'always ascending, since this is the final merge':'blocks alternate ascending / descending so that the next level sees <b>bitonic</b> (up-then-down) sequences')+'. 4 compares run in parallel; swaps happen only if a pair is out of order.',
+      d:{cmp:n/2,lau:1},
+      mem:{ host:[], global:[arr('d',[...state],{hi:[...hi],src:[...src]})], shared:[] } });
+  }
+  steps.push({ hl:[10,11,12], kind:'m', title:'Sorted, after 6 launches',
+    text:'The array is sorted: <b>'+state.join(', ')+'</b>. Stage count grows as ½·log₂n·(log₂n+1): 6 for n = 8, but only <b>136</b> for n = 65 536, each stage a fully parallel kernel. It does more compares than quicksort (O(n log² n) vs O(n log n)) but with <b>no data-dependent branching or ordering</b>, which suits a GPU.',
+    mem:{ host:[], global:[arr('d',[...state],{nw:idx([0,1,2,3,4,5,6,7])})], shared:[] } });
+  return { id:'sort', name:'015 · Bitonic sort', code, steps, counters:true, shared:false,
+    zl:{ global:['GPU global memory','blue = lower index (acts) · purple = its partner'] },
+    cnt:[{k:'lau',l:'Kernel launches',u:'',c:'c'},{k:'cmp',l:'Compare-exchanges',u:'',c:'c'}] };
+}
+
+/* ============================================================
+   Example 16 – Stream compaction (016)
+   ============================================================ */
+function exCompact(){
+  const code = [
+'// keep elements > threshold, packed, in order',
+'__global__ void makeFlags(const int* in, int* flags, int n, int th) {',
+'    int i = blockIdx.x * blockDim.x + threadIdx.x;',
+'    if (i < n) flags[i] = (in[i] > th) ? 1 : 0;',
+'}',
+'thrust::exclusive_scan(thrust::device, d_flags, d_flags + n, d_pos);',
+'__global__ void scatter(const int* in, const int* flags, const int* pos, int* out, int n) {',
+'    int i = blockIdx.x * blockDim.x + threadIdx.x;',
+'    if (i < n && flags[i]) out[pos[i]] = in[i];',
+'}',
+'// host: count = pos[n-1] + flags[n-1];  cudaMemcpy(res, d_out, count*4, D2H);'];
+  const b = builder();
+  const IN=[7,2,9,4,1,8,3,6], idx=n=>Array.from({length:n},(_,i)=>i);
+  b.push({ hl:[0], kind:'m', title:'Goal: filter, but keep the order',
+    text:'Keep elements greater than 4. Serially you would “append to the output”. In parallel, 8 threads cannot all append to the same place, so the trick is to <b>compute each survivor’s output position in advance</b>.',
+    mutate:s=>{ s.global=[arr('in',[...IN]),arr('flags',Array(8).fill(Q)),arr('pos',Array(8).fill(Q)),arr('out',Array(8).fill(Q))]; } });
+  b.push({ hl:[1,2,3], kind:'c', title:'Step 1: every thread tests its element → flag',
+    text:'Thread i writes 1 if <code>in[i] &gt; 4</code> else 0. Fully parallel, no dependencies: 8 compares at once.',
+    d:{ops:8},
+    mutate:s=>{ const f=b.get('global','flags'); f.vals=[1,0,1,0,0,1,0,1]; f.nw=idx(8); b.get('global','in').src=idx(8); } });
+  b.push({ hl:[5], kind:'c', title:'Step 2: exclusive scan of the flags = output positions',
+    text:'An <b>exclusive prefix sum</b> gives each element “how many survivors come <i>before</i> me”: [0,1,1,2,2,2,3,3]. That number is exactly the slot where a survivor must be written. This is the scan from example 009 (here from Thrust). It is the only step with cross-thread dependencies.',
+    d:{ops:8},
+    mutate:s=>{ const p=b.get('global','pos'); p.vals=[0,1,1,2,2,2,3,3]; p.nw=idx(8); b.get('global','flags').src=idx(8); } });
+  b.push({ hl:[6,7,8], kind:'c', title:'Step 3: survivors scatter themselves to out[pos[i]]',
+    text:'Threads with flag 1 write <code>out[pos[i]] = in[i]</code>: 7→slot 0, 9→slot 1, 8→slot 2, 6→slot 3. Every survivor has its <b>own</b> slot, so no collisions, no atomics, and the original order is preserved.',
+    d:{ops:4},
+    mutate:s=>{ const o=b.get('global','out'); o.vals=[7,9,8,6,Q,Q,Q,Q]; o.nw=[0,1,2,3]; b.get('global','in').src=[0,2,5,7]; b.get('global','pos').src=[0,2,5,7]; } });
+  b.push({ hl:[10], kind:'x', title:'Copy back only what survived',
+    text:'Count kept = last <code>pos</code> + last flag = 3 + 1 = <b>4</b>. Only 4 elements (16 bytes) cross PCIe, not 8. Filtering on the GPU <i>before</i> copying shrinks transfers, the same principle as reducing before copy-back in 004.',
+    flow:'d2h', flowLabel:'out[0..3] → CPU<br>16 B', d:{d2h:16},
+    mutate:s=>{ s.host=[arr('result',[7,9,8,6],{xf:[0,1,2,3]})]; b.get('global','out').src=[0,1,2,3]; } });
+  b.push({ hl:[0], kind:'m', title:'Why not atomicAdd on a counter?',
+    text:'<code>atomicAdd(&amp;count, 1)</code> would also give each survivor a slot, but <b>the order becomes random</b> (whichever thread wins first) and all threads queue on one address. Scan gives deterministic, ordered, conflict-free positions. Compaction underlies filtering, sparse data, and building work lists on the GPU.' });
+  return { id:'compact', name:'016 · Stream compaction', code, steps:b.steps, counters:true, shared:false,
+    cnt:[{k:'ops',l:'Parallel operations',u:'',c:'c'},{k:'d2h',l:'GPU → Host',u:' B',c:'x'}] };
+}
+
+/* ============================================================
+   Example 17 – Game of Life (017), simulated on a 6x6 torus
+   ============================================================ */
+function exLife(){
+  const code = [
+'__global__ void lifeStep(const unsigned char* cur, unsigned char* next) {',
+'    int x = blockIdx.x * blockDim.x + threadIdx.x;',
+'    int y = blockIdx.y * blockDim.y + threadIdx.y;',
+'    int n = 0;',
+'    for (int dy = -1; dy <= 1; dy++)',
+'        for (int dx = -1; dx <= 1; dx++)',
+'            if (dx || dy) n += cur[((y+dy+H)%H)*W + (x+dx+W)%W];   // wraps',
+'    unsigned char alive = cur[y*W + x];',
+'    next[y*W + x] = (n == 3) || (alive && n == 2);',
+'}',
+'// host: ping-pong between two buffers',
+'for (int s = 0; s < STEPS; s++) {',
+'    lifeStep<<<grid, block>>>(d[cur], d[1 - cur]);',
+'    cur = 1 - cur;                              // swap roles, no copy',
+'}'];
+  const W=6, H=6;
+  let g0 = Array(36).fill(0); [[1,0],[2,1],[0,2],[1,2],[2,2]].forEach(([x,y])=>g0[y*W+x]=1);
+  const nb = (g,x,y)=>{ let n=0; for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++) if(dx||dy) n+=g[((y+dy+H)%H)*W+(x+dx+W)%W]; return n; };
+  const step = g => g.map((a,i)=>{ const x=i%W,y=Math.floor(i/W),n=nb(g,x,y); return (n===3||(a&&n===2))?1:0; });
+  const gens=[g0]; for(let i=0;i<4;i++) gens.push(step(gens[i]));
+  const grid = (g,title,cls)=>imgGrid(H,W,(x,y)=>g[y*W+x]?'■':'',(x,y)=>(cls&&cls(x,y))||(g[y*W+x]?'blk':''),title);
+  const steps = [
+    { hl:[], kind:'m', title:'The rules, applied to every cell at once',
+      text:'Each cell looks at its 8 neighbours. <b>Alive</b> cell: survives with 2 or 3 live neighbours, else dies. <b>Dead</b> cell: is born with exactly 3. Shown: a <b>glider</b> on a 6×6 board whose edges wrap around. One thread per cell means 36 cells are decided simultaneously.',
+      viz: grid(gens[0],'Generation 0 (global buffer d[0])') },
+    { hl:[1,2,3,4,5,6], kind:'c', title:'One thread: count the 8 neighbours',
+      text:'Thread (2,1) (a live cell) reads its 3×3 neighbourhood and counts live neighbours, excluding itself. Edge cells use <code>% W</code> / <code>% H</code> to wrap. 8 reads per thread, and neighbouring threads re-read the same cells, so a shared-memory tile with a halo (as in 013) would speed this up.',
+      d:{rd:8},
+      viz: grid(gens[0],'Thread (2,1) looks at its neighbourhood: count = '+nb(gens[0],2,1),(x,y)=> (Math.abs(x-2)<=1&&Math.abs(y-1)<=1)? 'cur':'') },
+    { hl:[7,8], kind:'c', title:'Apply the rule, write to the OTHER buffer',
+      text:'This live cell has '+nb(gens[0],2,1)+' live neighbours, so it '+((gens[0][1*W+2]&&(nb(gens[0],2,1)===2||nb(gens[0],2,1)===3))?'survives':'dies')+'. The result goes into <code>next</code>, <b>not</b> back into <code>cur</code>. If it overwrote the cell in place, a neighbour thread might read the new value instead of the old one, which is a <b>race</b>.',
+      d:{rd:0},
+      viz: side(grid(gens[0],'cur (read only)'), grid(gens[1],'next (written by all 36 threads)')) },
+    { hl:[10,11,12,13], kind:'m', title:'Swap the buffers: no data is copied',
+      text:'<code>cur = 1 - cur</code> just changes which buffer is “current”. Generation 1 is now the input for the next launch, and the old buffer is reused as the output. This <b>ping-pong</b> pattern is how almost all iterative GPU simulations work.',
+      d:{gen:1},
+      viz: side(grid(gens[1],'Generation 1 (now d[1] is “cur”)'), grid(gens[0],'d[0] (free to be overwritten)',()=>'')) },
+    { hl:[11,12,13], kind:'c', title:'Run more generations entirely on the GPU',
+      text:'Each launch advances the board one generation; the data never leaves the GPU in between, so there is <b>no PCIe traffic per step</b>. Generations 2 and 3:',
+      d:{gen:2},
+      viz: side(grid(gens[2],'Generation 2'), grid(gens[3],'Generation 3')) },
+    { hl:[11,12,13], kind:'x', title:'After 4 generations the glider has moved diagonally',
+      text:'Generation 4 is generation 0 shifted by <b>(+1, +1)</b>: the glider “walked” one cell down-right. A moving shape is a handy correctness check, and 017 compares the GPU result with a CPU version. Only now would you copy the board back (32×32 bytes) to display it.',
+      d:{gen:1},
+      viz: side(grid(gens[0],'Generation 0'), grid(gens[4],'Generation 4: same shape, shifted (+1,+1)')) }
+  ];
+  return { id:'life', name:'017 · Game of Life', code, steps, counters:true, shared:false, noMem:true,
+    cnt:[{k:'rd',l:'Neighbour reads (1 thread)',u:'',c:'x'},{k:'gen',l:'Generations computed',u:'',c:'c'}] };
+}
+
+/* ---------- concept page: parallel patterns ---------- */
+function patCard(name, desc, inHi, outHi, used, note){
+  const row = (hi,n) => '<div class="cells">'+Array.from({length:n},(_,i)=>'<div class="cell'+(hi.includes(i)?' hi':'')+'" style="min-width:20px;height:20px"></div>').join('')+'</div>';
+  return '<div class="card pat"><h4>'+name+'</h4><p class="mute" style="margin:0 0 6px">'+desc+'</p>'+
+    '<div class="patd"><small>input</small>'+row(inHi,8)+'<small>output</small>'+row(outHi,8)+'</div>'+
+    '<p style="font-size:13px;margin:6px 0 0">'+note+'</p><p class="mute" style="margin:4px 0 0">Used in: '+used+'</p></div>';
+}
+function pgPatterns(){
+  return pageHTML({
+    title:'The 7 building-block patterns of parallel algorithms',
+    take:'Almost every GPU algorithm is a combination of a handful of patterns. Learn to <b>recognise the pattern</b> and you know the technique and its cost. Blue cells = what one output depends on.',
+    body:'<div class="cols2">'+
+    patCard('Map','each output depends on <b>one</b> input',[3],[3],'001, 002, 003','Perfectly parallel; limited only by memory bandwidth. <code>C[i] = A[i] + B[i]</code>')+
+    patCard('Stencil','each output depends on a <b>neighbourhood</b>',[2,3,4],[3],'010, 013, 017','Neighbours overlap, so load a tile + halo into shared memory once.')+
+    patCard('Reduce','many inputs → <b>one</b> output',[0,1,2,3,4,5,6,7],[0],'004, 012','Tree of partial sums; log₂N steps. Combine blocks with atomics or a second pass.')+
+    patCard('Scan (prefix sum)','output i = sum of inputs <b>0…i</b>',[0,1,2,3],[3],'009, 016','Looks serial, done in log steps. The workhorse for “where do I write?” problems.')+
+    patCard('Scatter / gather','arbitrary reads or writes by index',[1,5],[6,2],'008, 014, 016','Gather: read from computed positions. Scatter: write to them. Watch coalescing and collisions.')+
+    patCard('Histogram','many inputs → <b>few</b> bins, with collisions',[0,2,5,7],[1,2],'008','Atomics resolve collisions; privatise per block to cut contention.')+
+    patCard('Sort','reorder by key',[0,1,2,3,4,5,6,7],[0,1,2,3,4,5,6,7],'015','Sorting networks (bitonic) or radix sort; built from compare-exchange or scan + scatter.')+
+    '</div>'+
+    '<h3 class="sub">Compound recipes</h3><table class="kv">'+
+    '<tr><td><b>Stream compaction</b></td><td>map (flags) → <b>scan</b> → <b>scatter</b></td><td>016</td></tr>'+
+    '<tr><td><b>Dot product</b></td><td>map (multiply) → <b>reduce</b></td><td>004 + 012</td></tr>'+
+    '<tr><td><b>Matrix multiply</b></td><td>map over C’s cells, each a reduction over k, tiled for reuse</td><td>005</td></tr>'+
+    '<tr><td><b>Simulation (Game of Life)</b></td><td><b>stencil</b>, repeated with double buffering</td><td>017</td></tr>'+
+    '<tr><td><b>Radix sort</b></td><td>per-digit: histogram → scan → scatter</td><td>(next idea)</td></tr></table>'+
+    call('tip','<b>How to use this:</b> when you meet a new problem, ask “which pattern is it?”. The pattern tells you how to parallelise it, where the bottleneck will be (bandwidth, atomics, barriers), and which of the repo’s examples to copy from.'),
+    repo:['hist','scan','compact','life']
+  });
+}
+
+/* ============================================================
+   SM view helper: where do the blocks land on the GPU?
+   ============================================================ */
+function smView(placed, nSM, label){
+  nSM = nSM || 4;
+  let h = '<div class="strip"><h4>'+(label||'Blocks assigned to streaming multiprocessors (SMs)')+'</h4><div class="smrow">';
+  for (let s=0;s<nSM;s++){
+    const bl = placed[s]||[];
+    h += '<div class="smmini'+(bl.length?' busy':'')+'"><b>SM '+s+'</b>'+
+      (bl.length ? bl.map(x=>'<span class="bk">'+x+'</span>').join('') : '<span class="idlesm">idle</span>')+'</div>';
+  }
+  return h + '</div></div>';
+}
+
+/* ============================================================
+   Example 2 – Matrix addition (002), repo kernel MatrixAdd_B, N = 4
+   ============================================================ */
+function exMatAdd(){
+  const code = [
+'__global__ void MatrixAdd_B(const float* A, const float* B, float* C, int N) {',
+'    int i = blockIdx.x * blockDim.x + threadIdx.x;',
+'    int j = blockIdx.y * blockDim.y + threadIdx.y;',
+'    if (i >= N || j >= N) { return; }',
+'    C[i*N + j] = A[i*N + j] + B[i*N + j];',
+'}',
+'',
+'// host (diagram: N = 4; the file uses N = 10)',
+'A[i*N+j] = 1.0f;  B[i*N+j] = 2.0f;           // fill on the CPU',
+'cudaMalloc(&d_a, N*N*sizeof(float));  /* d_b, d_c the same */',
+'cudaMemcpy(d_a, A, N*N*sizeof(float), cudaMemcpyHostToDevice);  /* and B */',
+'dim3 dimBlock(32, 16);',
+'dim3 dimGrid(ceil(N / 32.0f), ceil(N / 16.0f));',
+'MatrixAdd_B<<<dimGrid, dimBlock>>>(d_a, d_b, d_c, N);',
+'cudaMemcpy(C, d_c, N*N*sizeof(float), cudaMemcpyDeviceToHost);'];
+  const b = builder();
+  const ones = Array(16).fill(1), twos = Array(16).fill(2), threes = Array(16).fill(3), qs = Array(16).fill(Q);
+  const idx = n => Array.from({length:n},(_,i)=>i);
+  // 2D thread picture: 8 x 6 corner of the 32 x 16 block; threads with x<4 and y<4 are useful
+  const thr = (cls, title) => imgGrid(6,8,(x,y)=>'('+x+','+y+')',cls,title);
+  const act = (x,y)=> (x<4&&y<4) ? 'blk' : 'zero';
+  b.push({ hl:[7,8], kind:'h', title:'A 4×4 matrix is stored as a flat array, row after row',
+    text:'Element (row i, column j) lives at <code>A[i*N + j]</code>. Memory is one-dimensional, so a 2D matrix is just a convention on top of a flat array. A is all 1s, B is all 2s, so every C should be 3.',
+    mutate:s=>{ s.host=[arr('A',[...ones]),arr('B',[...twos]),arr('C',[...qs])]; } });
+  b.push({ hl:[9], kind:'m', title:'cudaMalloc: three flat arrays on the GPU',
+    text:'Room for N×N floats each = 64 bytes. Still no data moved.',
+    mutate:s=>{ s.global=[arr('d_a',[...qs]),arr('d_b',[...qs]),arr('d_c',[...qs])]; } });
+  b.push({ hl:[10], kind:'x', title:'Copy A (64 bytes) to the GPU',
+    text:'Same <code>cudaMemcpy</code> as in 001; only the byte count changes, <code>N*N*sizeof(float)</code>.',
+    flow:'h2d', flowLabel:'A → d_a<br>64 B', d:{h2d:64},
+    mutate:s=>{ const g=b.get('global','d_a'); g.vals=[...ones]; g.xf=idx(16); b.get('host','A').src=idx(16); } });
+  b.push({ hl:[10], kind:'x', title:'Copy B (64 bytes) to the GPU',
+    text:'Two inputs travel in, one output will travel back. 128 bytes in, 64 bytes out for just 16 additions: still a tiny job, as in 001.',
+    flow:'h2d', flowLabel:'B → d_b<br>64 B', d:{h2d:64},
+    mutate:s=>{ const g=b.get('global','d_b'); g.vals=[...twos]; g.xf=idx(16); b.get('host','B').src=idx(16); } });
+  b.push({ hl:[11,12], kind:'c', title:'A 2D block: dim3(32, 16)',
+    text:'<code>dim3</code> gives x and y dimensions. A block is 32 × 16 = <b>512 threads</b> arranged as a rectangle. The grid is <code>ceil(4/32) × ceil(4/16)</code> = 1 × 1 block. We only need 16 threads, so <b>496 of 512 will be idle</b>. (Realistic sizes are far larger than N; this is only a small demo.)',
+    viz: thr(act,'Corner of the 32×16 block, thread (x,y) · blue = needed (4×4), grey = no work') });
+  b.push({ hl:[13], kind:'c', title:'Launch: all 512 threads start',
+    text:'One block, 512 threads, running the same code on one SM. The launch returns immediately (asynchronous).',
+    viz: thr(()=> 'blk','All 512 threads start (only the 8×6 corner is drawn)')+smView({0:['Block (0,0): 512 threads']},4,'It lands on one SM; the others stay idle') });
+  b.push({ hl:[1,2], kind:'c', title:'Each thread finds its (i, j)',
+    text:'<code>i = blockIdx.x·blockDim.x + threadIdx.x</code>, <code>j = blockIdx.y·blockDim.y + threadIdx.y</code>. With one block these are simply the thread’s own (x, y). Thread (2,1) gets i = 2, j = 1.',
+    viz: thr((x,y)=> (x===2&&y===1)?'cur':act(x,y),'Thread (2,1) picks element i=2, j=1') });
+  b.push({ hl:[3], kind:'c', title:'The guard: return if outside the matrix',
+    text:'<code>if (i &gt;= N || j &gt;= N) return;</code> stops the 496 extra threads. It must use <b>||</b> (“either coordinate is outside”). The original code used <b>&amp;&amp;</b>, which only stopped threads outside in <i>both</i> directions and let the rest write past the array.',
+    viz: thr(act,'Idle threads return; the 4×4 corner continues') });
+  b.push({ hl:[4], kind:'c', title:'The work: one addition per thread',
+    text:'Thread (i,j) reads <code>A[i*N+j]</code> and <code>B[i*N+j]</code> and writes one element of C. 16 threads, 16 additions, all in parallel.',
+    d:{ops:16},
+    mutate:s=>{ const g=b.get('global','d_c'); g.vals=[...threes]; g.nw=idx(16); b.get('global','d_a').src=idx(16); b.get('global','d_b').src=idx(16); } });
+  b.push({ hl:[1,2,4], kind:'m', title:'Look at which addresses neighbouring threads touch',
+    text:'Neighbouring threads differ in <code>threadIdx.x</code>, which became <code>i</code>, the <b>row</b>. So thread (0,0), (1,0), (2,0), (3,0) write C[0], C[4], C[8], C[12]: addresses <b>N floats apart</b>. A warp doing this needs up to 32 memory transactions instead of 1. Make x the <b>column</b> (<code>j = … threadIdx.x</code>) and neighbours write C[0],C[1],C[2],C[3]: <b>coalesced</b>. See the “Coalescing” infographic.',
+    viz: side(imgGrid(4,4,(x,y)=>y*4+x,(x,y)=> x===0?'halo':'','Repo kernel: threads (0..3, 0) write the highlighted column'),
+              imgGrid(4,4,(x,y)=>y*4+x,(x,y)=> y===0?'blk':'','x as column: the same 4 threads write one contiguous row')) });
+  b.push({ hl:[14], kind:'x', title:'Copy the result back',
+    text:'<code>cudaMemcpy</code> device→host waits for the kernel to finish, then moves 64 bytes. All 16 values are 3.',
+    flow:'d2h', flowLabel:'d_c → C<br>64 B', d:{d2h:64},
+    mutate:s=>{ const h=b.get('host','C'); h.vals=[...threes]; h.xf=idx(16); b.get('global','d_c').src=idx(16); } });
+  return { id:'madd', name:'002 · Matrix addition (2D)', code, steps:b.steps, counters:true, shared:false };
+}
+
+/* ============================================================
+   Example 3 – Matrix × vector (003), N = 4
+   ============================================================ */
+function exMatVec(){
+  const code = [
+'__global__ void vectorMatrixMult(const float* A, const float* B, float* C, int N) {',
+'    int i = blockIdx.x * blockDim.x + threadIdx.x;      // my row',
+'    if (i < N) {',
+'      float sum = 0.0f;',
+'      for (int j = 0; j < N; j++) {',
+'         sum += A[i*N + j] * B[j];',
+'      }',
+'      C[i] = sum;',
+'    }',
+'}',
+'',
+'// host (diagram: N = 4)',
+'cudaMemcpy(d_a, A, N*N*4, H2D);  cudaMemcpy(d_b, B, N*4, H2D);',
+'vectorMatrixMult<<<gridsize, blocksize>>>(d_a, d_b, d_c, N);',
+'cudaMemcpy(C, d_c, N*4, D2H);'];
+  const b = builder();
+  const A=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16], B=[1,0,2,1], C=[11,27,43,59];
+  const idx=n=>Array.from({length:n},(_,i)=>i);
+  const col = j => [0,1,2,3].map(i=>i*4+j);
+  b.push({ hl:[11,12], kind:'x', title:'Send the matrix (64 B) and the vector (16 B)',
+    text:'<b>C = A × B</b> where A is 4×4 and B has 4 entries. Row i of C is the <b>dot product</b> of row i of A with B. The matrix goes in row-major (flat), the vector as is.',
+    flow:'h2d', flowLabel:'A, B →<br>80 B', d:{h2d:80},
+    mutate:s=>{ s.host=[arr('A',[...A],{src:idx(16)}),arr('B',[...B],{src:idx(4)}),arr('C',Array(4).fill(Q))];
+      s.global=[arr('d_a',[...A],{xf:idx(16)}),arr('d_b',[...B],{xf:idx(4)}),arr('d_c',Array(4).fill(Q))];
+      s.shared=[arr('sum (register per thread)',[Q,Q,Q,Q])]; } });
+  b.push({ hl:[13,1], kind:'c', title:'One thread per ROW',
+    text:'Unlike 001 (one thread per element), here <b>one thread computes one whole output element</b>, which needs a dot product, so each thread loops over its row. 4 rows → 4 active threads out of a 256-thread block; the other 252 fail <code>i &lt; N</code>.',
+    viz: threadStrip8('T0–T3 = rows 0–3', 4, 'run') ,
+    mutate:s=>{ b.get('global','d_a').src=idx(16); } });
+  b.push({ hl:[3,4,5], kind:'c', title:'Loop j = 0: every thread multiplies its first element',
+    text:'Thread i reads <code>A[i*N + 0]</code> (first column) and <code>B[0]</code> = 1. All four threads read the <b>same</b> <code>B[0]</code> (the hardware broadcasts it) but <b>different</b> A elements. <code>sum</code> is a register, one per thread: [1·1, 5·1, 9·1, 13·1].',
+    d:{ops:4},
+    mutate:s=>{ const t=b.get('shared','sum (register per thread)'); t.vals=[1,5,9,13]; t.hi=idx(4); b.get('global','d_a').src=col(0); b.get('global','d_b').src=[0]; } });
+  b.push({ hl:[4,5], kind:'c', title:'Loop j = 1: B[1] is 0, so nothing is added',
+    text:'<code>sum += A[i*N+1] * B[1]</code> with B[1] = 0. The work is still done (the GPU does not know it is zero). Each thread walks along <b>its own row</b>.',
+    d:{ops:4},
+    mutate:s=>{ const t=b.get('shared','sum (register per thread)'); t.vals=[1,5,9,13]; t.hi=idx(4); b.get('global','d_a').src=col(1); b.get('global','d_b').src=[1]; } });
+  b.push({ hl:[4,5], kind:'c', title:'Loop j = 2: B[2] = 2',
+    text:'Each thread adds 2 × its third element: 1 + 3·2 = 7, 5 + 7·2 = 19, 9 + 11·2 = 31, 13 + 15·2 = 43.',
+    d:{ops:4},
+    mutate:s=>{ const t=b.get('shared','sum (register per thread)'); t.vals=[7,19,31,43]; t.hi=idx(4); b.get('global','d_a').src=col(2); b.get('global','d_b').src=[2]; } });
+  b.push({ hl:[4,5,6], kind:'c', title:'Loop j = 3: B[3] = 1, loop ends',
+    text:'Last term: + 4, + 8, + 12, + 16 → sums are now <b>[11, 27, 43, 59]</b>. Each thread did N multiply-adds <b>serially</b> (a loop), but the 4 threads run in parallel.',
+    d:{ops:4},
+    mutate:s=>{ const t=b.get('shared','sum (register per thread)'); t.vals=[11,27,43,59]; t.hi=idx(4); b.get('global','d_a').src=col(3); b.get('global','d_b').src=[3]; } });
+  b.push({ hl:[7], kind:'m', title:'Each thread writes its one result',
+    text:'<code>C[i] = sum</code>: 4 writes from 4 threads, adjacent addresses, so the write is coalesced.',
+    mutate:s=>{ const g=b.get('global','d_c'); g.vals=[...C]; g.nw=idx(4); b.get('shared','sum (register per thread)').src=idx(4); } });
+  b.push({ hl:[14], kind:'x', title:'Copy 16 bytes back',
+    text:'Only the 4-element result returns: 16 bytes, versus 80 bytes sent in. Good: <b>the output is much smaller than the input</b> (like a reduction).',
+    flow:'d2h', flowLabel:'d_c → C<br>16 B', d:{d2h:16},
+    mutate:s=>{ const h=b.get('host','C'); h.vals=[...C]; h.xf=idx(4); b.get('global','d_c').src=idx(4); } });
+  b.push({ hl:[1,3,4,5], kind:'m', title:'Limits of this design (what to learn next)',
+    text:'(1) With N = 10 only <b>10 threads</b> run: far too few to occupy a GPU, which wants thousands. (2) Neighbouring threads read <code>A[i*N+j]</code>, addresses N apart: <b>uncoalesced</b>. (3) A better design gives <b>one warp per row</b>: the 32 lanes read a row with neighbouring addresses, then combine with the warp-shuffle reduction from example 012. That uses far more threads and coalesced reads.' });
+  return { id:'mvec', name:'003 · Matrix × vector', code, steps:b.steps, counters:true, shared:true,
+    zl:{ shared:['Registers (one per thread)','sum is a local variable → lives in a register'] },
+    cnt:[{k:'h2d',l:'Host → GPU',u:' B',c:'x'},{k:'d2h',l:'GPU → Host',u:' B',c:'x'},{k:'ops',l:'Multiply-adds',u:'',c:'c'}] };
+}
+
+/* ============================================================
+   Example 6 – Timing with CUDA events (006)
+   ============================================================ */
+function timingViz(stage){
+  const bars = [
+    // [lane, start, end, cls, text, minStage]
+    ['cpu',0,0.4,'h','launch',2],
+    ['gpu',0.4,2.2,'c','warm-up (slow)',2],
+    ['cpu',0.4,0.6,'x','',3],
+    ['gpu',2.2,2.35,'x','',3],
+    ['cpu',0.6,1.4,'h','queue 3 launches',4],
+    ['gpu',2.35,4.0,'c','run 1',4],['gpu',4.0,5.65,'c','run 2',4],['gpu',5.65,7.3,'c','run 3',4],
+    ['cpu',1.4,1.6,'x','',5],
+    ['gpu',7.3,7.45,'x','',5],
+    ['cpu',1.6,7.45,'w','cudaEventSynchronize: CPU waits for the GPU',6]
+  ];
+  const lane = (name, which) => '<div class="lane"><div class="l">'+name+'</div><div class="track">'+
+    bars.filter(b=>b[0]===which && stage>=b[5]).map(b=>'<div class="bar '+b[3]+'" style="left:'+(b[1]*100/8)+'%;width:calc('+((b[2]-b[1])*100/8)+'% - 2px)">'+b[4]+'</div>').join('')+'</div></div>';
+  let h = '<div class="gantt"><h4>Timeline (time →)</h4>'+lane('CPU','cpu')+lane('GPU','gpu')+
+    '<div class="pleg" style="margin-left:100px"><span style="--c:var(--xfer)">event marker</span><span style="--c:var(--comp)">kernel</span><span style="--c:#8793a8">CPU work</span></div>';
+  if (stage>=5) h += '<div class="callout warn" style="margin-left:100px"><b>A CPU timer around the launch loop would read ≈ 0.8 units.</b> The GPU actually needed ≈ 4.95 between the two event markers.</div>';
+  if (stage>=7) h += '<div class="callout tip" style="margin-left:100px"><b>cudaEventElapsedTime(start, stop)</b> = GPU time between the markers ≈ 4.95 → divide by REPS (3 here) = ≈ 1.65 per run.</div>';
+  return h + '</div>';
+}
+function exTiming(){
+  const code = [
+'cudaEvent_t start, stop;',
+'cudaEventCreate(&start); cudaEventCreate(&stop);',
+'',
+'kernel<<<grid, block>>>(a, b, c, n);              // warm-up run',
+'cudaEventRecord(start);                           // marker on the GPU timeline',
+'for (int i = 0; i < REPS; i++)',
+'    kernel<<<grid, block>>>(a, b, c, n);          // returns immediately',
+'cudaEventRecord(stop);',
+'cudaEventSynchronize(stop);                       // CPU waits for the stop marker',
+'float ms; cudaEventElapsedTime(&ms, start, stop);',
+'float perRun = ms / REPS;'];
+  const steps = [
+    { hl:[0,1], kind:'h', title:'Create two events',
+      text:'An <b>event</b> is a marker you can drop into the GPU’s own queue of work. When the GPU reaches it, it records a timestamp. Creating them is cheap CPU-side setup.', viz:timingViz(1) },
+    { hl:[3], kind:'c', title:'Warm-up launch (not timed)',
+      text:'The first launch pays one-time costs (loading the kernel, initialising the context, cold caches). Run it once <b>before</b> measuring so those do not pollute your numbers. The CPU hands off the launch in a flash; the GPU then takes longer.', viz:timingViz(2) },
+    { hl:[4], kind:'c', title:'Record the start event',
+      text:'<code>cudaEventRecord(start)</code> is also queued: the CPU returns instantly, and the GPU will stamp the time <b>when it gets there</b> (after the warm-up kernel), not when the CPU issued the call.', viz:timingViz(3) },
+    { hl:[5,6], kind:'c', title:'Queue several kernel launches',
+      text:'The loop issues REPS launches. Each returns immediately, so the CPU finishes queueing in a very short time while the GPU is still busy. Running several times and averaging smooths out noise.', viz:timingViz(4) },
+    { hl:[7], kind:'c', title:'Record the stop event',
+      text:'The stop marker goes <b>behind</b> all the kernels in the queue, so it is stamped only after the last one finishes. The CPU has finished issuing everything but nothing has been measured yet.', viz:timingViz(5) },
+    { hl:[8], kind:'c', title:'cudaEventSynchronize: wait until the GPU reaches “stop”',
+      text:'Now the CPU deliberately <b>blocks</b> until the stop marker has been hit. Reading the elapsed time before this would give garbage or an error.', viz:timingViz(6) },
+    { hl:[9,10], kind:'m', title:'Read the elapsed time',
+      text:'<code>cudaEventElapsedTime</code> returns the milliseconds <b>between the two GPU timestamps</b>: pure GPU time, unaffected by CPU speed or launch overhead. Divide by REPS for the per-run time. From this you can compute GFLOP/s (= 2·N³ / time for matmul) or GB/s (= bytes / time for a copy) to compare kernels fairly.', viz:timingViz(7) }
+  ];
+  return { id:'time', name:'006 · Timing with events', code, steps, counters:false, shared:false, noMem:true };
+}
+
+/* ============================================================
+   Concept page: inside the GPU (die, SMs, HBM) + block scheduler
+   ============================================================ */
+function hbmStack(label){
+  return '<div class="hbm"><b>'+label+'</b>'+'<i></i><i></i><i></i><i></i><i></i><u>base die</u></div>';
+}
+function smBox(n){ return '<div class="smc"><b>SM '+n+'</b></div>'; }
+function pgInside(){
+  let gpcs = '';
+  for (let g=0;g<4;g++){ gpcs += '<div class="gpc"><small>GPC '+g+'</small><div class="smgrid">'; for (let s=0;s<4;s++) gpcs += smBox(g*4+s); gpcs += '</div></div>'; }
+  let part = '';
+  for (let p=0;p<4;p++){ part += '<div class="part"><div class="ws">warp scheduler<br>+ dispatch</div><div class="cores">'+Array(32).fill('<i></i>').join('')+'</div><div class="tc">tensor core</div></div>'; }
+  return pageHTML({
+    title:'Inside the GPU: the die, SMs and HBM',
+    take:'A GPU is <b>many SMs</b> on one die, fed by <b>stacked HBM memory</b> sitting right next to it. Your <b>blocks</b> are handed to SMs; your <b>global memory</b> is the HBM. Seeing the layout explains why some things are fast and others are not.',
+    body:
+    '<h3 class="sub">1 · The package (schematic, not to scale)</h3>'+
+    '<div class="board">'+
+      '<div class="hbmcol">'+hbmStack('HBM stack')+hbmStack('HBM stack')+'</div>'+
+      '<div class="die"><div class="dielabel">GPU die</div>'+
+        '<div class="sched">GigaThread engine · <b>block scheduler</b> (hands blocks to SMs)</div>'+
+        '<div class="gpcs">'+gpcs+'</div>'+
+        '<div class="l2">L2 cache (shared by all SMs, several – tens of MB)</div>'+
+        '<div class="mc">Memory controllers → wide buses to HBM</div>'+
+        '<div class="io">PCIe / NVLink interface ⇄ host CPU</div></div>'+
+      '<div class="hbmcol">'+hbmStack('HBM stack')+hbmStack('HBM stack')+'</div>'+
+    '</div>'+
+    '<div class="legend"><span style="--c:#8b5cf6">HBM = your global memory (cudaMalloc)</span><span style="--c:var(--shared)">SMs = where your blocks run</span><span style="--c:var(--xfer)">PCIe / NVLink = the link to the CPU</span></div>'+
+    '<div class="cols2">'+
+    '<div class="card"><h4>What is HBM?</h4><p style="font-size:14px;margin:0">High Bandwidth Memory: DRAM chips <b>stacked vertically</b> and placed beside the GPU on the same package, connected by thousands of tiny wires (an <i>interposer</i>). Each stack has a very wide bus (~1024 bits), so a few stacks together deliver <b>~2–3+ TB/s</b>. Gaming cards use GDDR instead: separate chips around the board, narrower but faster pins, ~0.5–1 TB/s.</p></div>'+
+    '<div class="card"><h4>Typical sizes (examples vary by model)</h4><table class="kv" style="margin:0;font-size:13px">'+
+    '<tr><td>SMs</td><td>~80 – 130+ per GPU</td></tr>'+
+    '<tr><td>FP32 cores per SM</td><td>64 – 128</td></tr>'+
+    '<tr><td>Threads resident per SM</td><td>up to 1536 – 2048</td></tr>'+
+    '<tr><td>Registers per SM</td><td>64K × 32-bit (256 KB)</td></tr>'+
+    '<tr><td>Shared mem / L1 per SM</td><td>up to ~100 – 230 KB</td></tr>'+
+    '<tr><td>HBM capacity</td><td>40 – 192 GB</td></tr></table></div></div>'+
+    '<h3 class="sub">2 · Zoom into one SM (streaming multiprocessor)</h3>'+
+    '<div class="smzoom"><div class="smhead">One SM · 4 sub-partitions (diagram shows 32 of the cores per partition)</div>'+
+    '<div class="parts">'+part+'</div>'+
+    '<div class="smmem"><div class="rf">Register file (64K regs, split among resident threads)</div><div class="shm">Shared memory / L1 cache <small>← <code>__shared__</code> lives here</small></div><div class="lsu">Load/store units → L2 → HBM</div></div></div>'+
+    '<div class="cols2">'+
+    call('tip','<b>A block lives on one SM for its whole life.</b> That is why <code>__shared__</code> memory is per-block and why <code>__syncthreads()</code> only syncs one block: the threads share one SM’s SRAM and scheduler.')+
+    call('tip','<b>An SM runs many blocks and warps at once</b> (limited by registers, shared memory and 2048-ish threads). While one warp waits on HBM, the scheduler runs another. This is the latency hiding from the first page, and why <b>occupancy</b> matters.')+'</div>'+
+    '<h3 class="sub">3 · Follow one float from HBM to a core</h3>'+
+    '<div class="path">'+
+    '<div class="hop hbm1"><b>HBM</b><span>~400–800 cycles</span><small>global memory, large</small></div><div class="ar">→</div>'+
+    '<div class="hop"><b>L2</b><span>~200 cycles</span><small>shared by all SMs</small></div><div class="ar">→</div>'+
+    '<div class="hop"><b>L1 / shared</b><span>~20–30 cycles</span><small>on the SM</small></div><div class="ar">→</div>'+
+    '<div class="hop reg"><b>Register</b><span>~1 cycle</span><small>private to a thread</small></div><div class="ar">→</div>'+
+    '<div class="hop core"><b>Core</b><span>the add / multiply</span><small>FP32 ALU</small></div></div>'+
+    '<p class="mute">Every optimisation in the repo shortens this path for repeated data: tiling keeps values in shared memory (005, 013), registers hold running sums (003, 004), coalescing makes one HBM request serve a whole warp.</p>'+
+    '<h3 class="sub">4 · Interactive: how blocks are spread over SMs</h3>'+
+    '<div class="ctl"><label>SMs on the GPU <b id="sc-sv"></b><input type="range" id="sc-s" min="2" max="12" value="4"></label>'+
+    '<label>Blocks you launch <b id="sc-bv"></b><input type="range" id="sc-b" min="1" max="48" value="10"></label>'+
+    '<label>Blocks that fit on one SM at once <b id="sc-rv"></b><input type="range" id="sc-r" min="1" max="4" value="2"></label></div>'+
+    '<div id="sc-out"></div>'+
+    call('warn','<b>Too few blocks leaves SMs idle</b> (try 1–3 blocks on 12 SMs). <b>Many more blocks than SMs is fine</b>: they queue in waves, so write kernels that launch thousands of blocks and let the scheduler balance. This is also why 001–003 (N = 10) barely touch the GPU.'),
+    repo:['vec','red']
+  });
+}
+function initInside(root){
+  const $ = s => root.querySelector(s);
+  function draw(){
+    const S=+$('#sc-s').value, B=+$('#sc-b').value, R=+$('#sc-r').value, cap=S*R, waves=Math.ceil(B/cap);
+    $('#sc-sv').textContent=S; $('#sc-bv').textContent=B; $('#sc-rv').textContent=R;
+    const per=[]; for(let s=0;s<S;s++) per.push([]);
+    for(let b=0;b<B;b++){ const wave=Math.floor(b/cap); const slot=b%cap; per[slot%S].push({b,wave}); }
+    const usedSMs=new Set(); per.forEach((l,i)=>{ if(l.length) usedSMs.add(i); });
+    const colors=['#dbeafe','#dcfce7','#ffedd5','#fce7f3','#ede9fe','#fef9c3','#cffafe','#fee2e2'];
+    let h='<div class="counters"><div class="cnt c"><div class="k">Blocks resident at once</div><div class="v">'+Math.min(B,cap)+'</div></div>'+
+      '<div class="cnt x"><div class="k">Waves needed</div><div class="v">'+waves+'</div></div>'+
+      '<div class="cnt '+(usedSMs.size<S?'x':'c')+'"><div class="k">SMs doing work</div><div class="v">'+usedSMs.size+' / '+S+'</div></div></div>';
+    h+='<div class="smrow">'+per.map((l,i)=>'<div class="smmini'+(l.length?' busy':'')+'"><b>SM '+i+'</b>'+(l.length?l.map(x=>'<span class="bk" style="background:'+colors[x.wave%colors.length]+'">B'+x.b+(waves>1?' · wave '+(x.wave+1):'')+'</span>').join(''):'<span class="idlesm">idle</span>')+'</div>').join('')+'</div>';
+    $('#sc-out').innerHTML=h;
+  }
+  ['#sc-s','#sc-b','#sc-r'].forEach(s=>$(s).addEventListener('input',draw)); draw();
+}
+
+const EXAMPLES = [ex1(), exMatAdd(), exMatVec(), ex2(), exTiled(), exTiming(), ex3(), exHist(), exScan(), exConv(), exUM(), exShfl(), exBlur(), exTranspose(), exBitonic(), exCompact(), exLife()];
 /* ============================================================
    CONCEPT INFOGRAPHICS
    ============================================================ */
@@ -1276,18 +1841,22 @@ function pgCheat(){
 function pgMap(){
   const rows = [
     ['001','Vector add','threads, blocks, global index, copies','vec'],
-    ['002','Matrix add','2D indexing, coalescing awareness',''],
-    ['003','Matrix × vector','one thread per row',''],
+    ['002','Matrix add','2D indexing, coalescing awareness','madd'],
+    ['003','Matrix × vector','one thread per row','mvec'],
     ['004','Reduction','shared memory, barriers, atomics','red'],
     ['005','Tiled matmul','data reuse through shared tiles','tile'],
-    ['006','Event timing','measuring async GPU work',''],
+    ['006','Event timing','measuring async GPU work','time'],
     ['007','Streams','overlap copy and compute','str'],
     ['008','Histogram','atomics, privatization','hist'],
     ['009','Prefix scan','log-depth parallel algorithm','scan'],
     ['010','1D convolution','constant memory, halo cells','conv'],
     ['011','Unified memory','implicit migration','um'],
     ['012','Warp shuffle','register-level communication','shfl'],
-    ['013','2D blur','2D tile with halo','blur']];
+    ['013','2D blur','2D tile with halo','blur'],
+    ['014','Matrix transpose','coalescing, bank conflicts, padding','trans'],
+    ['015','Bitonic sort','sorting networks, many small launches','sort'],
+    ['016','Stream compaction','flag → scan → scatter','compact'],
+    ['017','Game of Life','2D stencil, double buffering','life']];
   return pageHTML({
     title:'Learning map: which idea does each example teach?',
     take:'Each step adds one new concept to the previous ones. The coloured tags show the <i>recurring</i> ideas across the repo.',
@@ -1305,9 +1874,11 @@ function pgMap(){
 
 const CONCEPTS = [
   { name:'Why a GPU?', render:pgCpuGpu },
+  { name:'Inside the GPU (SMs & HBM)', render:pgInside, init:initInside },
   { name:'Threads & blocks', render:pgHierarchy },
   { name:'Memory hierarchy', render:pgMemory },
   { name:'Life of a program', render:pgLife },
+  { name:'Parallel patterns', render:pgPatterns },
   { name:'Index calculator', render:pgIndex, init:initIndex },
   { name:'Is offloading worth it?', render:pgPerf, init:initPerf },
   { name:'Coalescing', render:pgCoalesce, init:initCoalesce },
@@ -1342,7 +1913,7 @@ function memHTML(ex, step){
   const pcie = '<div class="pcie '+(flow?'on':'')+(flow==='d2h'?' back':'')+'">' +
     '<div class="name">PCIe bus</div><div class="dir">'+(flow==='d2h'?'◀':flow?'▶':'⇄')+'</div><div class="pipe"></div>' +
     '<div class="lbl">'+(step.flowLabel||'')+'</div></div>';
-  let gpu = '<div class="zone gpu">'+L('global','GPU global memory (VRAM)','large · slow (~hundreds of cycles)')+zoneHTML(m.global,'nothing here yet')+'</div>';
+  let gpu = '<div class="zone gpu">'+L('global','GPU global memory (HBM / VRAM)','off-chip DRAM beside the die · large · slow (~hundreds of cycles)')+zoneHTML(m.global,'nothing here yet')+'</div>';
   if (ex.shared) gpu += '<div class="zone sh">'+L('shared','Shared memory (on-chip, per block)','tiny · fast (~a few cycles)')+zoneHTML(m.shared,'not used yet')+'</div>';
   return '<div class="map"><div class="zone host">'+L('host','Host (CPU RAM)','your normal C variables')+zoneHTML(m.host,'—')+'</div>' + pcie + '<div>' + gpu + '</div></div>';
 }

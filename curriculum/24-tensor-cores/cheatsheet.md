@@ -1,0 +1,14 @@
+# Tensor core cheatsheet (module 24) - code untested; verify against NVIDIA docs
+- **Why:** one MMA instruction = hundreds-thousands of FMAs; amortises fetch/decode/register traffic. m16n8k16 = 2048 FMAs = 4096 FLOP.
+- **Formats (S/E/M):** FP32 1/8/23 | TF32 1/8/10 | FP16 1/5/10 (max 65504) | BF16 1/8/7 | E4M3 1/4/3 (max 448) | E5M2 1/5/2 (max 57344) | FP4 E2M1 (max 6, needs block scales) | INT8 (INT32 accumulate).
+- **Rule:** low-precision inputs, FP32 accumulate. Training: BF16 (no loss scaling) or FP16 (+loss scaling).
+- **Generations:** Volta sm_70 FP16 | Turing 75 INT8/4 | Ampere 80/86 BF16,TF32,cp.async,ldmatrix | Ada 89 FP8 | Hopper 90a wgmma+TMA+clusters | Blackwell 100 tcgen05+TMEM+FP4/FP6.
+- **WMMA:** `#include <mma.h>`; `nvcuda::wmma`; `fragment<matrix_a|matrix_b|accumulator,16,16,16,half,row_major>`; `fill_fragment`, `load_matrix_sync`, `mma_sync`, `store_matrix_sync`. All 32 lanes call together. ldm multiple of 8 (16-bit).
+- **PTX:** `mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {d0..d3},{a0..a3},{b0,b1},{c0..c3};` lane: g=lane/4, t=lane%4.
+  - A: a0(g,2t..) a1(g+8,2t..) a2(g,2t+8..) a3(g+8,2t+8..) | B: b0(rows 2t,2t+1;col g) b1(rows 2t+8,2t+9;col g) | C: (g,2t),(g,2t+1),(g+8,2t),(g+8,2t+1).
+- **ldmatrix:** `ldmatrix.sync.aligned.m8n8.x4.shared.b16`; lane supplies row address (16B aligned); `.trans` transposes. Row = lane%16, col = (lane/16)*8 gives A fragment.
+- **Smem:** 32 banks x 4B; pad or swizzle rows to avoid ldmatrix conflicts.
+- **Hopper:** (wgmma is Hopper-only, removed on sm_100) TMA = async bulk tensor copy via descriptor + mbarrier. wgmma = async, warp group (128 thr), B from smem, compile `sm_90a`.
+- **Blackwell:** tcgen05.mma issued by one thread, accumulators in TMEM, CTA-pair MMA, block-scaled FP4/FP6/FP8.
+- **Use:** cuBLAS/cuBLASLt first -> CUTLASS/CuTe/Triton for fusions -> raw PTX last.
+- **Beware:** sparsity-inflated headline TFLOP/s; dims must be multiples of tile sizes; profile with Nsight Compute.

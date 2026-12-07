@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GEMM data movement: HBM, L2, shared memory, registers</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#566074; --line:#e3e6ec;
+  --xfer:#c2410c; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a43; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:14px 24px 6px}
+h1{margin:4px 0 0;font-size:22px}
+header p{margin:2px 0 0;color:var(--mute);max-width:980px}
+.back{font-size:13px;font-weight:600}
+.wrap{display:grid;grid-template-columns:minmax(0,7fr) minmax(300px,4fr);gap:16px;padding:8px 24px 28px}
+@media(max-width:1000px){.wrap{grid-template-columns:1fr}}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.panel h2{margin:0;padding:9px 14px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.pad{padding:12px 14px}
+button{font:inherit;border:1px solid #b9c0cf;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button.sch{border-radius:999px;font-size:13px}
+button.sch[aria-pressed=true]{background:var(--comp);border-color:var(--comp);color:#fff;font-weight:600}
+.ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 18px}
+.ctrls label{display:block;font-size:12px;color:var(--mute);font-weight:600}
+.ctrls label b{color:var(--ink);font-family:ui-monospace,Menlo,monospace}
+.ctrls input[type=range],.ctrls select{width:100%;margin-top:2px}
+select{font:inherit;padding:4px;border-radius:6px;border:1px solid #b9c0cf}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+svg{display:block;width:100%;height:auto}
+svg text{font-family:ui-monospace,Menlo,monospace}
+.flow{stroke-dasharray:8 6;animation:dash .8s linear infinite}
+.flow.off{animation:none;stroke-dasharray:none;opacity:.25}
+@keyframes dash{to{stroke-dashoffset:-14}}
+@media(prefers-reduced-motion:reduce){.flow{animation:none}}
+.counters{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:10px 14px}
+.cnt{border-radius:10px;padding:6px 10px;background:#f3f5fa}
+.cnt .v{font-size:18px;font-weight:700;font-family:ui-monospace,Menlo,monospace}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.cnt.x{background:var(--xfer-bg)}.cnt.c{background:var(--comp-bg)}.cnt.m{background:var(--shared-bg)}.cnt.r{background:var(--src-bg)}
+.explain h3{margin:0 0 4px;font-size:16px}
+.explain p{margin:4px 0;color:#2f3645}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-right:6px}
+.tag.x{background:var(--xfer-bg);color:var(--xfer)}.tag.c{background:var(--comp-bg);color:var(--comp)}
+.tag.m{background:var(--shared-bg);color:var(--shared)}.tag.r{background:var(--src-bg);color:var(--src)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);padding:8px 14px;border-top:1px solid var(--line)}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c)}
+.meter{margin:7px 0}
+.meter .lab{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+.meter .lab b{color:var(--ink)}
+.meter .bar{height:12px;border-radius:6px;background:#eceef3;overflow:hidden;margin-top:2px}
+.meter .bar i{display:block;height:100%;background:var(--shared)}
+.meter.warn .bar i{background:var(--xfer)}
+.meter.bad .bar i{background:#b91c1c}
+table.kv{width:100%;border-collapse:collapse;font-size:12.5px}
+table.kv th{text-align:left;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--mute);padding:5px 6px;border-bottom:2px solid var(--line)}
+table.kv td{padding:5px 6px;border-bottom:1px solid var(--line);font-family:ui-monospace,Menlo,monospace}
+table.kv tr.me td{background:var(--comp-bg);font-weight:700}
+.callout{border-radius:10px;padding:10px 14px;font-size:13.5px;border-left:4px solid}
+.callout.tip{background:var(--shared-bg);border-color:var(--shared)}
+.callout.warn{background:var(--xfer-bg);border-color:var(--xfer)}
+.callout ul{margin:4px 0 0 18px;padding:0}
+.glossary{font-size:13px;color:#2f3645}
+.glossary dt{font-weight:700;margin-top:6px}.glossary dd{margin:0 0 0 0}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+.formula{background:#f3f5fa;border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;line-height:1.8;font-family:ui-monospace,Menlo,monospace}
+#err{color:#b91c1c;font-weight:700;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">&larr; Back to index.html</a> &nbsp;|&nbsp; <a class="back" href="../../visual-guide/index.html">CUDA, line by line</a>
+  <h1>GEMM on the memory hierarchy: where every byte goes</h1>
+  <p>Matrix multiply <code>C = A&middot;B</code> is a story about <b>reuse</b>. Pick a kernel style, change the tile sizes, and watch one output tile march along K while the page counts bytes at each level: HBM (off-chip DRAM) &rarr; L2 cache &rarr; shared memory &rarr; registers.</p>
+</header>
+
+<div class="wrap">
+<div class="col">
+
+  <section class="panel" aria-label="Controls">
+    <h2>1. Choose the kernel and the tile sizes</h2>
+    <div class="pad">
+      <div class="row" role="group" aria-label="Kernel style">
+        <button class="sch" data-s="naive" aria-pressed="false">Naive</button>
+        <button class="sch" data-s="tiled" aria-pressed="true">Tiled (shared memory)</button>
+        <button class="sch" data-s="reg" aria-pressed="false">Register-blocked</button>
+        <button class="sch" data-s="dbl" aria-pressed="false">Double-buffered</button>
+      </div>
+      <div class="ctrls">
+        <label>Block tile rows BM = <b id="vBM"></b><input id="iBM" type="range" min="0" max="4" step="1" aria-label="Block tile rows BM"></label>
+        <label>Block tile cols BN = <b id="vBN"></b><input id="iBN" type="range" min="0" max="4" step="1" aria-label="Block tile columns BN"></label>
+        <label>K-slab depth BK = <b id="vBK"></b><input id="iBK" type="range" min="0" max="4" step="1" aria-label="K slab depth BK"></label>
+        <label>Thread tile rows TM = <b id="vTM"></b><input id="iTM" type="range" min="0" max="3" step="1" aria-label="Thread tile rows TM"></label>
+        <label>Thread tile cols TN = <b id="vTN"></b><input id="iTN" type="range" min="0" max="3" step="1" aria-label="Thread tile columns TN"></label>
+        <label>Matrix size M=N=K
+          <select id="iS" aria-label="Matrix size"><option>1024</option><option>2048</option><option selected>4096</option></select></label>
+        <label>GPU profile (illustrative)
+          <select id="iG" aria-label="GPU profile"><option value="a100">A100-like</option><option value="h100">H100-like</option></select></label>
+      </div>
+      <p id="err" role="status"></p>
+      <p class="glossary" style="margin:6px 0 0"><b>BM x BN</b> = the piece of C that one <i>block</i> (a team of threads on one SM) owns. <b>BK</b> = how many columns of A / rows of B it brings in per step (a <i>slab</i>). <b>TM x TN</b> = the piece of C each single <i>thread</i> keeps in registers. Naive and Tiled ignore TM/TN (1x1); Naive also ignores BM/BN/BK.</p>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Matrices in memory">
+    <h2>2. The matrices in HBM: one block's tile marching along K</h2>
+    <svg id="svgMat" viewBox="0 0 760 350" role="img" aria-label="A, B and C matrices with the active tile and K-slab highlighted"></svg>
+    <div class="legend"><span style="--c:#7c3aed">A tile (BM rows)</span><span style="--c:#c2410c">B tile (BN cols)</span><span style="--c:#2563eb">C tile (accumulating)</span><span style="--c:#0f7a43">K-slabs already consumed</span></div>
+    <div class="pad" style="padding-top:6px"><div id="addr" class="formula"></div></div>
+  </section>
+
+  <section class="panel" aria-label="Memory hierarchy">
+    <h2>3. The hierarchy this tile travels through</h2>
+    <svg id="svgHier" viewBox="0 0 760 400" role="img" aria-label="HBM to L2 to shared memory to registers data flow"></svg>
+    <div class="legend"><span style="--c:#c2410c">Off-SM traffic (HBM/L2)</span><span style="--c:#0f7a43">Shared memory</span><span style="--c:#7c3aed">Registers</span><span style="--c:#2563eb">FMA (compute)</span></div>
+  </section>
+
+  <section class="panel" aria-label="Timeline">
+    <h2>4. Time per slab: load vs compute (single vs double buffer)</h2>
+    <svg id="svgTime" viewBox="0 0 760 165" role="img" aria-label="Timeline of load and compute for four slabs"></svg>
+    <div class="pad" id="timeNote" style="padding-top:0;font-size:13px;color:var(--mute)"></div>
+  </section>
+</div>
+
+<div class="col">
+  <section class="panel explain" aria-label="Step explanation">
+    <h2>Step-by-step</h2>
+    <div class="pad">
+      <div class="row">
+        <button id="bPrev">&larr; Prev</button>
+        <button id="bNext">Next &rarr;</button>
+        <button id="bPlay" class="primary" aria-pressed="false">Play</button>
+      </div>
+      <label style="font-size:12px;color:var(--mute);font-weight:600;display:block">K-slab index <b id="vSlab" style="color:var(--ink)"></b>
+        <input id="iSlab" type="range" min="0" max="0" step="1" style="width:100%" aria-label="K slab index"></label>
+      <div id="stepBox" aria-live="polite" style="margin-top:8px"></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Live counters">
+    <h2>Live counters (one block, up to now)</h2>
+    <div class="counters" id="cnts"></div>
+  </section>
+
+  <section class="panel" aria-label="Whole GEMM totals and budgets">
+    <h2>Whole GEMM and per-SM budgets</h2>
+    <div class="pad" id="budget"></div>
+  </section>
+
+  <section class="panel" aria-label="Comparison table">
+    <h2>All four kernels at your tile sizes</h2>
+    <div class="pad" style="overflow-x:auto"><table class="kv" id="cmp"></table></div>
+  </section>
+
+  <section class="panel" aria-label="What to notice">
+    <h2>What to notice</h2>
+    <div class="pad">
+      <div class="callout tip" id="notice"></div>
+      <div class="formula" style="margin-top:10px">global bytes &asymp; 4&middot;M&middot;N&middot;K&middot;(1/BM + 1/BN)<br>AI = FLOPs / bytes = BM&middot;BN / (2&middot;(BM+BN))<br>smem reads per FMA = (TM+TN)/(TM&middot;TN)</div>
+      <dl class="glossary">
+        <dt>HBM</dt><dd>High Bandwidth Memory: the GPU's big off-chip DRAM, stacked beside the die. Slow per access, huge capacity.</dd>
+        <dt>L2 cache</dt><dd>On-chip cache shared by every SM; HBM traffic passes through it.</dd>
+        <dt>Shared memory</dt><dd>Small, fast scratchpad inside one SM that a block of threads fills and reads on purpose. 32 banks x 4 B wide.</dd>
+        <dt>Registers</dt><dd>Per-thread storage inside the SM; the only place an FMA can read its operands from.</dd>
+        <dt>Sector / line</dt><dd>Memory is fetched in 32-byte sectors; 4 sectors form a 128-byte line.</dd>
+        <dt>FMA</dt><dd>Fused multiply-add, <code>acc += a*b</code>; counts as 2 FLOPs.</dd>
+        <dt>Arithmetic intensity (AI)</dt><dd>FLOPs done per byte moved. High AI means compute-bound; low means memory-bound.</dd>
+        <dt>Occupancy</dt><dd>Resident warps on an SM divided by its maximum (64 here). Limited by registers, shared memory, or threads.</dd>
+      </dl>
+      <div class="callout warn" style="margin-top:10px"><b>Real-hardware caveat.</b> Warp = 32 threads, sector = 32 B, line = 128 B, and shared memory = 32 banks x 4 B are real. SM counts, register file (64K x 32-bit), shared-memory capacity, peak FLOP/s, and bandwidths are <i>typical, illustrative</i> values for the two profiles and differ across GPUs. Register counts per thread are rough estimates (check <code>nvcc -Xptxas -v</code>). Byte counts assume each block's tile loads are served by L2/HBM with no cross-block reuse; real L2 hits reduce HBM traffic. Ceilings are roofline formulas, not measurements.</div>
+    </div>
+  </section>
+</div>
+</div>
+
+<script>
+(function(root){
+'use strict';
+var OPTS={BM:[8,16,32,64,128],BN:[8,16,32,64,128],BK:[4,8,16,32,64],TM:[1,2,4,8],TN:[1,2,4,8]};
+var GPUS={
+  a100:{name:'A100-like',sms:108,peak:19.5e12,bw:1555e9,regs:65536,smem:164*1024,maxThr:2048,maxBlk:32,maxWarps:64},
+  h100:{name:'H100-like',sms:132,peak:67e12,bw:3350e9,regs:65536,smem:228*1024,maxThr:2048,maxBlk:32,maxWarps:64}
+};
+var SCHEMES=['naive','tiled','reg','dbl'];
+var SNAME={naive:'Naive',tiled:'Tiled',reg:'Reg-blocked',dbl:'Double-buf'};
+
+function sectorEff(bytes){ if(bytes<=0) return 0; return bytes/(Math.ceil(bytes/32)*32); }
+function sectorsFor(bytes){ return Math.ceil(bytes/32); }
+function gcd(a,b){ while(b){var t=a%b;a=b;b=t;} return a; }
+
+/* Normalise a user config into what the scheme really uses. */
+function normalize(cfg){
+  var c={scheme:cfg.scheme,BM:cfg.BM,BN:cfg.BN,BK:cfg.BK,TM:cfg.TM,TN:cfg.TN,S:cfg.S,gpu:cfg.gpu||'a100'};
+  if(c.scheme==='naive'){ c.BM=1;c.BN=1;c.BK=1;c.TM=1;c.TN=1; }
+  if(c.scheme==='tiled'){ c.TM=1;c.TN=1; }
+  return c;
+}
+
+/* All numbers for one config. Pure. */
+function calc(cfgIn){
+  var c=normalize(cfgIn), g=GPUS[c.gpu], S=c.S, M=S,N=S,K=S;
+  var flops=2*M*N*K, warnings=[];
+  var threads= c.scheme==='naive'?256:(c.BM*c.BN)/(c.TM*c.TN);
+  var valid=true;
+  if(c.scheme!=='naive'){
+    if(c.BM%c.TM||c.BN%c.TN){valid=false;warnings.push('BM/BN must be divisible by TM/TN.');}
+    if(threads>1024){valid=false;warnings.push('Block would need '+threads+' threads; the limit is 1024. Raise TM/TN or shrink BM/BN.');}
+    if(threads<32){valid=false;warnings.push('Block has only '+threads+' threads (< 1 warp). Lower TM/TN or grow BM/BN.');}
+    if(threads%32){warnings.push('Thread count is not a multiple of 32: a partial warp wastes lanes.');}
+  }
+  var slabs=Math.floor(K/c.BK);
+  /* traffic: bytes requested from L2 by all blocks */
+  var loadBytes= c.scheme==='naive'? 8*M*N*K : 4*M*N*K*(1/c.BM+1/c.BN);
+  var cBytes=4*M*N;
+  var l2Bytes=loadBytes+cBytes;
+  var hbmMin=4*(M*K+K*N+M*N);
+  var ai=flops/l2Bytes;
+  var fmas=M*N*K;
+  /* shared memory traffic */
+  var smemWrite= c.scheme==='naive'?0:loadBytes;
+  var smemRead= c.scheme==='naive'?0:4*fmas*(c.TM+c.TN)/(c.TM*c.TN);
+  var smemPerFma= c.scheme==='naive'?0:(c.TM+c.TN)/(c.TM*c.TN);
+  /* budgets per block / thread */
+  var bufs= c.scheme==='dbl'?2:1;
+  var smemBlock= c.scheme==='naive'?0:(c.BM*c.BK+c.BK*c.BN)*4*bufs;
+  var regs= c.scheme==='naive'?24: c.TM*c.TN+c.TM+c.TN+24+(c.scheme==='dbl'?8:0);
+  var spill=regs>255; var regsEff=Math.min(255,regs);
+  var regsAlloc=Math.ceil(regsEff/8)*8;
+  var warps=Math.ceil(threads/32);
+  var regsBlock=warps*32*regsAlloc;
+  var byRegs=Math.floor(g.regs/regsBlock);
+  var smemUse=smemBlock+(smemBlock?1024:0);
+  var bySmem= smemBlock?Math.floor(g.smem/smemUse):g.maxBlk;
+  var byThr=Math.floor(g.maxThr/(warps*32));
+  var blocks=Math.max(0,Math.min(byRegs,bySmem,byThr,g.maxBlk));
+  var limiter='threads';
+  var mn=Math.min(byRegs,bySmem,byThr,g.maxBlk);
+  if(mn===byRegs)limiter='registers'; else if(mn===bySmem)limiter='shared memory'; else if(mn===byThr)limiter='threads/SM'; else limiter='blocks/SM';
+  var resWarps=blocks*warps;
+  var occ=Math.min(1,resWarps/g.maxWarps);
+  if(spill)warnings.push('Estimated registers/thread '+regs+' exceeds 255: the compiler would spill to local memory.');
+  if(smemBlock>48*1024)warnings.push('Shared memory per block exceeds 48 KiB: needs dynamic shared memory plus cudaFuncSetAttribute opt-in.');
+  if(blocks===0&&valid){valid=false;warnings.push('One block does not fit on an SM (registers or shared memory).');}
+  /* sector efficiency of the loads */
+  var aRowBytes=c.BK*4, bRowBytes=c.BN*4;
+  var effA= c.scheme==='naive'?4/32:sectorEff(aRowBytes);
+  var effB= c.scheme==='naive'?1:sectorEff(bRowBytes);
+  /* roofline ceilings (formulas, no measurements) */
+  var memCeil=ai*g.bw, attain=Math.min(g.peak,memCeil);
+  var ridge=g.peak/g.bw;
+  /* per-slab timing for one block on one SM (all slabs fed at HBM share) */
+  var slabBytes= c.scheme==='naive'?8*threads : 4*(c.BM+c.BN)*c.BK;
+  var slabFlops= c.scheme==='naive'?2*threads : 2*c.BM*c.BN*c.BK;
+  var tLoad=slabBytes/(g.bw/g.sms)*1e9, tComp=slabFlops/(g.peak/g.sms)*1e9;
+  var tSingle=tLoad+tComp, tDouble=Math.max(tLoad,tComp);
+  var gridBlocks= c.scheme==='naive'? (M*N)/threads : (M/c.BM)*(N/c.BN);
+  return {cfg:c,valid:valid,warnings:warnings,flops:flops,fmas:fmas,threads:threads,slabs:slabs,
+    loadBytes:loadBytes,cBytes:cBytes,l2Bytes:l2Bytes,hbmMin:hbmMin,ai:ai,ridge:ridge,
+    smemWrite:smemWrite,smemRead:smemRead,smemPerFma:smemPerFma,smemBlock:smemBlock,
+    regs:regs,spill:spill,regsBlock:regsBlock,blocks:blocks,limiter:limiter,resWarps:resWarps,occ:occ,
+    effA:effA,effB:effB,sectorsA:sectorsFor(aRowBytes),sectorsB:sectorsFor(bRowBytes),
+    memCeil:memCeil,attain:attain,peak:g.peak,bw:g.bw,gpu:g,tLoad:tLoad,tComp:tComp,tSingle:tSingle,tDouble:tDouble,
+    slabBytes:slabBytes,slabFlops:slabFlops,gridBlocks:gridBlocks,fmaPerSlab:slabFlops/2,
+    regFma:(c.TM*c.TN)};
+}
+
+/* Steps (phases) per scheme. */
+function phasesFor(scheme){
+  if(scheme==='naive') return ['load','fma'];
+  if(scheme==='dbl') return ['issue','compute','swap'];
+  return ['load','sync1','compute','sync2'];
+}
+
+/* Counters for one block after finishing 'phase' (index) of 'slab'. */
+function countersAt(r,slab,phase){
+  var c=r.cfg, ph=phasesFor(c.scheme)[phase], ns=r.slabs, done, loaded;
+  var perLoad= c.scheme==='naive'?r.slabBytes:4*(c.BM+c.BN)*c.BK;
+  if(c.scheme==='naive'){ loaded=slab+1; done=slab+(ph==='fma'?1:0); }
+  else if(c.scheme==='dbl'){ loaded=Math.min(ns,slab+2); done=slab+(phase>=1?1:0); }
+  else { loaded=slab+1; done=slab+(phase>=2?1:0); }
+  var threadsFma= c.scheme==='naive'? r.threads : c.BM*c.BN;
+  var fmas= done*(c.scheme==='naive'?threadsFma:threadsFma*c.BK);
+  var smemR= c.scheme==='naive'?0:4*fmas*(c.TM+c.TN)/(c.TM*c.TN);
+  var smemW= c.scheme==='naive'?0:loaded*perLoad;
+  var transactions= loaded*(c.scheme==='naive'?Math.ceil(r.threads/32)*(32+1):(c.BM*sectorsFor(c.BK*4)+c.BK*sectorsFor(c.BN*4))); /* A sectors + B sectors per slab */
+  return {slabsDone:done,loaded:loaded,l2Bytes:loaded*perLoad,smemW:smemW,smemR:smemR,fmas:fmas,flops:fmas*2,
+          regReads:fmas*2, sectors:transactions, phase:ph};
+}
+
+function fmtB(b){ var u=['B','KiB','MiB','GiB','TiB'],i=0; while(b>=1024&&i<4){b/=1024;i++;} return (b>=100?b.toFixed(0):b>=10?b.toFixed(1):b.toFixed(2))+' '+u[i]; }
+function fmtN(n){ if(n>=1e12)return (n/1e12).toFixed(2)+'T'; if(n>=1e9)return (n/1e9).toFixed(2)+'G'; if(n>=1e6)return (n/1e6).toFixed(2)+'M'; if(n>=1e3)return (n/1e3).toFixed(1)+'K'; return String(Math.round(n)); }
+function hex(n){ return '0x'+n.toString(16).toUpperCase().padStart(8,'0'); }
+
+/* Byte addresses (offsets from each array's base) for the displayed block (bi,bj) at slab s. */
+function addrInfo(r,slab,bi,bj){
+  var c=r.cfg,K=c.S,N=c.S;
+  var i0=bi*c.BM, j0=bj*c.BN, k0=slab*c.BK;
+  var aFirst=(i0*K+k0)*4, bFirst=(k0*N+j0)*4, cFirst=(i0*N+j0)*4;
+  return {i0:i0,j0:j0,k0:k0,aFirst:aFirst,bFirst:bFirst,cFirst:cFirst,aStride:K*4,bStride:N*4,
+          aSegBytes:c.BK*4,bSegBytes:c.BN*4,aAligned:(aFirst%32===0),bAligned:(bFirst%32===0),
+          aSectorsPerRow:sectorsFor(c.BK*4+(aFirst%32)), bSectorsPerRow:sectorsFor(c.BN*4+(bFirst%32))};
+}
+
+/* Step text */
+function stepText(r,phase){
+  var c=r.cfg, p=phasesFor(c.scheme)[phase];
+  var T={
+   naive:{
+    load:['x','Each thread fetches its own operands','Every thread reads <code>A[row][k]</code> and <code>B[k][col]</code> (8 bytes) straight through L2. Nothing is shared between threads, so the same value is re-fetched by many. In the lanes-to-rows mapping, lanes of a warp read A addresses 4K bytes apart: 32 sectors fetched to use 4 bytes each (12.5% sector efficiency).'],
+    fma:['c','One FMA per 8 bytes','The operands land in two registers and <code>acc += a*b</code> runs once. Arithmetic intensity is 2 FLOPs / 8 B = 0.25 FLOP/B. Then the loop moves to k+1 and fetches again.']
+   },
+   std:{
+    load:['x','Load the A and B slabs: L2 &rarr; shared memory','The block cooperatively copies a BM x BK slab of A and a BK x BN slab of B. Each row segment is contiguous in memory, so consecutive threads read consecutive words (coalesced). Sectors are fully used only when BK*4 and BN*4 are multiples of 32 B (see the sector-use meters). This is the only HBM/L2 traffic of the step.'],
+    sync1:['m','<code>__syncthreads()</code>','A block-wide barrier. It guarantees every thread\'s copy has landed in shared memory before anyone reads the tile.'],
+    compute:['c','Compute from shared memory','For each of BK inner steps, a thread reads TM values of A and TN of B from shared memory into registers, then does TM x TN FMAs (an outer product). Each shared-memory word feeds many FMAs; that ratio is the whole point of register blocking.'],
+    sync2:['m','<code>__syncthreads()</code> again','Barrier before the next load overwrites the tile: a fast warp must not clobber data a slow warp is still reading.']
+   },
+   dbl:{
+    issue:['x','Issue <code>cp.async</code> for slab s+1','An asynchronous copy L2 &rarr; shared memory into the <i>other</i> buffer starts. The threads do not wait; they carry on.'],
+    compute:['c','Compute slab s while slab s+1 is in flight','FMAs read buffer s&amp;1 from shared memory while the copy fills buffer (s+1)&amp;1. Load time is hidden behind compute time when compute is the longer one (see the timeline).'],
+    swap:['m','Wait, barrier, swap buffers','<code>cp.async.wait</code> then <code>__syncthreads()</code>: slab s+1 has landed and slab s is no longer needed. The roles of the two buffers swap.']
+   }};
+  var set= c.scheme==='naive'?T.naive:c.scheme==='dbl'?T.dbl:T.std;
+  var t=set[p]; return {kind:t[0],title:t[1],body:t[2],phase:p};
+}
+
+function notice(r){
+  var c=r.cfg, out=[];
+  if(c.scheme==='naive') out.push('Naive reuses nothing: bytes from L2 = <b>'+fmtB(r.l2Bytes)+'</b> for a '+fmtB(r.hbmMin)+' minimum. AI is only 0.25 FLOP/B, so the ceiling is '+(r.memCeil/1e12).toFixed(2)+' TFLOP/s versus a '+(r.peak/1e12).toFixed(1)+' TFLOP/s peak.');
+  else{
+    out.push('Doubling BM and BN halves L2 traffic: tile '+c.BM+'x'+c.BN+' gives AI '+r.ai.toFixed(1)+' FLOP/B (ridge '+r.ridge.toFixed(1)+').');
+    out.push('Shared-memory reads per FMA: <b>'+r.smemPerFma.toFixed(3)+'</b> with a '+c.TM+'x'+c.TN+' thread tile (1x1 costs 2.0).');
+    out.push('Occupancy is limited by <b>'+r.limiter+'</b> ('+r.blocks+' blocks, '+Math.round(r.occ*100)+'%). Bigger thread tiles use more registers per thread but raise reuse.');
+    if(c.scheme==='dbl') out.push('Double buffering doubles shared memory ('+fmtB(r.smemBlock)+'/block) to hide '+r.tLoad.toFixed(0)+' ns of load behind '+r.tComp.toFixed(0)+' ns of compute.');
+  }
+  return out;
+}
+
+root.__calc={OPTS:OPTS,GPUS:GPUS,SCHEMES:SCHEMES,normalize:normalize,calc:calc,phasesFor:phasesFor,countersAt:countersAt,
+  addrInfo:addrInfo,sectorEff:sectorEff,sectorsFor:sectorsFor,stepText:stepText,notice:notice,fmtB:fmtB,fmtN:fmtN,hex:hex};
+
+/* ------------------------------------------------ DOM / rendering ------------------------------------------------ */
+function initDom(){
+  var $=function(id){return document.getElementById(id);};
+  var st={scheme:'tiled',iBM:2,iBN:2,iBK:1,iTM:0,iTN:0,S:4096,gpu:'a100',slab:0,phase:0,timer:null};
+  var COL={A:'#7c3aed',B:'#c2410c',C:'#2563eb',ok:'#0f7a43',mute:'#566074'};
+
+  function cfg(){ return {scheme:st.scheme,BM:OPTS.BM[st.iBM],BN:OPTS.BN[st.iBN],BK:OPTS.BK[st.iBK],TM:OPTS.TM[st.iTM],TN:OPTS.TN[st.iTN],S:st.S,gpu:st.gpu}; }
+  function esc(s){return s;}
+
+  function drawMat(r){
+    var c=r.cfg, S=c.S, ns=r.slabs, s=Math.min(st.slab,ns-1);
+    var W=170, y0=40;
+    var bi=1,bj=1;
+    function tileFrac(x,tot){return Math.max(x/tot*W,4);}
+    var rowH=tileFrac(c.BM,S), colW=tileFrac(c.BN,S), slabW=tileFrac(c.BK,S);
+    var pos=Math.min(s/ns*W, W-slabW);
+    var rowY=Math.min(bi*c.BM/S*W, W-rowH), colX=Math.min(bj*c.BN/S*W, W-colW);
+    var out='';
+    function box(x,title,sub){
+      return '<rect x="'+x+'" y="'+y0+'" width="'+W+'" height="'+W+'" fill="#fbfbfd" stroke="#8892a6"/>'+
+        '<text x="'+x+'" y="'+(y0-20)+'" font-size="14" font-weight="700" fill="#1b1f27">'+title+'</text>'+
+        '<text x="'+x+'" y="'+(y0-6)+'" font-size="10.5" fill="'+COL.mute+'">'+sub+'</text>';
+    }
+    var ax=20,bx=290,cx=560;
+    out+=box(ax,'A  (M x K)','row-major, row = '+(S*4)+' B');
+    out+=box(bx,'B  (K x N)','row-major, row = '+(S*4)+' B');
+    out+=box(cx,'C  (M x N)','4 B per float');
+    /* consumed slabs on A (green) */
+    out+='<rect x="'+ax+'" y="'+(y0+rowY)+'" width="'+pos.toFixed(1)+'" height="'+rowH+'" fill="#0f7a43" opacity=".35"/>';
+    out+='<rect x="'+(ax+pos)+'" y="'+(y0+rowY)+'" width="'+slabW+'" height="'+rowH+'" fill="'+COL.A+'"/>';
+    out+='<rect x="'+(bx+colX)+'" y="'+y0+'" width="'+colW+'" height="'+pos.toFixed(1)+'" fill="#0f7a43" opacity=".35"/>';
+    out+='<rect x="'+(bx+colX)+'" y="'+(y0+pos)+'" width="'+colW+'" height="'+slabW+'" fill="'+COL.B+'"/>';
+    out+='<rect x="'+(cx+colX)+'" y="'+(y0+rowY)+'" width="'+colW+'" height="'+rowH+'" fill="'+COL.C+'" opacity="'+(0.25+0.7*(s+1)/ns).toFixed(2)+'" stroke="'+COL.C+'"/>';
+    /* guide lines */
+    out+='<line x1="'+(ax+pos+slabW/2)+'" y1="'+(y0+rowY+rowH)+'" x2="'+(bx-8)+'" y2="'+(y0+rowY+rowH)+'" stroke="'+COL.A+'" stroke-dasharray="3 3" opacity=".0"/>';
+    out+='<text x="'+(ax+W/2)+'" y="'+(y0+W+16)+'" font-size="10.5" text-anchor="middle" fill="'+COL.mute+'">K axis &rarr; slab '+s+' of '+ns+'</text>';
+    out+='<text x="'+(bx+W/2)+'" y="'+(y0+W+16)+'" font-size="10.5" text-anchor="middle" fill="'+COL.mute+'">slab = BK rows of B</text>';
+    out+='<text x="'+(cx+W/2)+'" y="'+(y0+W+16)+'" font-size="10.5" text-anchor="middle" fill="'+COL.mute+'">tile '+c.BM+' x '+c.BN+' (one block)</text>';
+    out+='<text x="'+(ax+W+10)+'" y="'+(y0+W/2)+'" font-size="22" fill="#566074" text-anchor="middle">x</text>';
+    out+='<text x="'+(bx+W+14)+'" y="'+(y0+W/2)+'" font-size="22" fill="#566074" text-anchor="middle">=</text>';
+    out+='<text x="20" y="'+(y0+W+44)+'" font-size="11.5" fill="#1b1f27">Tile and slab sizes are drawn to scale of the '+S+'x'+S+' matrices</text>';
+    out+='<text x="20" y="'+(y0+W+62)+'" font-size="11.5" fill="#1b1f27">(minimum 4 px so they stay visible).</text>';
+    out+='<text x="20" y="'+(y0+W+80)+'" font-size="11.5" fill="#1b1f27">Block grid: '+fmtN(r.gridBlocks)+' blocks; this one is block ('+bi+','+bj+'). It reads '+ns+' A-slabs and '+ns+' B-slabs, then writes C once.</text>';
+    $('svgMat').innerHTML=out;
+    var a=addrInfo(r,s,bi,bj);
+    var h='<b>A slab</b> row i touches bytes <code>A+'+hex(a.aFirst)+'</code> + i&middot;'+a.aStride+' for '+a.aSegBytes+' B = '+a.aSectorsPerRow+' sector(s) per row ('+(a.aAligned?'aligned':'starts mid-sector')+'; useful '+Math.round(r.effA*100)+'%).<br>'+
+      '<b>B slab</b> row k touches <code>B+'+hex(a.bFirst)+'</code> + k&middot;'+a.bStride+' for '+a.bSegBytes+' B = '+a.bSectorsPerRow+' sectors = '+(a.bSegBytes/128).toFixed(2)+' lines of 128 B.<br>'+
+      '<b>C tile</b> starts at <code>C+'+hex(a.cFirst)+'</code> (row stride '+a.bStride+' B).'+
+      (c.scheme==='naive'?'<br><b>Naive:</b> a warp whose lanes map to rows reads A addresses '+a.aStride+' B apart, so 32 lanes = 32 sectors for 128 useful bytes.':'');
+    $('addr').innerHTML=h;
+  }
+
+  function flowLine(x1,y1,x2,y2,col,on,label,lx,ly){
+    return '<line class="flow'+(on?'':' off')+'" x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'" stroke="'+col+'" stroke-width="'+(on?4:2)+'"/>'+
+      '<polygon points="'+x2+','+y2+' '+(x2-9)+','+(y2-6)+' '+(x2-9)+','+(y2+6)+'" fill="'+col+'" opacity="'+(on?1:.3)+'"/>'+
+      (label?'<text x="'+lx+'" y="'+ly+'" font-size="11" fill="'+col+'" font-weight="700" text-anchor="middle">'+label+'</text>':'');
+  }
+  function drawHier(r,cn,ph){
+    var c=r.cfg, o='';
+    var loadOn=(ph==='load'||ph==='issue'), compOn=(ph==='compute'||ph==='fma'), syncOn=(ph==='sync1'||ph==='sync2'||ph==='swap');
+    /* HBM */
+    o+='<text x="10" y="18" font-size="12" font-weight="700" fill="#1b1f27">HBM (off-chip stacks)</text>';
+    for(var i=0;i<4;i++){ o+='<rect x="'+(10+i*38)+'" y="26" width="32" height="70" rx="4" fill="#ffe1c4" stroke="#c2410c"/><text x="'+(26+i*38)+'" y="64" font-size="10" text-anchor="middle" fill="#7c2d12">HBM</text><text x="'+(26+i*38)+'" y="76" font-size="9" text-anchor="middle" fill="#7c2d12">'+i+'</text>'; }
+    o+='<text x="10" y="112" font-size="10.5" fill="#566074">A, B, C live here: '+fmtB(r.hbmMin)+' minimum</text>';
+    /* L2 */
+    o+='<text x="215" y="18" font-size="12" font-weight="700" fill="#1b1f27">L2 cache (shared by all SMs)</text>';
+    for(var j=0;j<8;j++){ o+='<rect x="'+(215+j*26)+'" y="26" width="22" height="70" rx="3" fill="#fff1e3" stroke="#c2410c"/>'; }
+    o+='<text x="215" y="112" font-size="10.5" fill="#566074">128 B lines = 4 sectors of 32 B</text>';
+    /* SM box */
+    o+='<rect x="10" y="135" width="740" height="255" rx="12" fill="#f6f9ff" stroke="#8892a6"/>';
+    o+='<text x="22" y="154" font-size="12" font-weight="700" fill="#1b1f27">One SM (streaming multiprocessor) running this block: '+r.threads+' threads = '+Math.ceil(r.threads/32)+' warps</text>';
+    /* smem */
+    var sm=(c.scheme!=='naive');
+    o+='<rect x="30" y="170" width="330" height="'+(sm?118:118)+'" rx="8" fill="'+(sm?'#e4f6ec':'#f1f2f5')+'" stroke="'+(sm?'#0f7a43':'#9aa3b5')+'" '+(sm?'':'stroke-dasharray="4 3"')+'/>';
+    if(sm){
+      var bufs=c.scheme==='dbl'?2:1;
+      o+='<text x="40" y="188" font-size="11.5" font-weight="700" fill="#0f7a43">Shared memory: '+fmtB(r.smemBlock)+' for this block</text>';
+      for(var b=0;b<bufs;b++){
+        var bx=40+b*158, hot=(c.scheme==='dbl')?((st.slab+b)%2===0):true;
+        o+='<rect x="'+bx+'" y="196" width="148" height="30" rx="4" fill="#fff" stroke="#7c3aed" '+((c.scheme==='dbl'&&!hot)?'stroke-dasharray="4 3"':'')+'/><text x="'+(bx+74)+'" y="215" font-size="10" text-anchor="middle" fill="#7c3aed">As '+c.BM+'x'+c.BK+' '+fmtB(c.BM*c.BK*4)+(bufs>1?' #'+b:'')+'</text>';
+        o+='<rect x="'+bx+'" y="230" width="148" height="30" rx="4" fill="#fff" stroke="#c2410c" '+((c.scheme==='dbl'&&!hot)?'stroke-dasharray="4 3"':'')+'/><text x="'+(bx+74)+'" y="249" font-size="10" text-anchor="middle" fill="#c2410c">Bs '+c.BK+'x'+c.BN+' '+fmtB(c.BK*c.BN*4)+(bufs>1?' #'+b:'')+'</text>';
+      }
+      /* 32 banks strip: where the first Bs row words land */
+      var words=Math.min(c.BN,32);
+      for(var k=0;k<32;k++){
+        o+='<rect x="'+(40+k*9.8)+'" y="266" width="8.6" height="14" fill="'+(k<words?'#0f7a43':'#cfe9da')+'"/>';
+      }
+      o+='<text x="40" y="284" font-size="9.5" fill="#566074">bank=(addr/4)%32: Bs row = '+c.BN+' words, '+Math.min(32,c.BN)+' banks'+'</text>';
+    }else{
+      o+='<text x="40" y="196" font-size="11.5" font-weight="700" fill="#566074">Shared memory: unused</text>';
+      o+='<text x="40" y="214" font-size="11" fill="#566074">Naive threads read operands directly.</text>';
+    }
+    /* regs */
+    o+='<rect x="400" y="170" width="340" height="118" rx="8" fill="#f0e9ff" stroke="#7c3aed"/>';
+    o+='<text x="410" y="188" font-size="11.5" font-weight="700" fill="#7c3aed">One thread\'s registers (~'+r.regs+' of 255)</text>';
+    var tm=c.TM,tn=c.TN, cs=Math.min(14,Math.floor(100/Math.max(tm,tn)));
+    for(var a=0;a<tm;a++)for(var q=0;q<tn;q++){
+      o+='<rect x="'+(470+q*cs)+'" y="'+(205+a*cs)+'" width="'+(cs-2)+'" height="'+(cs-2)+'" fill="'+(compOn?'#2563eb':'#9db8f5')+'"/>';
+    }
+    o+='<text x="'+(470)+'" y="'+(205+tm*cs+10)+'" font-size="10" fill="#2563eb">acc '+tm+'x'+tn+' = '+(tm*tn)+' FMA/step</text>';
+    for(var a2=0;a2<tm;a2++) o+='<rect x="'+(448)+'" y="'+(205+a2*cs)+'" width="'+(cs-2)+'" height="'+(cs-2)+'" fill="#7c3aed" opacity="'+(compOn?1:.4)+'"/>';
+    for(var q2=0;q2<tn;q2++) o+='<rect x="'+(470+q2*cs)+'" y="'+(205-cs)+'" width="'+(cs-2)+'" height="'+(cs-2)+'" fill="#c2410c" opacity="'+(compOn?1:.4)+'"/>';
+    o+='<text x="410" y="'+(205+8)+'" font-size="9.5" fill="#7c3aed">rA</text><text x="410" y="'+(205-cs+9)+'" font-size="9.5" fill="#c2410c">rB</text>';
+    o+='<text x="410" y="272" font-size="10" fill="#566074">'+(c.scheme==='naive'?'2 operand regs + 1 accumulator':'rA ('+tm+') x rB ('+tn+') outer product into acc')+'</text>';
+    /* FMA unit */
+    o+='<rect x="400" y="305" width="340" height="68" rx="8" fill="'+(compOn?'#2563eb':'#e8f0ff')+'" stroke="#2563eb"/><text x="570" y="330" font-size="12" font-weight="700" text-anchor="middle" fill="'+(compOn?'#fff':'#1d4ed8')+'">FP32 cores: FMA  acc += a*b</text><text x="570" y="350" font-size="10.5" text-anchor="middle" fill="'+(compOn?'#fff':'#1d4ed8')+'">'+fmtN(cn.fmas)+' FMAs done so far by this block</text>';
+    o+='<text x="30" y="312" font-size="10.5" fill="#566074">'+(syncOn?'Barrier / wait: warps idle until all arrive':'')+'</text>';
+    /* flows */
+    o+=flowLine(110,100,110,0+135,'#c2410c',false,'',0,0);
+    o+=flowLine(150,56,208,56,'#c2410c',loadOn,loadOn?'':'',0,0);
+    o+=flowLine(290,98,290,168,'#c2410c',loadOn,(c.scheme==='naive'?'operands':'slab')+' '+fmtB(r.slabBytes),400,128);
+    o+=flowLine(360,230,398,230,'#0f7a43',compOn&&sm,sm?'smem reads/slab '+fmtB(4*c.BM*c.BN*c.BK*(c.TM+c.TN)/(c.TM*c.TN)):'',380,164);
+    o+=flowLine(570,292,570,303,'#2563eb',compOn,'',0,0);
+    $('svgHier').innerHTML=o;
+  }
+
+  function drawTime(r){
+    var o='', W=620, x0=120, tmax=r.tSingle*4; var sc=W/tmax;
+    function bars(y,label,dbl){
+      var t=0, s='<text x="4" y="'+(y+18)+'" font-size="11" fill="#1b1f27" font-weight="700">'+label+'</text>';
+      if(!dbl){
+        for(var i=0;i<4;i++){
+          s+='<rect x="'+(x0+t*sc)+'" y="'+y+'" width="'+(r.tLoad*sc)+'" height="24" fill="#c2410c"/>';
+          s+='<rect x="'+(x0+(t+r.tLoad)*sc)+'" y="'+y+'" width="'+(r.tComp*sc)+'" height="24" fill="#2563eb"/>';
+          t+=r.tSingle;
+        }
+      }else{
+        var step=r.tDouble;
+        s+='<rect x="'+x0+'" y="'+y+'" width="'+(r.tLoad*sc)+'" height="24" fill="#c2410c"/>';
+        t=r.tLoad;
+        for(var j=0;j<4;j++){
+          s+='<rect x="'+(x0+t*sc)+'" y="'+(y)+'" width="'+(r.tComp*sc)+'" height="11" fill="#2563eb"/>';
+          if(j<3) s+='<rect x="'+(x0+t*sc)+'" y="'+(y+13)+'" width="'+(r.tLoad*sc)+'" height="11" fill="#c2410c" opacity=".8"/>';
+          t+=step;
+        }
+      }
+      return s;
+    }
+    o+=bars(24,'single buffer',false);
+    o+=bars(76,'double buffer',true);
+    var tS=r.tSingle*4, tD=r.tLoad+3*r.tDouble+r.tComp;
+    o+='<text x="'+x0+'" y="16" font-size="10.5" fill="#566074">orange = load, blue = compute; 4 slabs</text>';
+    o+='<text x="'+x0+'" y="118" font-size="11" fill="#1b1f27">single: '+tS.toFixed(0)+' ns   |   double: '+tD.toFixed(0)+' ns   (illustrative per-SM model)</text>';
+    o+='<text x="'+x0+'" y="136" font-size="10.5" fill="#566074">per slab: load '+r.tLoad.toFixed(0)+' ns ('+fmtB(r.slabBytes)+' at 1/'+r.gpu.sms+' of HBM BW)</text>';
+    o+='<text x="'+x0+'" y="152" font-size="10.5" fill="#566074">compute '+r.tComp.toFixed(0)+' ns ('+fmtN(r.slabFlops)+' FLOP at 1/'+r.gpu.sms+' of peak)</text>';
+    $('svgTime').innerHTML=o;
+    $('timeNote').innerHTML= r.cfg.scheme==='dbl' ? 'Double buffering turns <code>load + compute</code> into <code>max(load, compute)</code> per slab. '+(r.tComp>=r.tLoad?'Compute is the longer part here, so the load is fully hidden.':'Load is the longer part here, so you stay memory-bound even when overlapped.') : 'Select <b>Double-buffered</b> to see the overlap applied to the real counters. The lower row shows what it would do for the current tile sizes.';
+  }
+
+  function cell(k,v,cls){return '<div class="cnt '+cls+'"><div class="v">'+v+'</div><div class="k">'+k+'</div></div>';}
+  function meter(label,val,max,txt,cls){var p=Math.min(100,100*val/max);return '<div class="meter '+(cls||'')+'"><div class="lab"><span>'+label+'</span><b>'+txt+'</b></div><div class="bar"><i style="width:'+p.toFixed(1)+'%"></i></div></div>';}
+
+  function render(){
+    var cf=cfg(), r=calc(cf), c=r.cfg;
+    ['BM','BN','BK','TM','TN'].forEach(function(k){ $('v'+k).textContent=c[k]; });
+    var dis=(c.scheme==='naive'); ['iBM','iBN','iBK','iTM','iTN'].forEach(function(id){$(id).disabled=dis;});
+    if(c.scheme==='tiled'){$('iTM').disabled=true;$('iTN').disabled=true;}
+    $('err').textContent=r.warnings.join(' ');
+    var ns=Math.max(1,r.slabs);
+    $('iSlab').max=ns-1; if(st.slab>ns-1)st.slab=ns-1;
+    $('iSlab').value=st.slab; $('vSlab').textContent=st.slab+' / '+(ns-1)+'  (k = '+st.slab*c.BK+')';
+    var phs=phasesFor(c.scheme); if(st.phase>=phs.length)st.phase=0;
+    var cn=countersAt(r,st.slab,st.phase), tx=stepText(r,st.phase);
+    $('stepBox').innerHTML='<h3><span class="tag '+tx.kind+'">step '+(st.phase+1)+'/'+phs.length+'</span>'+tx.title+'</h3><p>'+tx.body+'</p>';
+    $('cnts').innerHTML=
+      cell('bytes L2 &rarr; SM',fmtB(cn.l2Bytes),'x')+cell('32 B sectors fetched',fmtN(cn.sectors),'x')+
+      cell('smem writes',fmtB(cn.smemW),'m')+cell('smem reads',fmtB(cn.smemR),'m')+
+      cell('FMAs',fmtN(cn.fmas),'c')+cell('FLOPs / byte so far',cn.l2Bytes?(cn.flops/cn.l2Bytes).toFixed(1):'0','r');
+    var ocls=r.occ<0.25?'bad':r.occ<0.5?'warn':'';
+    var b='<div class="formula">'+fmtN(r.flops)+' FLOP total, minimum traffic '+fmtB(r.hbmMin)+'<br>L2 &rarr; SM traffic '+fmtB(r.l2Bytes)+' ('+(r.l2Bytes/r.hbmMin).toFixed(1)+'x minimum)<br>smem writes '+fmtB(r.smemWrite)+', smem reads '+fmtB(r.smemRead)+'<br>AI = '+r.ai.toFixed(2)+' FLOP/B, ridge = '+r.ridge.toFixed(1)+'<br>ceiling = min(peak, AI x BW) = '+(r.attain/1e12).toFixed(2)+' TFLOP/s ('+(r.ai<r.ridge?'memory-bound':'compute-bound')+')</div>';
+    b+=meter('Shared memory / block',r.smemBlock,r.gpu.smem,fmtB(r.smemBlock)+' of '+fmtB(r.gpu.smem)+' per SM',r.smemBlock>r.gpu.smem?'bad':'');
+    b+=meter('Registers / thread (est.)',r.regs,255,r.regs+' of 255',r.spill?'bad':r.regs>128?'warn':'');
+    b+=meter('Register file / block',r.regsBlock,r.gpu.regs,r.regsBlock+' of '+r.gpu.regs+' words',r.regsBlock>r.gpu.regs?'bad':'');
+    b+=meter('Threads / block',r.threads,1024,String(r.threads)+' of 1024',r.threads>1024?'bad':'');
+    b+=meter('Occupancy (warps / 64)',r.occ*100,100,r.resWarps+' warps = '+Math.round(r.occ*100)+'%  ('+r.blocks+' blk, limit: '+r.limiter+')',ocls);
+    b+=meter('Sector use of A loads',r.effA*100,100,Math.round(r.effA*100)+'% ('+r.sectorsA+' sector/row)',r.effA<.6?'warn':'');
+    b+=meter('Sector use of B loads',r.effB*100,100,Math.round(r.effB*100)+'%',r.effB<.6?'warn':'');
+    $('budget').innerHTML=b;
+    var t='<tr><th>Kernel</th><th>L2 bytes</th><th>AI</th><th>smem rd/FMA</th><th>smem/blk</th><th>regs</th><th>occ</th></tr>';
+    SCHEMES.forEach(function(s){
+      var x=calc({scheme:s,BM:cf.BM,BN:cf.BN,BK:cf.BK,TM:cf.TM,TN:cf.TN,S:cf.S,gpu:cf.gpu});
+      t+='<tr class="'+(s===st.scheme?'me':'')+'"><td>'+SNAME[s]+(x.valid?'':' (invalid)')+'</td><td>'+fmtB(x.l2Bytes)+'</td><td>'+x.ai.toFixed(1)+'</td><td>'+(s==='naive'?'n/a':x.smemPerFma.toFixed(2))+'</td><td>'+fmtB(x.smemBlock)+'</td><td>'+x.regs+'</td><td>'+Math.round(x.occ*100)+'%</td></tr>';
+    });
+    $('cmp').innerHTML=t;
+    $('notice').innerHTML='<ul><li>'+notice(r).join('</li><li>')+'</li></ul>';
+    drawMat(r); drawHier(r,cn,tx.phase); drawTime(r);
+    document.querySelectorAll('button.sch').forEach(function(bt){bt.setAttribute('aria-pressed',bt.getAttribute('data-s')===st.scheme?'true':'false');});
+    st._r=r;
+  }
+
+  function nextStep(dir){
+    var r=st._r, n=phasesFor(r.cfg.scheme).length;
+    st.phase+=dir;
+    if(st.phase>=n){ st.phase=0; st.slab=Math.min(r.slabs-1,st.slab+1); }
+    if(st.phase<0){ if(st.slab>0){st.slab--; st.phase=n-1;} else st.phase=0; }
+    render();
+  }
+  function play(on){
+    if(st.timer){clearInterval(st.timer);st.timer=null;}
+    $('bPlay').setAttribute('aria-pressed',on?'true':'false'); $('bPlay').textContent=on?'Pause':'Play';
+    if(on) st.timer=setInterval(function(){
+      var r=st._r, n=phasesFor(r.cfg.scheme).length, stride=Math.max(1,Math.round(r.slabs/32));
+      st.phase++;
+      if(st.phase>=n){ st.phase=0; st.slab+=stride; if(st.slab>=r.slabs){st.slab=0;} }
+      render();
+    },380);
+  }
+  [['iBM','iBM'],['iBN','iBN'],['iBK','iBK'],['iTM','iTM'],['iTN','iTN']].forEach(function(p){
+    $(p[0]).value=st[p[1]];
+    $(p[0]).addEventListener('input',function(){st[p[1]]=+this.value;render();});
+  });
+  $('iS').addEventListener('change',function(){st.S=+this.value;st.slab=0;render();});
+  $('iG').addEventListener('change',function(){st.gpu=this.value;render();});
+  $('iSlab').addEventListener('input',function(){st.slab=+this.value;render();});
+  $('bNext').addEventListener('click',function(){nextStep(1);});
+  $('bPrev').addEventListener('click',function(){nextStep(-1);});
+  $('bPlay').addEventListener('click',function(){play(!st.timer);});
+  document.querySelectorAll('button.sch').forEach(function(bt){
+    bt.addEventListener('click',function(){st.scheme=bt.getAttribute('data-s');st.phase=0;
+      if(st.scheme==='reg'||st.scheme==='dbl'){ if(st.iTM===0&&st.iTN===0){st.iTM=3;st.iTN=3;st.iBM=4;st.iBN=4;} }
+      if(st.scheme==='tiled'){ st.iBM=Math.min(st.iBM,2); st.iBN=Math.min(st.iBN,2); }
+      ['iBM','iBN','iTM','iTN'].forEach(function(k){$(k).value=st[k];});
+      render();});
+  });
+  render();
+}
+
+if(typeof document!=='undefined'&&document.getElementById){
+  try{ initDom(); }catch(e){ var m=document.getElementById('err'); if(m)m.textContent='Init error: '+e.message; }
+}
+if(typeof module!=='undefined'&&module.exports){ module.exports=root.__calc; }
+})(typeof window!=='undefined'?window:globalThis);
+</script>
+</body>
+</html>

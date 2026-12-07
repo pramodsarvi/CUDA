@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coalescing and memory transactions - how a warp load hits memory</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#586174; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a43; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#c2410c; --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:16px 24px 6px;max-width:1280px;margin:0 auto}
+.back{font-size:13px}
+h1{margin:6px 0 2px;font-size:24px;letter-spacing:-.01em}
+header p{margin:2px 0 0;color:var(--mute);max-width:900px}
+main{max-width:1280px;margin:0 auto;padding:8px 24px 32px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.panel>h2{margin:0;padding:10px 14px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.layout{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,3fr);gap:16px;align-items:start}
+@media(max-width:1000px){.layout{grid-template-columns:1fr}}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 18px;padding:12px 14px;border-bottom:1px solid var(--line);background:#fbfbfd}
+.ctl label{display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:3px}
+.ctl output{font:600 13px ui-monospace,Menlo,monospace;color:var(--comp)}
+.ctl input[type=range]{width:100%}
+select,button{font:inherit;border:1px solid #b9c0cd;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+.chip{margin:2px 4px 2px 0;border-radius:999px;padding:3px 12px;font-size:12px;background:var(--comp-bg);border-color:var(--comp);color:#1e40af}
+.chips{padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--mute)}
+.counters{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;padding:12px 14px}
+.cnt{border-radius:10px;padding:8px 12px;background:var(--comp-bg)}
+.cnt.x{background:var(--xfer-bg)} .cnt.g{background:var(--shared-bg)}
+.cnt .v{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.sec{padding:10px 14px}
+.sec h3{margin:0 0 4px;font-size:14px}
+.mute{color:var(--mute);font-size:13px;margin:2px 0 8px}
+.lanes{display:grid;grid-template-columns:repeat(16,1fr);gap:3px}
+.lane{border:1px solid #cfd5e0;border-radius:5px;text-align:center;font:10px ui-monospace,Menlo,monospace;padding:2px 0;background:#fff;overflow:hidden;white-space:nowrap}
+.lane b{display:block;font-size:11px}
+.lane i{display:block;font-style:normal;height:4px;margin-top:2px}
+.map{display:grid;grid-template-columns:repeat(auto-fill,minmax(262px,1fr));gap:8px;max-height:520px;overflow:auto;padding:4px}
+.gap{grid-column:1/-1;text-align:center;font-size:11px;color:var(--mute);border-top:1px dashed #c7cedb;padding-top:3px}
+.line{border:1.5px solid #cfd5e0;border-radius:8px;padding:4px 6px 6px;background:#fbfbfd}
+.line .hd{display:flex;justify-content:space-between;font:11px ui-monospace,Menlo,monospace;color:var(--mute);margin-bottom:3px}
+.line .hd em{font-style:normal;font-weight:700}
+.sectors{display:flex;gap:4px}
+.sector{flex:1;border:1.5px solid #dde1e9;border-radius:5px;padding:2px;background:#fff}
+.sector .w{display:grid;grid-template-columns:repeat(8,1fr);gap:1px}
+.sector .w s{display:block;height:11px;background:#eef0f4;border-radius:2px;text-decoration:none}
+.sector .ft{font:9px ui-monospace,Menlo,monospace;color:var(--mute);text-align:center;margin-top:2px}
+.map[data-step="2"] .sector.req,.map[data-step="3"] .sector.req,.map[data-step="4"] .sector.req{border-color:var(--xfer);background:var(--xfer-bg)}
+.map[data-step="0"] .w s,.map[data-step="0"] .sector .ft{opacity:.25}
+.map[data-step="0"] .w s{background:#eef0f4 !important}
+.map[data-step="3"] .line.req,.map[data-step="4"] .line.req{border-color:var(--comp);box-shadow:0 0 0 2px var(--comp-bg)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);padding:6px 14px 12px}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c);border:1px solid #9aa3b5}
+.dram{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.drow{border:1.5px solid #e6c9a6;background:var(--xfer-bg);border-radius:8px;padding:4px 6px;font:11px ui-monospace,Menlo,monospace}
+.bursts{display:flex;flex-wrap:wrap;gap:2px;margin-top:3px}
+.bursts i{width:12px;height:8px;border-radius:2px;background:var(--xfer)}
+.bursts i.o{background:#eadfce}
+.explain{padding:12px 16px}
+.explain h3{margin:0 0 4px;font-size:17px}
+.explain p{margin:4px 0;color:#2f3645}
+.stepbar{display:flex;gap:6px;align-items:center;padding:10px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.dots{display:flex;gap:4px}
+.dots b{width:10px;height:10px;border-radius:50%;background:#d5dae3}
+.dots b.on{background:var(--ink)}
+table.kv{width:100%;border-collapse:collapse;font-size:13px}
+table.kv th{text-align:left;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--mute);padding:6px 8px;border-bottom:2px solid var(--line)}
+table.kv td{padding:5px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+table.kv tr.cur td{background:var(--comp-bg);font-weight:700}
+.bar{height:8px;background:#e7eaf0;border-radius:4px;min-width:60px}
+.bar>i{display:block;height:100%;border-radius:4px;background:var(--shared)}
+.box{border-radius:10px;padding:10px 14px;margin:10px 14px;font-size:14px;border-left:4px solid}
+.box.tip{background:var(--shared-bg);border-color:var(--shared)}
+.box.warn{background:var(--xfer-bg);border-color:var(--xfer)}
+.box h4{margin:0 0 4px;font-size:14px}
+.box ul{margin:4px 0;padding-left:20px}
+dl{margin:0;padding:8px 14px 12px;font-size:13px}
+dt{font-weight:700;margin-top:6px}
+dd{margin:0;color:#2f3645}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+.sr{position:absolute;left:-9999px}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">&larr; Back to visual index</a>
+  <h1>One warp load becomes memory transactions</h1>
+  <p>When a warp (32 threads moving in lockstep) runs <code>x = in[i]</code>, it issues 32 byte addresses at once. The hardware does not fetch 4 bytes per thread. It fetches whole <b>32-byte sectors</b>. This page draws the real address space so you can see which bytes are used and which are wasted.</p>
+</header>
+<main>
+<div class="layout">
+<div>
+  <section class="panel" aria-label="Interactive memory map">
+    <h2>Warp load vs. the address space</h2>
+    <div class="controls">
+      <div class="ctl"><label for="stride">Stride between lanes <output id="strideO">1</output></label>
+        <input id="stride" type="range" min="1" max="33" value="1"><div class="mute">element index step: lane k reads element offset + k*stride</div></div>
+      <div class="ctl"><label for="offset">Start offset (elements) <output id="offsetO">0</output></label>
+        <input id="offset" type="range" min="0" max="31" value="0"><div class="mute">misaligns the warp from the 128 B line start</div></div>
+      <div class="ctl"><label for="etype">Element type</label>
+        <select id="etype"><option value="4">float (4 B)</option><option value="16">float4 (16 B)</option></select>
+        <div class="mute">float4 = one 16 B load per lane</div></div>
+      <div class="ctl"><label for="pattern">Access pattern</label>
+        <select id="pattern"><option value="strided">strided / contiguous</option><option value="random">random (seeded)</option></select>
+        <div class="mute"><button id="reseed" type="button">New random seed</button></div></div>
+    </div>
+    <div class="chips" role="group" aria-label="Presets">Presets:
+      <button class="chip" data-p="1,0,4,strided">aligned (stride 1)</button>
+      <button class="chip" data-p="1,1,4,strided">offset 1</button>
+      <button class="chip" data-p="2,0,4,strided">stride 2</button>
+      <button class="chip" data-p="8,0,4,strided">stride 8</button>
+      <button class="chip" data-p="32,0,4,strided">stride 32</button>
+      <button class="chip" data-p="1,0,16,strided">float4</button>
+      <button class="chip" data-p="1,0,4,random">random</button>
+    </div>
+    <div class="counters" aria-live="polite">
+      <div class="cnt"><div class="v" id="cSec">-</div><div class="k">32 B sectors</div></div>
+      <div class="cnt"><div class="v" id="cLine">-</div><div class="k">128 B lines touched</div></div>
+      <div class="cnt x"><div class="v" id="cFetch">-</div><div class="k">bytes fetched</div></div>
+      <div class="cnt g"><div class="v" id="cUse">-</div><div class="k">bytes useful</div></div>
+      <div class="cnt x"><div class="v" id="cWaste">-</div><div class="k">bytes wasted</div></div>
+      <div class="cnt g"><div class="v" id="cEff">-</div><div class="k">efficiency</div></div>
+    </div>
+    <div class="sec"><h3>1. The 32 lanes (registers)</h3>
+      <p class="mute">A <b>lane</b> is one thread's slot in the warp. Each lane holds its own address in a register. The number is the byte offset from the array base; the coloured bar is that lane's colour.</p>
+      <div class="lanes" id="lanes"></div></div>
+    <div class="sec"><h3>2. Global memory, drawn as 128 B lines of four 32 B sectors</h3>
+      <p class="mute">Each small square is one 4-byte word (8 per sector). A <b>sector</b> is the smallest unit the memory system moves (32 B). A <b>cache line</b> is 128 B = 4 sectors. Only lines the warp touches are shown.</p>
+      <div class="map" id="map" data-step="4"></div></div>
+    <div class="legend">
+      <span style="--c:#eef0f4">unused word in a fetched sector</span>
+      <span style="--c:hsl(210 70% 55%)">word read by a lane (colour = lane)</span>
+      <span style="--c:var(--xfer-bg)">sector requested (moved)</span>
+      <span style="--c:var(--comp-bg)">line with traffic</span>
+    </div>
+    <div class="stepbar">
+      <button id="prev" type="button">&larr; Prev step</button>
+      <button id="next" type="button" class="primary">Next step &rarr;</button>
+      <button id="play" type="button">Play walkthrough</button>
+      <div class="dots" id="dots" aria-hidden="true"></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="DRAM view">
+    <h2>3. Down in HBM: sectors become bursts in DRAM rows</h2>
+    <div class="sec">
+      <p class="mute"><b>DRAM</b> is the GPU's main memory (HBM on data-center parts). It is organised in <b>rows</b> (pages): opening a row costs time and energy, then data leaves in short <b>bursts</b>. One 32 B sector is about one burst on a typical HBM pseudo-channel. Row size here is 1 KB, illustrative; real values depend on the memory type. Coloured ticks = bursts used by this warp.</p>
+      <div class="counters" style="padding:0 0 10px">
+        <div class="cnt x"><div class="v" id="cBurst">-</div><div class="k">bursts (32 B)</div></div>
+        <div class="cnt x"><div class="v" id="cRows">-</div><div class="k">DRAM rows opened</div></div>
+        <div class="cnt"><div class="v" id="cBpr">-</div><div class="k">bursts per row</div></div>
+      </div>
+      <div class="dram" id="dram"></div>
+    </div>
+    <dl>
+      <dt>Burst vs. cache line</dt>
+      <dd>DRAM hands over data in bursts of about 32 B. The L2/L1 caches track data in 128 B lines (4 sectors). A line is a bookkeeping unit in the cache; the traffic from DRAM is per sector, so a warp that needs one word of a line pays for 32 B, not 128 B.</dd>
+    </dl>
+  </section>
+
+  <section class="panel" aria-label="Comparison table">
+    <h2>Same warp, different patterns (float, computed live)</h2>
+    <div class="sec"><table class="kv" id="tbl"><thead><tr><th>Pattern</th><th>Sectors</th><th>Fetched</th><th>Useful</th><th>Efficiency</th><th></th></tr></thead><tbody></tbody></table>
+    <p class="mute">The highlighted row is your current settings. Caches can soften these numbers when neighbouring lanes' sectors are reused later, so always measure.</p></div>
+  </section>
+</div>
+
+<aside>
+  <section class="panel" aria-label="Step explanation">
+    <h2>What is happening</h2>
+    <div class="explain" id="explain" aria-live="polite"></div>
+  </section>
+  <div class="panel">
+    <div class="box tip"><h4>What to notice</h4><ul>
+      <li>Stride 1, offset 0: 128 B = one line = 4 sectors, 100% useful.</li>
+      <li>Offset 1 slides the warp over a line boundary: 5 sectors for the same 128 useful bytes (80%).</li>
+      <li>Stride 2 spreads the same data over twice the sectors (50%). Stride 8 or more: every lane lands in its own sector (12.5% for floats).</li>
+      <li>float4 moves 512 B per warp instruction, still perfectly packed: fewer instructions, more bytes in flight.</li>
+      <li>Random addresses behave like a large stride; any lucky sharing is by chance.</li>
+    </ul></div>
+    <div class="box warn"><h4>Real-hardware caveat</h4>
+      Real: warp = 32 lanes, sector = 32 B, line = 128 B (4 sectors), words are 4 B. Illustrative: the 1 KB DRAM row, the burst-equals-sector mapping, and the base address. Exact request splitting (for example float4 loads handled in several phases) and cache effects differ by GPU generation. Totals shown are the data volume implied by the access, not a benchmark.</div>
+  </div>
+  <section class="panel" aria-label="Glossary">
+    <h2>Terms</h2>
+    <dl>
+      <dt>Warp / lane</dt><dd>32 threads that execute one instruction together; a lane is one of them.</dd>
+      <dt>Coalescing</dt><dd>The hardware merging the 32 lane addresses into as few sectors/lines as possible.</dd>
+      <dt>Sector</dt><dd>32-byte unit moved between DRAM, L2 and L1.</dd>
+      <dt>Cache line</dt><dd>128 bytes = 4 sectors; the unit the caches track.</dd>
+      <dt>Efficiency</dt><dd>useful bytes / (sectors x 32). Nsight Compute shows the related "sectors per request": ideal is 4 for a float warp load, 32 means fully scattered.</dd>
+      <dt>Transaction</dt><dd>One memory request served for a line or sector; fewer is better.</dd>
+    </dl>
+  </section>
+</aside>
+</div>
+</main>
+
+<script>
+(function(root){
+'use strict';
+var WARP=32, SECTOR=32, LINE=128, DRAM_ROW=1024, BASE=0x10000;
+
+/* ---------- pure calculation (no DOM) ---------- */
+function rng(seed){ // small deterministic LCG, returns function -> [0,1)
+  var s=(seed>>>0)||1;
+  return function(){ s=(Math.imul(s,1664525)+1013904223)>>>0; return s/4294967296; };
+}
+function laneIndices(p){
+  var idx=[],k,r;
+  if(p.pattern==='random'){
+    r=rng(p.seed||1);
+    var win=1024; // random window: 1024 elements
+    for(k=0;k<WARP;k++) idx.push(Math.floor(r()*win));
+  } else {
+    for(k=0;k<WARP;k++) idx.push(p.offset+k*p.stride);
+  }
+  return idx;
+}
+function analyze(p){
+  var eb=p.elemBytes, idx=laneIndices(p), addrs=idx.map(function(i){return BASE+i*eb;});
+  var uniq={}, secUsed={}, secLanes={}, k, a, b, s, ln;
+  for(k=0;k<WARP;k++){
+    a=addrs[k]; var key=a;
+    if(uniq[key]===undefined){ uniq[key]=k; }
+    for(b=a;b<a+eb;b++){ // mark each byte once
+      s=Math.floor(b/SECTOR);
+      (secUsed[s]=secUsed[s]||{})[b]=1;
+      (secLanes[s]=secLanes[s]||[]);
+      if(secLanes[s].indexOf(k)<0) secLanes[s].push(k);
+    }
+  }
+  var sectors=Object.keys(secUsed).map(Number).sort(function(x,y){return x-y;});
+  var lineSet={}; sectors.forEach(function(x){ lineSet[Math.floor(x*SECTOR/LINE)]=1; });
+  var lines=Object.keys(lineSet).map(Number).sort(function(x,y){return x-y;});
+  var useful=0; sectors.forEach(function(x){ useful+=Object.keys(secUsed[x]).length; });
+  var fetched=sectors.length*SECTOR;
+  var rowMap={};
+  sectors.forEach(function(x){ var r=Math.floor(x*SECTOR/DRAM_ROW); rowMap[r]=(rowMap[r]||0)+1; });
+  var rows=Object.keys(rowMap).map(Number).sort(function(x,y){return x-y;});
+  return {addrs:addrs, idx:idx, sectors:sectors, lines:lines, secUsed:secUsed, secLanes:secLanes,
+    useful:useful, fetched:fetched, wasted:fetched-useful, eff:fetched?useful/fetched:0,
+    requested:WARP*eb, rows:rows, rowBursts:rowMap,
+    sectorsPerRequestIdeal:WARP*eb/SECTOR};
+}
+function presets(){
+  return [
+    {name:'stride 1 (aligned)',p:{stride:1,offset:0,elemBytes:4,pattern:'strided'}},
+    {name:'stride 1, offset 1',p:{stride:1,offset:1,elemBytes:4,pattern:'strided'}},
+    {name:'stride 2',p:{stride:2,offset:0,elemBytes:4,pattern:'strided'}},
+    {name:'stride 4',p:{stride:4,offset:0,elemBytes:4,pattern:'strided'}},
+    {name:'stride 8',p:{stride:8,offset:0,elemBytes:4,pattern:'strided'}},
+    {name:'stride 32',p:{stride:32,offset:0,elemBytes:4,pattern:'strided'}},
+    {name:'random (seed 7)',p:{stride:1,offset:0,elemBytes:4,pattern:'random',seed:7}}
+  ].map(function(r){ var a=analyze(r.p); return {name:r.name,p:r.p,sectors:a.sectors.length,fetched:a.fetched,useful:a.useful,eff:a.eff}; });
+}
+function laneColor(k){ return 'hsl('+Math.round(k*360/WARP)+' 70% '+(k%2?48:60)+'%)'; }
+function fmtB(n){ return n>=1024? (n/1024).toFixed(n%1024?1:0)+' KB' : n+' B'; }
+function hex(n){ return '0x'+n.toString(16).toUpperCase(); }
+function stepText(an,p,step){
+  var nm=p.elemBytes===16?'float4':'float', sec=an.sectors.length;
+  var T=[
+    ['Step 1: 32 lanes issue addresses','Each lane computes its own byte address ('+nm+', '+p.elemBytes+' B per lane) and puts it in a register. The warp asks for '+an.requested+' bytes in total. Nothing has moved yet.'],
+    ['Step 2: addresses land on the byte layout','The coloured words show which bytes each lane wants. Notice how they sit inside the address space: addresses are plain byte positions, and memory is cut into 32 B sectors and 128 B lines whether or not you need them all.'],
+    ['Step 3: group into 32 B sectors','The load/store unit merges the 32 addresses into the distinct sectors they fall in: '+sec+' sectors here. A sector is the minimum fetch, so a sector with one used word still moves 32 B.'],
+    ['Step 4: group sectors by 128 B line','Requests are tracked per cache line: '+an.lines.length+' line(s) are touched. Ideal for a float warp is 1 line and 4 sectors. More lines means more tag lookups and more transactions.'],
+    ['Step 5: DRAM serves bursts','Missing sectors travel from HBM as bursts: '+fmtB(an.fetched)+' moved to deliver '+fmtB(an.useful)+' of useful data ('+(an.eff*100).toFixed(1)+'% efficiency), touching '+an.rows.length+' DRAM row(s). The '+fmtB(an.wasted)+' difference is wasted bandwidth.']
+  ];
+  return T[step];
+}
+var calc={analyze:analyze,laneIndices:laneIndices,presets:presets,laneColor:laneColor,stepText:stepText,fmtB:fmtB,
+  consts:{WARP:WARP,SECTOR:SECTOR,LINE:LINE,DRAM_ROW:DRAM_ROW,BASE:BASE}};
+root.__calc=calc;
+
+/* ---------- DOM (skipped when no document) ---------- */
+function init(){
+  var $=function(id){return document.getElementById(id);};
+  var st={stride:1,offset:0,elemBytes:4,pattern:'strided',seed:7,step:4,timer:null};
+  var steps=5;
+  function cur(){return {stride:st.stride,offset:st.offset,elemBytes:st.elemBytes,pattern:st.pattern,seed:st.seed};}
+  function word(an,addr){
+    for(var k=0;k<WARP;k++){var a=an.addrs[k]; if(addr>=a&&addr<a+st.elemBytes) return k;}
+    return -1;
+  }
+  function render(){
+    var p=cur(), an=analyze(p), i, k;
+    $('strideO').textContent=st.stride; $('offsetO').textContent=st.offset;
+    $('stride').disabled=$('offset').disabled=(st.pattern==='random');
+    $('cSec').textContent=an.sectors.length; $('cLine').textContent=an.lines.length;
+    $('cFetch').textContent=fmtB(an.fetched); $('cUse').textContent=fmtB(an.useful);
+    $('cWaste').textContent=fmtB(an.wasted); $('cEff').textContent=(an.eff*100).toFixed(1)+'%';
+    // lanes
+    var h='';
+    for(k=0;k<WARP;k++){
+      var rel=an.addrs[k]-BASE;
+      h+='<div class="lane" title="lane '+k+' reads byte offset '+rel+' ('+hex(an.addrs[k])+')"><b>'+k+'</b>'+rel+'<i style="background:'+laneColor(k)+'"></i></div>';
+    }
+    $('lanes').innerHTML=h;
+    // map
+    var m='', prev=null;
+    an.lines.forEach(function(L){
+      if(prev!==null && L!==prev+1) m+='<div class="gap">... '+(L-prev-1)+' untouched line(s) ('+fmtB((L-prev-1)*LINE)+') ...</div>';
+      prev=L;
+      var req=false, sh='';
+      for(var s=0;s<4;s++){
+        var sid=L*4+s, used=an.secUsed[sid], isReq=!!used; if(isReq) req=true;
+        var cells='', nb=0;
+        for(var w=0;w<8;w++){
+          var addr=sid*SECTOR+w*4, ow=used&&used[addr]?word(an,addr):-1;
+          if(ow>=0) nb+=4;
+          cells+='<s style="'+(ow>=0?'background:'+laneColor(ow):'')+'" title="'+hex(addr)+(ow>=0?' lane '+ow:' unused')+'"></s>';
+        }
+        sh+='<div class="sector'+(isReq?' req':'')+'"><div class="w">'+cells+'</div><div class="ft">'+(isReq?nb+'/32 B':'idle')+'</div></div>';
+      }
+      m+='<div class="line'+(req?' req':'')+'"><div class="hd"><em>line '+hex(L*LINE)+'</em><span>128 B</span></div><div class="sectors">'+sh+'</div></div>';
+    });
+    var mp=$('map'); mp.innerHTML=m; mp.setAttribute('data-step',st.step);
+    // dram
+    var rowsH='', maxB=DRAM_ROW/SECTOR;
+    an.rows.forEach(function(r){
+      var n=an.rowBursts[r], t='';
+      for(i=0;i<maxB;i++) t+='<i class="'+(i<n?'':'o')+'"></i>';
+      rowsH+='<div class="drow">row '+hex(r*DRAM_ROW)+'<br>'+n+' of '+maxB+' bursts<div class="bursts">'+t+'</div></div>';
+    });
+    $('dram').innerHTML=rowsH;
+    $('cBurst').textContent=an.sectors.length; $('cRows').textContent=an.rows.length;
+    $('cBpr').textContent=(an.sectors.length/an.rows.length).toFixed(1);
+    // table
+    var tb='', pr=presets();
+    pr.forEach(function(r){
+      var isCur=(st.pattern===r.p.pattern&&st.elemBytes===4&&r.p.elemBytes===4&&(r.p.pattern==='random'?st.seed===r.p.seed:(st.stride===r.p.stride&&st.offset===r.p.offset)));
+      tb+='<tr'+(isCur?' class="cur"':'')+'><td>'+r.name+'</td><td>'+r.sectors+'</td><td>'+fmtB(r.fetched)+'</td><td>'+fmtB(r.useful)+'</td><td>'+(r.eff*100).toFixed(1)+'%</td><td><div class="bar"><i style="width:'+(r.eff*100)+'%"></i></div></td></tr>';
+    });
+    document.querySelector('#tbl tbody').innerHTML=tb;
+    // explain
+    var tx=stepText(an,p,st.step);
+    $('explain').innerHTML='<h3>'+tx[0]+'</h3><p>'+tx[1]+'</p>';
+    var d=''; for(i=0;i<steps;i++) d+='<b class="'+(i===st.step?'on':'')+'"></b>';
+    $('dots').innerHTML=d;
+    $('prev').disabled=st.step===0; $('next').disabled=st.step===steps-1;
+  }
+  function stop(){ if(st.timer){clearInterval(st.timer);st.timer=null;$('play').textContent='Play walkthrough';} }
+  function setStep(n){ st.step=Math.max(0,Math.min(steps-1,n)); render(); }
+  $('stride').addEventListener('input',function(e){st.stride=+e.target.value;render();});
+  $('offset').addEventListener('input',function(e){st.offset=+e.target.value;render();});
+  $('etype').addEventListener('change',function(e){st.elemBytes=+e.target.value;render();});
+  $('pattern').addEventListener('change',function(e){st.pattern=e.target.value;render();});
+  $('reseed').addEventListener('click',function(){st.seed=(st.seed*7919+13)%100003;st.pattern='random';$('pattern').value='random';render();});
+  $('prev').addEventListener('click',function(){stop();setStep(st.step-1);});
+  $('next').addEventListener('click',function(){stop();setStep(st.step+1);});
+  $('play').addEventListener('click',function(){
+    if(st.timer){stop();return;}
+    st.step=0; render(); $('play').textContent='Stop';
+    st.timer=setInterval(function(){ if(st.step>=steps-1){stop();return;} setStep(st.step+1); },1600);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.chip'),function(b){
+    b.addEventListener('click',function(){
+      var a=b.getAttribute('data-p').split(',');
+      st.stride=+a[0]; st.offset=+a[1]; st.elemBytes=+a[2]; st.pattern=a[3];
+      $('stride').value=st.stride; $('offset').value=st.offset; $('etype').value=st.elemBytes; $('pattern').value=st.pattern;
+      render();
+    });
+  });
+  render();
+}
+if(typeof document!=='undefined'){
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
+}
+})(typeof window!=='undefined'?window:(typeof globalThis!=='undefined'?globalThis:this));
+</script>
+</body>
+</html>

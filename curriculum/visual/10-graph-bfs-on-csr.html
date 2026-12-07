@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BFS on CSR - how it works on a real GPU</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#586174; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a45; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#c2410c; --bad-bg:#fde4d6;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:16px 24px 6px;max-width:1240px;margin:0 auto}
+header .back{font-size:13px}
+h1{margin:6px 0 0;font-size:24px}
+header p{margin:4px 0 0;color:var(--mute);max-width:920px}
+main{max-width:1240px;margin:0 auto;padding:6px 24px 30px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:16px 0;overflow:hidden}
+section>h2{margin:0;padding:12px 18px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,4fr)}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.vis{padding:14px 18px;min-width:0}
+.side{padding:14px 18px;border-left:1px solid var(--line);background:#fbfbfd}
+@media(max-width:900px){.side{border-left:0;border-top:1px solid var(--line)}}
+.side h3{margin:0 0 4px;font-size:16px}
+.side p{margin:6px 0;color:#2f3645;font-size:14px}
+.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+select,button{font:inherit;font-size:14px;border:1px solid #c5ccd8;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--comp);outline-offset:2px}
+input[type=range]{min-width:150px}
+output{font:600 13px ui-monospace,Menlo,monospace;min-width:2.2em;display:inline-block}
+.counters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+@media(max-width:600px){.counters{grid-template-columns:repeat(2,1fr)}}
+.cnt{border-radius:10px;padding:7px 10px;background:var(--comp-bg)}
+.cnt.bad{background:var(--bad-bg)} .cnt.ok{background:var(--shared-bg)}
+.cnt .v{font-size:21px;font-weight:700}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:6px 0}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c);border:1px solid rgba(0,0,0,.25)}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+.def{font-size:13px;color:#2f3645;background:#f3f5fa;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0}
+.def b{color:var(--ink)}
+.notice,.caveat{border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px;border-left:4px solid}
+.notice{background:var(--shared-bg);border-color:var(--shared)}
+.caveat{background:var(--xfer-bg);border-color:var(--xfer);font-size:13px}
+.addr{font:12px ui-monospace,Menlo,monospace;background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:8px 12px;margin:8px 0;overflow-x:auto;white-space:pre-wrap}
+svg text{font-family:ui-monospace,Menlo,monospace}
+/* arrays as sectors */
+.arr{margin:8px 0}
+.arr .nm{font:600 12px ui-monospace,Menlo,monospace;color:#394150;margin-bottom:3px}
+.arr .nm small{font-weight:400;color:var(--mute)}
+.secs{display:flex;flex-wrap:wrap;gap:6px}
+.sec{border:1.5px solid #cfd5e0;border-radius:7px;padding:2px 3px 3px;background:#fbfbfd}
+.sec.t{border-color:var(--comp);background:var(--comp-bg)}
+.sec.w{border-color:var(--xfer);background:var(--xfer-bg)}
+.sec .ad{font:9px ui-monospace,monospace;color:var(--mute);margin-bottom:1px}
+.wc{display:flex;gap:2px}
+.w4{width:27px;height:25px;border:1px solid #cfd5e0;border-radius:4px;background:#fff;font:11px/23px ui-monospace,monospace;text-align:center;color:#394150;overflow:hidden}
+.w4.r{background:#bcd0fb;border-color:var(--comp)}
+.w4.x{background:#fcd3a6;border-color:var(--xfer)}
+.w4.cur{outline:2.5px solid var(--ink);font-weight:700}
+.w4.pad{background:repeating-linear-gradient(45deg,#f3f4f7,#f3f4f7 3px,#e6e8ee 3px,#e6e8ee 6px);color:#9aa3b2}
+.w4.bits{width:auto;padding:0 6px;letter-spacing:1px}
+.listing{font:12px ui-monospace,Menlo,monospace;background:#f3f5fa;border:1px solid var(--line);border-radius:8px;padding:6px 10px;max-height:150px;overflow:auto}
+.listing div{padding:1px 0}.listing div.cur{background:#fde68a;font-weight:700}.listing div.done{color:var(--mute)}
+.bars{display:flex;align-items:flex-end;gap:6px;height:140px;border-bottom:1px solid var(--line);margin:8px 0 2px}
+.bars .g{flex:1;display:flex;gap:2px;align-items:flex-end;height:100%;cursor:pointer;border-radius:4px;padding:0 2px}
+.bars .g.sel{background:#fff6cc;outline:2px solid #facc15}
+.bars .g:focus-visible{outline:3px solid var(--comp)}
+.bars i{flex:1;display:block;border-radius:2px 2px 0 0;min-width:6px}
+table.kv{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+table.kv th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);padding:5px 8px;border-bottom:2px solid var(--line)}
+table.kv td{padding:5px 8px;border-bottom:1px solid var(--line)}
+.lanebar{display:grid;grid-template-columns:30px 1fr 44px;gap:6px;align-items:center;font:11px ui-monospace,monospace;margin:1px 0}
+.lanebar div.b{height:9px;background:var(--comp);border-radius:2px;min-width:2px}
+.lanebar div.b.hub{background:var(--bad)}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">&larr; Back to index</a>
+  <h1>BFS on CSR: frontier, warps and memory sectors</h1>
+  <p>Breadth-first search (BFS) finds, for every vertex, the fewest edges from a source vertex. On a GPU it runs one <b>level</b> (distance k) per kernel launch. This page draws the real arrays in memory, with byte addresses and 32 B sectors, and steps through which memory the GPU touches.</p>
+  <div class="def"><b>CSR</b> (compressed sparse row) stores a graph in two arrays: <code>row_ptr</code> (where each vertex's neighbour list starts) and <code>col_idx</code> (all neighbour lists back to back). <b>Frontier</b> = the vertices at the current distance. <b>Sector</b> = the 32-byte unit the memory system moves; touching 1 byte costs the whole sector. <b>Warp</b> = 32 threads running together; each thread is a <b>lane</b>.</div>
+</header>
+<main>
+
+<section aria-labelledby="h1a">
+  <h2 id="h1a">1. Step through BFS: arrays, sectors, and one warp at a time</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Graph <select id="g_sel"><option value="tiny">Tiny 6-vertex (course graph)</option><option value="hub">Hub graph, 14 vertices</option></select></label>
+        <label>Source <select id="src_sel"></select></label>
+        <label>Direction <select id="mode_sel"><option value="td">Top-down (warp per frontier vertex)</option><option value="bu">Bottom-up (thread per vertex)</option></select></label>
+        <label>Visited test <select id="vis_sel"><option value="dist">dist[] (4 B per vertex)</option><option value="bits">bitmap (1 bit per vertex)</option></select></label>
+      </div>
+      <div class="controls">
+        <button id="b_prev" type="button">&larr; Back</button>
+        <button id="b_next" class="primary" type="button">Next access &rarr;</button>
+        <button id="b_play" type="button">Play</button>
+        <button id="b_reset" type="button">Reset</button>
+        <span id="pos" aria-live="polite" style="font-size:13px;color:var(--mute)"></span>
+      </div>
+      <svg id="gsvg" viewBox="0 0 420 230" width="100%" style="max-height:260px;background:#fbfbfd;border:1px solid var(--line);border-radius:10px" role="img" aria-label="Graph with vertices coloured by BFS state"></svg>
+      <div class="legend"><span style="--c:#fff">unvisited</span><span style="--c:#c9d3e6">visited earlier</span><span style="--c:#fdba74">frontier (this level)</span><span style="--c:#86efac">discovered this level</span><span style="--c:#bcd0fb">sector read</span><span style="--c:#fcd3a6">written / atomic</span></div>
+      <div class="addr" id="addrline" aria-live="polite"></div>
+      <div id="arrays"></div>
+      <div class="counters" id="cnt" aria-live="polite"></div>
+      <h4 style="margin:10px 0 4px;font-size:13px">Memory accesses of this level (current one highlighted)</h4>
+      <div class="listing" id="listing" tabindex="0" aria-label="List of memory accesses in this level"></div>
+    </div>
+    <div class="side">
+      <h3 id="s_title">How it works</h3>
+      <p id="s_text"></p>
+      <p><b>CSR in one line.</b> Neighbours of v are <code>col_idx[row_ptr[v] .. row_ptr[v+1]-1]</code>. Degree is <code>row_ptr[v+1]-row_ptr[v]</code>. Each array is a run of 4-byte words; every 8 words form one 32 B sector, drawn as one box with its byte address on top.</p>
+      <p><b>Top-down.</b> One warp takes one frontier vertex. Lanes read consecutive <code>col_idx</code> words (adjacent, so few sectors), then each lane tests its neighbour in the visited array (a random spot, so up to one sector per lane). A lane that finds an unvisited neighbour claims it with an atomic and appends it to the next frontier.</p>
+      <p><b>Bottom-up.</b> Every unvisited vertex scans its own list and stops at its first neighbour that is on the frontier. No atomics (only that vertex's own lane writes it) and no queue, but the scan reads sectors even when it finds nothing.</p>
+      <p><b>Visited bitmap.</b> 1 bit per vertex instead of 4 bytes: 32 vertices share one word and 256 share one sector, so random tests hit far fewer distinct sectors and the whole array fits cache far better.</p>
+      <div class="notice"><b>What to notice:</b> on the Hub graph with source 1, level 1 has the hub (vertex 0) in the frontier: its warp reads all 9 neighbours in one coalesced <code>col_idx</code> access, but the visited test is scattered. Compare with Bottom-up, which reads <code>col_idx</code> from many different lists at once. On a graph this small the bitmap adds a separate <code>dist</code> write, so its win only shows in the footprint table of section 2 (large n).</div>
+      <div class="caveat"><b>Real-hardware caveat:</b> warp = 32, sector = 32 B and 4-byte words are real. The base addresses here are made-up 64 KB-aligned values, and I count distinct sectors per warp instruction only; real L1/L2 caches, atomics replays and coalescing details differ, and on a graph this small every array fits a few sectors, so the byte totals are tiny. The ratios and mechanisms are the lesson.</div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h2a">
+  <h2 id="h2a">2. Top-down vs bottom-up: memory read per level</h2>
+  <div class="grid">
+    <div class="vis">
+      <p style="margin:0 0 6px;font-size:13px;color:var(--mute)">Same graph, source and visited test as above. Each pair of bars is the bytes moved (distinct 32 B sectors x 32) by one level. Click or press Enter on a level to jump section 1 to it.</p>
+      <div class="bars" id="bars" role="group" aria-label="Bytes per level for top-down and bottom-up"></div>
+      <div class="legend"><span style="--c:#2563eb">top-down</span><span style="--c:#c2410c">bottom-up</span></div>
+      <table class="kv" id="lvl_table"></table>
+      <h4 style="margin:12px 0 4px;font-size:13px">Visited-array footprint when the graph is large</h4>
+      <div class="controls"><label>Vertices n <select id="n_sel"><option value="1000">1 thousand</option><option value="1000000" selected>1 million</option><option value="100000000">100 million</option></select></label>
+      <label>Average degree <input id="deg_sl" type="range" min="2" max="64" value="8"><output id="deg_out">8</output></label></div>
+      <table class="kv" id="foot_table"></table>
+    </div>
+    <div class="side">
+      <h3>Why direction matters</h3>
+      <p>Top-down cost grows with <b>m_f</b>, the sum of the frontier's degrees: every frontier edge is examined, even the ones pointing to already-visited vertices. Bottom-up cost grows with how far each unvisited vertex must scan before it hits the frontier.</p>
+      <p>The switch rule from direction-optimising BFS (Beamer et al.): go bottom-up when <code>m_f &gt; m_u / 14</code> (alpha = 14), where m_u is the degree total of still-unvisited vertices. Here m_u is a simplified count, and tiny graphs trip the rule trivially, as the course README notes.</p>
+      <p>Bottom-up needs the in-neighbours; for an undirected graph that is the same CSR, for a directed graph it needs a second (CSC) copy.</p>
+      <div class="notice"><b>What to notice:</b> on tiny graphs the two modes often tie (the course hand-trace gives 4 edge looks for both at level 1). Bottom-up pays when the frontier is large relative to the unvisited edges, which the small hub graph only hints at.</div>
+      <div class="caveat"><b>Real-hardware caveat:</b> the footprint numbers are plain arithmetic (4 B per int, 1 bit per vertex). Whether an array fits in L2 depends on the GPU (capacities vary from a few MB to well over 50 MB); the bar heights come from this page's simplified sector model, not a measurement.</div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h3a">
+  <h2 id="h3a">3. Degree skew: one hub in a warp of 32 vertices</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Hub degree <input id="hub_sl" type="range" min="1" max="2000" value="1000"><output id="hub_out">1000</output></label>
+        <label>Mapping <select id="map_sel"><option value="thread">Thread per vertex</option><option value="warp">Warp per vertex</option></select></label>
+      </div>
+      <p style="margin:0 0 6px;font-size:13px;color:var(--mute)">32 frontier vertices: 31 with degree 1 and one hub (lane 0). Bar = edges that lane must process.</p>
+      <div id="lanes"></div>
+      <div class="counters" id="skew_cnt" aria-live="polite"></div>
+    </div>
+    <div class="side">
+      <h3>Why a hub hurts</h3>
+      <p><b>Thread per vertex:</b> lane 0 loops over the hub's whole list while 31 lanes finish after one step and sit idle. The warp (and its SM scheduler slot) is held for max(degree) steps.</p>
+      <p><b>Warp per vertex:</b> the 32 lanes stride the hub's list together, so a degree-1000 hub needs ceil(1000/32) = 32 steps at about 98% lane use, but each degree-1 vertex burns a whole warp-step with 1 of 32 lanes active (3.1%).</p>
+      <p>Real libraries bin the frontier by degree: small lists to a thread, medium to a warp, huge to a whole block, or balance edges directly with a binary search on <code>row_ptr</code>.</p>
+      <div class="notice"><b>What to notice:</b> drag the hub degree up and watch thread-per-vertex utilisation collapse while warp-per-vertex stays low for the many degree-1 vertices but finishes the hub quickly. Neither is best everywhere.</div>
+      <div class="caveat"><b>Real-hardware caveat:</b> utilisation here is lanes busy per step (an idealised count). Real kernels overlap many warps per SM, so idle lanes cost throughput, not necessarily wall time; the longest single warp still bounds a level.</div>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+(function(){
+'use strict';
+var SECTOR=32, WARP=32;
+var BASE={rowptr:0x10000,colidx:0x20000,dist:0x30000,bits:0x40000,fq:0x50000,nq:0x60000,fbits:0x70000};
+var GRAPHS={
+  tiny:{n:6,edges:[[0,1],[0,2],[1,3],[2,3],[3,4],[4,5]]},
+  hub:{n:14,edges:[[0,1],[0,2],[0,3],[0,4],[0,5],[0,6],[0,7],[0,8],[0,9],[1,2],[3,4],[9,10],[10,11],[11,12],[12,13],[6,12]]}
+};
+/* ---------- pure functions ---------- */
+function buildCSR(n,edges){
+  var adj=[],i;for(i=0;i<n;i++)adj.push([]);
+  edges.forEach(function(e){adj[e[0]].push(e[1]);adj[e[1]].push(e[0]);});
+  var rp=[0],ci=[];
+  for(i=0;i<n;i++){adj[i].sort(function(a,b){return a-b;});adj[i].forEach(function(v){ci.push(v);});rp.push(ci.length);}
+  return {n:n,rowPtr:rp,colIdx:ci};
+}
+function bfsDist(csr,src){
+  var d=[],i;for(i=0;i<csr.n;i++)d.push(-1);
+  d[src]=0;var f=[src],k=0;
+  while(f.length){var nx=[];f.forEach(function(u){for(var e=csr.rowPtr[u];e<csr.rowPtr[u+1];e++){var v=csr.colIdx[e];if(d[v]<0){d[v]=k+1;nx.push(v);}}});f=nx;k++;}
+  return d;
+}
+function sectorOf(a){return Math.floor(a/SECTOR);}
+function distinctSectors(addrs){var s={};addrs.forEach(function(a){s[sectorOf(a)]=1;});return Object.keys(s).length;}
+function visAddr(vis,v){return vis==='dist'?BASE.dist+4*v:BASE.bits+4*(v>>5);}
+function mkInstr(arr,kind,addrs,desc,extra){
+  var o={arr:arr,kind:kind,addrs:addrs,sectors:distinctSectors(addrs),desc:desc,verts:[],edges:[],disc:[],looks:0};
+  if(extra)for(var k in extra)o[k]=extra[k];return o;
+}
+/* one top-down level: warp per frontier vertex; distBefore is dist before this level (true BFS dist, entries >k treated unvisited) */
+function topDownLevel(csr,frontier,dist,vis,k){
+  var visited=dist.map(function(d){return d>=0&&d<=k;});
+  var ins=[],slot=0,edges=0,chunks=0,fail=0,disc=[];
+  frontier.forEach(function(u,idx){
+    ins.push(mkInstr('fq','read',[BASE.fq+4*idx],'warp '+idx+': lane 0 reads frontier['+idx+'] = vertex '+u,{verts:[u]}));
+    ins.push(mkInstr('rowptr','read',[BASE.rowptr+4*u,BASE.rowptr+4*(u+1)],'warp '+idx+': row_ptr['+u+'], row_ptr['+(u+1)+'] = '+csr.rowPtr[u]+', '+csr.rowPtr[u+1]+' (degree '+(csr.rowPtr[u+1]-csr.rowPtr[u])+')',{verts:[u]}));
+    var s=csr.rowPtr[u],e=csr.rowPtr[u+1];
+    for(var c=s;c<e;c+=WARP){
+      var hi=Math.min(c+WARP,e),ids=[],vs=[],i;
+      for(i=c;i<hi;i++){ids.push(i);vs.push(csr.colIdx[i]);}
+      chunks++;edges+=ids.length;
+      ins.push(mkInstr('colidx','read',ids.map(function(x){return BASE.colidx+4*x;}),'warp '+idx+': '+ids.length+' lanes read col_idx['+c+'..'+(hi-1)+'] = ['+vs.join(',')+'] (consecutive, coalesced)',{verts:[u],edges:vs.map(function(v){return [u,v];})}));
+      ins.push(mkInstr(vis==='dist'?'dist':'bits','read',vs.map(function(v){return visAddr(vis,v);}),'warp '+idx+': each lane tests its neighbour in '+(vis==='dist'?'dist[v]':'bitmap word v>>5')+' (scattered addresses)',{verts:[u],edges:vs.map(function(v){return [u,v];})}));
+      var snap=visited.slice(),att=[],win=[],seen={};
+      vs.forEach(function(v){if(!snap[v]){att.push(v);if(!seen[v]){seen[v]=1;win.push(v);}}});
+      fail+=att.length-win.length;
+      if(att.length){
+        win.forEach(function(v){visited[v]=true;disc.push(v);});
+        var claimAddrs=att.map(function(v){return visAddr(vis,v);});
+        ins.push(mkInstr(vis==='dist'?'dist':'bits','atomic',claimAddrs,'warp '+idx+': '+att.length+' lane(s) try atomic'+(vis==='dist'?'CAS on dist[v]':'Or on the bitmap word')+'; '+win.length+' win'+(att.length>win.length?', '+(att.length-win.length)+' lose (same vertex)':''),{verts:[u],disc:win.slice()}));
+        if(vis==='bits')ins.push(mkInstr('dist','write',win.map(function(v){return BASE.dist+4*v;}),'warp '+idx+': winners write dist[v] = '+(k+1),{verts:[u]}));
+        var sl=win.map(function(v,j){return BASE.nq+4*(slot+j);});slot+=win.length;
+        ins.push(mkInstr('nq','write',sl,'warp '+idx+': winners append to next_frontier (slots from an atomicAdd counter)',{verts:[u]}));
+      }
+    }
+  });
+  return finishLevel('td',k,frontier,ins,{edges:edges,looks:edges,slots:chunks*WARP,fail:fail,disc:disc});
+}
+/* one bottom-up level: thread per vertex, 32 consecutive vertices per warp */
+function bottomUpLevel(csr,frontier,dist,vis,k){
+  var ins=[],looks=0,slots=0,disc=[],n=csr.n,w,i;
+  for(w=0;w*WARP<n;w++){
+    var vs=[];for(i=w*WARP;i<Math.min(n,(w+1)*WARP);i++)vs.push(i);
+    ins.push(mkInstr(vis==='dist'?'dist':'bits','read',vs.map(function(v){return visAddr(vis,v);}),'warp '+w+': lanes = vertices '+vs[0]+'..'+vs[vs.length-1]+' read their own visited status (consecutive, coalesced)',{verts:vs}));
+    var unv=vs.filter(function(v){return dist[v]<0||dist[v]>k;});
+    if(!unv.length)continue;
+    var ra=[];unv.forEach(function(v){ra.push(BASE.rowptr+4*v);ra.push(BASE.rowptr+4*(v+1));});
+    ins.push(mkInstr('rowptr','read',ra,'warp '+w+': '+unv.length+' unvisited lane(s) read row_ptr (vertices '+unv.join(',')+')',{verts:unv}));
+    var act=unv.filter(function(v){return csr.rowPtr[v+1]>csr.rowPtr[v];});
+    for(var j=0;act.length;j++){
+      var nb=act.map(function(v){return csr.colIdx[csr.rowPtr[v]+j];});
+      var ed=act.map(function(v,t){return [v,nb[t]];});
+      looks+=act.length;slots+=WARP;
+      ins.push(mkInstr('colidx','read',act.map(function(v){return BASE.colidx+4*(csr.rowPtr[v]+j);}),'warp '+w+' look '+(j+1)+': '+act.length+' active lane(s) read their '+(j+1)+'-th neighbour (spread across different lists)',{verts:act.slice(),edges:ed,looks:act.length}));
+      ins.push(mkInstr(vis==='dist'?'dist':'fbits','read',nb.map(function(x){return vis==='dist'?BASE.dist+4*x:BASE.fbits+4*(x>>5);}),'warp '+w+' look '+(j+1)+': is that neighbour on the frontier? ('+(vis==='dist'?'dist[nb]==k':'frontier bitmap word')+')',{verts:act.slice(),edges:ed}));
+      var hit=[],keep=[];
+      act.forEach(function(v,t){if(dist[nb[t]]===k)hit.push(v);else if(j+1<csr.rowPtr[v+1]-csr.rowPtr[v])keep.push(v);});
+      if(hit.length){disc=disc.concat(hit);ins.push(mkInstr('dist','write',hit.map(function(v){return BASE.dist+4*v;}),'warp '+w+': lanes '+hit.join(',')+' hit the frontier, exit early and write dist[v] = '+(k+1)+' (plain store, no atomic)',{verts:hit.slice(),disc:hit.slice()}));}
+      act=keep;
+    }
+  }
+  return finishLevel('bu',k,frontier,ins,{edges:0,looks:looks,slots:slots,fail:0,disc:disc});
+}
+function finishLevel(mode,k,frontier,ins,s){
+  var by={},tot=0;
+  ins.forEach(function(x){by[x.arr]=(by[x.arr]||0)+x.sectors;tot+=x.sectors;});
+  return {mode:mode,k:k,frontier:frontier.slice(),instrs:ins,looks:s.looks,discovered:s.disc,casFail:s.fail,
+    sectorsByArr:by,sectors:tot,bytes:tot*SECTOR,laneUtil:s.slots?s.looks/s.slots:0};
+}
+function simulate(csr,src,mode,vis){
+  var dist=bfsDist(csr,src),maxd=Math.max.apply(null,dist),out=[];
+  for(var k=0;k<=maxd;k++){
+    var fr=[];dist.forEach(function(d,v){if(d===k)fr.push(v);});
+    out.push(mode==='td'?topDownLevel(csr,fr,dist,vis,k):bottomUpLevel(csr,fr,dist,vis,k));
+  }
+  return {dist:dist,levels:out};
+}
+function beamer(csr,dist,k){
+  var mf=0,mu=0;
+  dist.forEach(function(d,v){var deg=csr.rowPtr[v+1]-csr.rowPtr[v];if(d===k)mf+=deg;if(d<0||d>k)mu+=deg;});
+  return {mf:mf,mu:mu,bottomUp:mf>mu/14};
+}
+function skewUtil(degs){
+  var tSteps=0,tWork=0,wSteps=0,wWork=0,maxT=0;
+  for(var g=0;g<degs.length;g+=WARP){
+    var grp=degs.slice(g,g+WARP),m=Math.max.apply(null,grp);
+    tSteps+=m;maxT=Math.max(maxT,m);
+    grp.forEach(function(d){tWork+=d;var st=Math.max(1,Math.ceil(d/WARP));wSteps+=st;wWork+=d;});
+  }
+  return {threadSteps:tSteps,threadUtil:tSteps?tWork/(tSteps*WARP):0,
+          warpSteps:wSteps,warpUtil:wSteps?wWork/(wSteps*WARP):0,work:tWork};
+}
+function hubWarpDegrees(h){var d=[h],i;for(i=1;i<WARP;i++)d.push(1);return d;}
+function footprint(n,avgDeg){
+  var m=n*avgDeg;
+  return {rowPtr:4*(n+1),colIdx:4*m,dist:4*n,bitmap:Math.ceil(n/32)*4,
+    distSectors:Math.ceil(4*n/SECTOR),bitmapSectors:Math.ceil(Math.ceil(n/32)*4/SECTOR)};
+}
+function fmtBytes(b){if(b<1024)return b+' B';if(b<1048576)return (b/1024).toFixed(b<10240?1:0)+' KB';if(b<1073741824)return (b/1048576).toFixed(1)+' MB';return (b/1073741824).toFixed(1)+' GB';}
+var api={buildCSR:buildCSR,bfsDist:bfsDist,distinctSectors:distinctSectors,topDownLevel:topDownLevel,bottomUpLevel:bottomUpLevel,
+  simulate:simulate,beamer:beamer,skewUtil:skewUtil,hubWarpDegrees:hubWarpDegrees,footprint:footprint,fmtBytes:fmtBytes,GRAPHS:GRAPHS,BASE:BASE};
+var root=(typeof window!=='undefined')?window:globalThis;
+root.__calc=api;
+
+/* ---------- DOM ---------- */
+function $(id){return document.getElementById(id);}
+var st={gname:'tiny',src:0,mode:'td',vis:'dist',level:0,sub:0,csr:null,sim:null,timer:null};
+var ARRNAME={rowptr:'row_ptr',colidx:'col_idx',dist:'dist',bits:'visited bitmap',fq:'frontier (queue)',nq:'next_frontier',fbits:'frontier bitmap'};
+function recompute(){
+  var g=GRAPHS[st.gname];st.csr=buildCSR(g.n,g.edges);
+  if(st.src>=g.n)st.src=0;
+  st.sim=simulate(st.csr,st.src,st.mode,st.vis);
+  st.level=Math.min(st.level,st.sim.levels.length-1);st.sub=0;
+}
+function arrValues(key,lv){
+  var c=st.csr,d=st.sim.dist,k=lv.k,i;
+  if(key==='rowptr')return c.rowPtr;
+  if(key==='colidx')return c.colIdx;
+  if(key==='dist')return d.map(function(x){return (x<0||x>k)?'-':x;});
+  if(key==='fq')return lv.frontier;
+  return [];
+}
+function bitsString(set,n){var s='',i;for(i=0;i<n;i++)s+=set(i)?'1':'0';return s;}
+function drawArrays(lv,upto){
+  var touched={},sect={},cur=upto>0?lv.instrs[upto-1]:null,k=lv.k,d=st.sim.dist;
+  lv.instrs.slice(0,upto).forEach(function(x,idx){
+    var isCur=(idx===upto-1);
+    x.addrs.forEach(function(a){
+      var key=x.arr;touched[key]=touched[key]||{};
+      var w=Math.floor((a-BASE[key])/4);
+      var kind=x.kind==='read'?'r':'x';
+      if(touched[key][w]!=='x')touched[key][w]=kind;
+      if(isCur)touched[key]['c'+w]=1;
+      sect[key]=sect[key]||{};
+      var s=Math.floor((a-BASE[key])/SECTOR);
+      if(sect[key][s]!=='w')sect[key][s]=x.kind==='read'?'t':'w';
+    });
+  });
+  var keys=['rowptr','colidx'];
+  keys.push(st.vis==='dist'?'dist':'bits');
+  if(st.vis==='bits')keys.push('dist');
+  keys.push(st.mode==='td'?'fq':(st.vis==='bits'?'fbits':null));
+  if(st.mode==='td')keys.push('nq');
+  var html='';
+  keys.forEach(function(key){
+    if(!key)return;
+    var vals,len,isBits=(key==='bits'||key==='fbits');
+    if(isBits){
+      var setf=key==='bits'?function(v){return d[v]>=0&&d[v]<=k;}:function(v){return d[v]===k;};
+      vals=[bitsString(setf,st.csr.n)];len=8;
+    }else if(key==='nq'){vals=lv.discovered.slice();len=Math.max(8,vals.length);}
+    else{vals=arrValues(key,lv);len=vals.length;}
+    var nsec=Math.max(1,Math.ceil(len/8));
+    var title=ARRNAME[key]+' <small>base 0x'+BASE[key].toString(16)+(isBits?' - bit i of word i/32 = vertex i':' - 4 B per word')+'</small>';
+    var h='<div class="arr"><div class="nm">'+title+'</div><div class="secs">';
+    for(var s=0;s<nsec;s++){
+      var scls=(sect[key]&&sect[key][s])?(' '+sect[key][s]):'';
+      h+='<div class="sec'+scls+'"><div class="ad">0x'+(BASE[key]+s*SECTOR).toString(16)+'</div><div class="wc">';
+      for(var w=0;w<8;w++){
+        var idx=s*8+w,cls='w4',txt='';
+        if(isBits){txt=idx===0?vals[0]:'';if(idx===0)cls+=' bits';else cls+=' pad';}
+        else if(idx<vals.length)txt=vals[idx];else cls+=' pad';
+        var t=touched[key]&&touched[key][idx];
+        if(t)cls+=' '+t;
+        if(touched[key]&&touched[key]['c'+idx])cls+=' cur';
+        h+='<div class="'+cls+'">'+txt+'</div>';
+      }
+      h+='</div></div>';
+    }
+    h+='</div></div>';
+    html+=h;
+  });
+  $('arrays').innerHTML=html;
+}
+function drawGraph(lv,upto){
+  var c=st.csr,n=c.n,d=st.sim.dist,k=lv.k,svg=$('gsvg'),cx=210,cy=115,R=n<=6?80:95,pos=[],i;
+  for(i=0;i<n;i++){var a=-Math.PI/2+2*Math.PI*i/n;pos.push([cx+R*1.6*Math.cos(a)*(n<=6?1:1.05),cy+R*Math.sin(a)]);}
+  var disc={},curV={},curE={};
+  lv.instrs.slice(0,upto).forEach(function(x){x.disc.forEach(function(v){disc[v]=1;});});
+  if(upto>0){var cu=lv.instrs[upto-1];cu.verts.forEach(function(v){curV[v]=1;});cu.edges.forEach(function(e){curE[e[0]+'-'+e[1]]=1;curE[e[1]+'-'+e[0]]=1;});}
+  var h='';
+  st.csr.rowPtr.forEach(function(_,u){if(u>=n)return;for(var e=c.rowPtr[u];e<c.rowPtr[u+1];e++){var v=c.colIdx[e];if(v>u){
+    var on=curE[u+'-'+v];h+='<line x1="'+pos[u][0]+'" y1="'+pos[u][1]+'" x2="'+pos[v][0]+'" y2="'+pos[v][1]+'" stroke="'+(on?'#c2410c':'#aab2c2')+'" stroke-width="'+(on?3:1.5)+'"/>';}}});
+  for(i=0;i<n;i++){
+    var fill='#fff';
+    if(d[i]>=0&&d[i]<k)fill='#c9d3e6';
+    if(d[i]===k)fill='#fdba74';
+    if(disc[i])fill='#86efac';
+    h+='<circle cx="'+pos[i][0]+'" cy="'+pos[i][1]+'" r="15" fill="'+fill+'" stroke="'+(curV[i]?'#1b1f27':'#667085')+'" stroke-width="'+(curV[i]?3.5:1.5)+'"/>'+
+       '<text x="'+pos[i][0]+'" y="'+(pos[i][1]+4)+'" text-anchor="middle" font-size="12" font-weight="700" fill="#1b1f27">'+i+'</text>';
+  }
+  svg.innerHTML=h;
+}
+function counts(lv,upto){
+  var ins=lv.instrs.slice(0,upto),sec=0,looks=0,disc=0,atom=0;
+  ins.forEach(function(x){sec+=x.sectors;looks+=x.looks||0;disc+=x.disc.length;if(x.kind==='atomic')atom+=x.addrs.length;});
+  var edges=0;if(lv.mode==='td')ins.forEach(function(x){if(x.arr==='colidx')edges+=x.addrs.length;});
+  return {sec:sec,looks:lv.mode==='td'?edges:looks,disc:disc,atom:atom,ninst:ins.length};
+}
+function drawAll(){
+  var lv=st.sim.levels[st.level],upto=st.sub,cn=counts(lv,upto),full=upto===lv.instrs.length;
+  drawGraph(lv,upto);drawArrays(lv,upto);
+  var util=lv.laneUtil;
+  $('cnt').innerHTML=
+    '<div class="cnt"><div class="v">'+cn.sec+'</div><div class="k">32 B sectors so far</div></div>'+
+    '<div class="cnt"><div class="v">'+fmtBytes(cn.sec*SECTOR)+'</div><div class="k">bytes moved (sectors x 32)</div></div>'+
+    '<div class="cnt '+(cn.atom?'bad':'ok')+'"><div class="v">'+cn.looks+'</div><div class="k">'+(lv.mode==='td'?'edges examined':'neighbour looks')+'</div></div>'+
+    '<div class="cnt ok"><div class="v">'+cn.disc+'</div><div class="k">discovered'+(cn.atom?' ('+cn.atom+' atomic attempts)':'')+'</div></div>';
+  var L=lv.instrs.map(function(x,i){return '<div class="'+(i===upto-1?'cur':(i<upto?'done':''))+'">'+(i+1)+'. ['+ARRNAME[x.arr]+' '+x.kind+', '+x.sectors+' sector'+(x.sectors>1?'s':'')+'] '+x.desc+'</div>';}).join('');
+  $('listing').innerHTML=L||'<div>(no work)</div>';
+  var cur=upto>0?lv.instrs[upto-1]:null;
+  if(cur){$('addrline').textContent='access '+upto+' of '+lv.instrs.length+': '+ARRNAME[cur.arr]+' '+cur.kind+'\nbyte addresses: '+cur.addrs.slice(0,6).map(function(a){return '0x'+a.toString(16);}).join(', ')+(cur.addrs.length>6?', ...':'')+'\ndistinct 32 B sectors (sector = addr/32): '+cur.sectors+' for '+cur.addrs.length+' lane address(es)';}
+  else $('addrline').textContent='Level '+lv.k+' not started. Press "Next access".\nfrontier = ['+lv.frontier.join(', ')+']';
+  listingScroll();
+  $('pos').textContent='level '+lv.k+' of '+(st.sim.levels.length-1)+', access '+upto+'/'+lv.instrs.length;
+  $('b_prev').disabled=(st.level===0&&st.sub===0);
+  $('b_next').disabled=(st.level===st.sim.levels.length-1&&full);
+  var b=beamer(st.csr,st.sim.dist,lv.k);
+  var t,x;
+  if(cur){t=ARRNAME[cur.arr]+' '+cur.kind;x=cur.desc+'. This touches '+cur.sectors+' sector'+(cur.sectors>1?'s':'')+' ('+cur.sectors*SECTOR+' B moved) for '+cur.addrs.length+' address(es).';}
+  else{t='Level '+lv.k+': frontier = {'+lv.frontier.join(', ')+'}';x=(lv.mode==='td'?'Top-down: one warp per frontier vertex ('+lv.frontier.length+' warp'+(lv.frontier.length===1?'':'s')+').':'Bottom-up: every unvisited vertex scans for a frontier neighbour.')+' The frontier sums to m_f = '+b.mf+' edges; unvisited vertices own '+b.mu+' edge entries, so the switch rule would pick '+(b.bottomUp?'bottom-up':'top-down')+' here.';}
+  if(full&&upto>0){x+=' Level done: '+lv.discovered.length+' new vertices, '+lv.sectors+' sectors ('+fmtBytes(lv.bytes)+') in total'+(lv.mode==='td'&&lv.casFail?', '+lv.casFail+' failed atomics':'')+'. Lane use '+Math.round(100*util)+'%.';}
+  $('s_title').textContent=t;$('s_text').textContent=x;
+}
+function listingScroll(){var el=document.querySelector('#listing .cur');if(el&&el.scrollIntoView&&el.parentNode)el.parentNode.scrollTop=el.offsetTop-el.parentNode.offsetTop-30;return 0;}
+function next(){
+  var lv=st.sim.levels[st.level];
+  if(st.sub<lv.instrs.length)st.sub++;
+  else if(st.level<st.sim.levels.length-1){st.level++;st.sub=0;}
+  drawAll();
+}
+function prev(){
+  if(st.sub>0)st.sub--;
+  else if(st.level>0){st.level--;st.sub=st.sim.levels[st.level].instrs.length;}
+  drawAll();
+}
+function stop(){if(st.timer){clearInterval(st.timer);st.timer=null;$('b_play').textContent='Play';}}
+function fullRedraw(){recompute();drawAll();drawSection2();}
+function drawSection2(){
+  var td,bu;
+  td=simulate(st.csr,st.src,'td',st.vis);bu=simulate(st.csr,st.src,'bu',st.vis);
+  var mx=1;td.levels.forEach(function(l,i){mx=Math.max(mx,l.bytes,bu.levels[i].bytes);});
+  var h='',tb='<tr><th>Level</th><th>Frontier</th><th>m_f</th><th>m_u</th><th>Rule picks</th><th>TD sectors / looks</th><th>BU sectors / looks</th></tr>';
+  td.levels.forEach(function(l,i){
+    var b=bu.levels[i],bm=beamer(st.csr,td.dist,i);
+    h+='<div class="g'+(i===st.level?' sel':'')+'" data-k="'+i+'" tabindex="0" role="button" aria-label="Level '+i+': top-down '+l.bytes+' bytes, bottom-up '+b.bytes+' bytes"><i style="height:'+Math.max(3,100*l.bytes/mx)+'%;background:#2563eb" title="top-down '+l.bytes+' B"></i><i style="height:'+Math.max(3,100*b.bytes/mx)+'%;background:#c2410c" title="bottom-up '+b.bytes+' B"></i></div>';
+    tb+='<tr><td>'+i+'</td><td>{'+l.frontier.join(',')+'}</td><td>'+bm.mf+'</td><td>'+bm.mu+'</td><td>'+(bm.bottomUp?'bottom-up':'top-down')+'</td><td>'+l.sectors+' / '+l.looks+'</td><td>'+b.sectors+' / '+b.looks+'</td></tr>';
+  });
+  $('bars').innerHTML=h;$('lvl_table').innerHTML=tb;
+  Array.prototype.forEach.call(document.querySelectorAll('#bars .g'),function(el){
+    function go(){st.level=+el.getAttribute('data-k');st.sub=0;stop();drawAll();drawSection2();}
+    el.addEventListener('click',go);el.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}});
+  });
+  drawFootprint();
+}
+function drawFootprint(){
+  var n=+$('n_sel').value,dg=+$('deg_sl').value;$('deg_out').textContent=dg;
+  var f=footprint(n,dg);
+  $('foot_table').innerHTML='<tr><th>Array</th><th>Size</th><th>32 B sectors</th></tr>'+
+    '<tr><td><code>row_ptr</code> 4(n+1)</td><td>'+fmtBytes(f.rowPtr)+'</td><td>'+Math.ceil(f.rowPtr/SECTOR).toLocaleString()+'</td></tr>'+
+    '<tr><td><code>col_idx</code> 4m (m = n x deg)</td><td>'+fmtBytes(f.colIdx)+'</td><td>'+Math.ceil(f.colIdx/SECTOR).toLocaleString()+'</td></tr>'+
+    '<tr><td><code>dist[]</code> as visited test</td><td>'+fmtBytes(f.dist)+'</td><td>'+f.distSectors.toLocaleString()+'</td></tr>'+
+    '<tr><td>visited <b>bitmap</b></td><td>'+fmtBytes(f.bitmap)+'</td><td>'+f.bitmapSectors.toLocaleString()+' ('+(f.dist/f.bitmap).toFixed(0)+'x smaller)</td></tr>';
+}
+function drawSkew(){
+  var h=+$('hub_sl').value,map=$('map_sel').value;$('hub_out').textContent=h;
+  var degs=hubWarpDegrees(h),u=skewUtil(degs),html='',i,mx=h;
+  var rows=map==='thread'?degs:degs;
+  for(i=0;i<WARP;i++){
+    var d=degs[i],lab=map==='thread'?('L'+i):('V'+i),steps=map==='thread'?d:Math.max(1,Math.ceil(d/WARP));
+    var w=100*(map==='thread'?d:steps)/(map==='thread'?mx:Math.max(1,Math.ceil(mx/WARP)));
+    html+='<div class="lanebar"><span>'+lab+'</span><div class="b'+(i===0?' hub':'')+'" style="width:'+Math.max(0.5,w)+'%"></div><span>'+(map==='thread'?d+' e':steps+' st')+'</span></div>';
+  }
+  $('lanes').innerHTML=html;
+  var isT=map==='thread',steps=isT?u.threadSteps:u.warpSteps,ut=isT?u.threadUtil:u.warpUtil;
+  $('skew_cnt').innerHTML=
+    '<div class="cnt '+(ut<0.2?'bad':'ok')+'"><div class="v">'+(100*ut).toFixed(1)+'%</div><div class="k">lane utilisation</div></div>'+
+    '<div class="cnt"><div class="v">'+steps+'</div><div class="k">'+(isT?'steps, one warp (max degree)':'warp-steps, all 32 vertices')+'</div></div>'+
+    '<div class="cnt"><div class="v">'+u.work+'</div><div class="k">edges to process</div></div>'+
+    '<div class="cnt"><div class="v">'+(isT?'1 warp':'32 warps')+'</div><div class="k">warps used</div></div>';
+}
+function init(){
+  var gs=$('g_sel'),ss=$('src_sel');
+  function fillSrc(){var n=GRAPHS[st.gname].n,h='',i;for(i=0;i<n;i++)h+='<option value="'+i+'">'+i+'</option>';ss.innerHTML=h;ss.value=st.src;}
+  fillSrc();
+  gs.addEventListener('change',function(){st.gname=gs.value;st.src=st.gname==='hub'?1:0;st.level=0;stop();fillSrc();fullRedraw();});
+  ss.addEventListener('change',function(){st.src=+ss.value;st.level=0;stop();fullRedraw();});
+  $('mode_sel').addEventListener('change',function(){st.mode=$('mode_sel').value;stop();fullRedraw();});
+  $('vis_sel').addEventListener('change',function(){st.vis=$('vis_sel').value;stop();fullRedraw();});
+  $('b_next').addEventListener('click',function(){stop();next();});
+  $('b_prev').addEventListener('click',function(){stop();prev();});
+  $('b_reset').addEventListener('click',function(){stop();st.level=0;st.sub=0;drawAll();drawSection2();});
+  $('b_play').addEventListener('click',function(){
+    if(st.timer){stop();return;}
+    $('b_play').textContent='Pause';
+    st.timer=setInterval(function(){var lv=st.sim.levels[st.level];
+      if(st.level===st.sim.levels.length-1&&st.sub>=lv.instrs.length){stop();return;}next();drawSection2();},900);
+  });
+  $('n_sel').addEventListener('change',drawFootprint);$('deg_sl').addEventListener('input',drawFootprint);
+  $('hub_sl').addEventListener('input',drawSkew);$('map_sel').addEventListener('change',drawSkew);
+  fullRedraw();drawSkew();
+}
+if(typeof document!=='undefined'&&document.getElementById){
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
+}
+})();
+</script>
+</body>
+</html>

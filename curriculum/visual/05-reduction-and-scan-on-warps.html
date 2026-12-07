@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reduction and scan on a real block - lanes, warps, shared-memory banks</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#566074; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a45; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#b91c1c; --bad-bg:#fde8e8;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{padding:14px 24px 6px}
+header a{color:var(--comp);font-size:13px}
+h1{margin:4px 0 0;font-size:22px}
+header p{margin:2px 0 0;color:var(--mute);max-width:980px}
+.layout{display:grid;grid-template-columns:minmax(0,7fr) minmax(300px,4fr);gap:16px;padding:8px 24px 24px}
+@media(max-width:980px){.layout{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.panel h2{margin:0;padding:10px 14px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.controls{display:flex;align-items:center;gap:10px;padding:10px 14px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+select,button{font:inherit;border:1px solid #c5cad6;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--comp);outline-offset:2px}
+input[type=range]{flex:1;min-width:140px}
+.stage{padding:10px 14px}
+.gridwrap{margin:8px 0 14px;overflow-x:auto}
+.gridwrap .nm{font:600 12px ui-monospace,Menlo,monospace;color:#394150;margin-bottom:3px}
+.gridwrap .sub{font-size:12px;color:var(--mute);margin-bottom:4px}
+.grid{display:grid;gap:2px}
+.hdr{font:10px ui-monospace,Menlo,monospace;color:var(--mute);text-align:center}
+.rowlab{font:10px ui-monospace,Menlo,monospace;color:var(--mute);display:flex;align-items:center;justify-content:flex-end;padding-right:4px;white-space:nowrap}
+.c{height:24px;border:1px solid #cfd5e0;border-radius:4px;background:#fff;display:flex;align-items:center;justify-content:center;font:11px ui-monospace,Menlo,monospace;transition:background .2s,border-color .2s;overflow:hidden}
+.c.q{color:#6b7385;background:repeating-linear-gradient(45deg,#f3f4f7,#f3f4f7 4px,#e8ebf0 4px,#e8ebf0 8px)}
+.c.r{background:var(--src-bg);border-color:var(--src);color:#3b1d8a}
+.c.w{background:var(--shared-bg);border-color:var(--shared);font-weight:700;color:#064d2b}
+.c.pad{background:#fff7d6;border-color:#d9b84a;color:#7a5d00}
+.c.cf{background:var(--bad-bg);border-color:var(--bad);color:var(--bad);font-weight:700}
+.c.done{background:var(--comp-bg);border-color:var(--comp);font-weight:700}
+.legend{display:flex;flex-wrap:wrap;gap:10px;padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--mute)}
+.legend span{display:flex;align-items:center;gap:5px}
+.legend i{width:14px;height:14px;border-radius:3px;border:1px solid #888;display:inline-block}
+.explain{padding:12px 16px}
+.explain h3{margin:0 0 4px;font-size:17px}
+.explain p{margin:5px 0;color:#2f3645}
+.addr{font:12px ui-monospace,Menlo,monospace;background:var(--code-bg);color:var(--code-ink);padding:8px 10px;border-radius:8px;white-space:pre-wrap;word-break:break-word;margin-top:8px}
+.counters{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:12px 14px}
+.k{border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:#fbfbfd}
+.k b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.k small{color:var(--mute);font-size:11px}
+.k.bad b{color:var(--bad)}
+.bar{height:8px;background:#eceef3;border-radius:4px;overflow:hidden;margin-top:3px}
+.bar>div{height:100%;background:var(--comp);transition:width .25s}
+.note{padding:10px 14px;font-size:13.5px;border-top:1px solid var(--line)}
+.note.watch{background:var(--comp-bg)}
+.note.caveat{background:#fff8e1}
+.note ul{margin:4px 0 0 18px;padding:0}
+dl{margin:0;padding:10px 16px;font-size:13.5px}
+dt{font-weight:700;margin-top:6px}
+dd{margin:0;color:#2f3645}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:5px 10px;text-align:right;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <a href="index.html">&larr; Back to the visual guide index</a>
+  <h1>Reduction and scan on a real block</h1>
+  <p>A <b>reduction</b> turns many numbers into one (a sum). A <b>scan</b> (prefix sum) turns <code>[a,b,c,d]</code> into running totals <code>[a, a+b, a+b+c, ...]</code>.
+     Below, every number sits in the place it really lives: a <b>register</b> of one <b>lane</b> (thread) of a <b>warp</b>, or a word of <b>shared memory</b> in one of 32 <b>banks</b>. Step through and watch which lanes work and which banks collide.</p>
+</header>
+
+<div class="layout">
+<div>
+  <div class="panel">
+    <h2>Controls</h2>
+    <div class="controls">
+      <label>Algorithm
+        <select id="mode" aria-label="Algorithm">
+          <option value="reduce">Block reduce (shuffle + shared memory)</option>
+          <option value="hs">Scan: Hillis-Steele (inclusive)</option>
+          <option value="bl">Scan: Blelloch (exclusive)</option>
+        </select></label>
+      <label>Block size / elements
+        <select id="size" aria-label="Block size">
+          <option value="64">64</option><option value="128">128</option><option value="256">256</option>
+        </select></label>
+      <label id="padlab"><input type="checkbox" id="pad"> Pad 1 word per 32 (avoid conflicts)</label>
+    </div>
+    <div class="controls">
+      <button id="prev">&#9664; Prev</button>
+      <button id="next" class="primary">Next &#9654;</button>
+      <button id="play">Play</button>
+      <button id="reset">Reset</button>
+      <input type="range" id="slider" min="0" max="0" value="0" aria-label="Step">
+      <span id="stepno" aria-live="polite"></span>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div class="legend">
+      <span><i style="background:var(--src-bg);border-color:var(--src)"></i>read this step</span>
+      <span><i style="background:var(--shared-bg);border-color:var(--shared)"></i>written / updated</span>
+      <span><i style="background:repeating-linear-gradient(45deg,#f3f4f7,#f3f4f7 3px,#e0e3e9 3px,#e0e3e9 6px)"></i>idle or ignored</span>
+      <span><i style="background:var(--bad-bg);border-color:var(--bad)"></i>bank-conflicted word</span>
+      <span><i style="background:#fff7d6;border-color:#d9b84a"></i>padding word</span>
+      <span><i style="background:var(--comp-bg);border-color:var(--comp)"></i>final result</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Work comparison for the chosen size (computed from the same step lists)</h2>
+    <div style="padding:6px 14px 12px"><table id="cmp"></table></div>
+  </div>
+</div>
+
+<div>
+  <div class="panel">
+    <h2>What is happening</h2>
+    <div class="explain" id="explain"></div>
+  </div>
+  <div class="panel">
+    <h2>Live counters (cumulative up to this step)</h2>
+    <div class="counters" id="counters"></div>
+  </div>
+  <div class="panel">
+    <div class="note watch"><b>What to notice</b>
+      <ul>
+        <li>Shuffle steps never touch shared memory: values hop between registers of lanes in one warp.</li>
+        <li>In the tree, the active (useful) lanes halve each step, but the warp still issues all 32 lane slots.</li>
+        <li>Hillis-Steele keeps most lanes busy but does about n log n additions. Blelloch does about 2n.</li>
+        <li>Blelloch's stride doubles each level, so shared-memory words land in fewer banks (conflicts). Turn on padding to fix that.</li>
+      </ul></div>
+    <div class="note caveat"><b>Real-hardware caveat.</b> Warp = 32 lanes, shared memory = 32 banks of 4 bytes, and one bank serves one distinct word per cycle: these are real. Real kernels often use fewer syncs, double buffers, or <code>__shfl_up_sync</code> for scans; here the schedules are simplified teaching versions. Counts are exact for this model but are cycle-like counts (one per bank-serialised pass, all reads and writes of the step), not measured timings. The 1-per-32 pad suffices for up to 256 elements; larger Blelloch scans need an extra offset (n>>10) as in GPU Gems 3 ch. 39. Shuffle/shared-memory throughput also varies by architecture. Check your GPU with a profiler (module 22 and 20).</div>
+    <div class="note">
+      <b>How to read the address box.</b>
+      <ul>
+        <li>Word index w is byte address 4*w, row w div 32, bank w mod 32.</li>
+        <li>"Distinct banks" close to the number of lanes means no conflict.</li>
+        <li>A k-way conflict makes the warp's shared-memory access take k cycles instead of 1.</li>
+        <li>Hillis-Steele reads consecutive words, so it is conflict-free but does more additions.</li>
+        <li>Blelloch does fewer additions but needs padding (or a swizzle) to stay conflict-free. Note the 1-per-32 pad is tuned for Blelloch: for Hillis-Steele it can create small conflicts where a warp's consecutive words straddle a row boundary.</li>
+      </ul>
+    </div>
+    <dl>
+      <dt>Lane</dt><dd>One thread inside a warp, numbered 0-31. It owns private registers.</dd>
+      <dt>Warp</dt><dd>32 lanes that run the same instruction together.</dd>
+      <dt>Register / shuffle</dt><dd>A register is a lane's private fastest storage. <code>__shfl_down_sync(m,v,off)</code> lets lane i read lane i+off's register.</dd>
+      <dt>Shared memory / bank</dt><dd>On-chip memory shared by the block. Word w (4 bytes) is in bank w mod 32.</dd>
+      <dt>Bank conflict</dt><dd>Lanes of one warp touch different words in the same bank, so the access is split into several cycles. Same word = broadcast, no conflict.</dd>
+      <dt>__syncthreads</dt><dd>A barrier: every warp of the block waits until all arrive.</dd>
+    </dl>
+  </div>
+</div>
+</div>
+
+<script>
+/* ===================== pure computation (no DOM) ===================== */
+var WARP = 32, BANKS = 32;
+function log2i(n){ var k=0; while((1<<k)<n) k++; return k; }
+function seedVal(i){ return (i % 5) + 1; }
+function padAddr(a, pad){ return pad ? a + (a >> 5) : a; }
+
+/* Max number of DISTINCT words that map to one bank. 1 = conflict free. */
+function bankDegree(wordAddrs){
+  var per = {}, deg = 0, i, b, w;
+  for(i=0;i<wordAddrs.length;i++){
+    w = wordAddrs[i]; b = w % BANKS;
+    if(!per[b]) per[b] = {};
+    per[b][w] = 1;
+  }
+  for(b in per){ var c = Object.keys(per[b]).length; if(c>deg) deg=c; }
+  return deg || 0;
+}
+/* Cycles for one access by a set of threads (thread t -> addrs[t]), summed over warps. */
+function accessCycles(addrs, tids){
+  /* group lanes into real warps by thread id (tid>>5); without tids, by position */
+  var g={}, order=[], j, k, tot=0, ideal=0, worst=0;
+  for(j=0;j<addrs.length;j++){
+    k = tids ? (tids[j]>>5) : (j>>5);
+    if(!g[k]){ g[k]=[]; order.push(k); }
+    g[k].push(addrs[j]);
+  }
+  order.forEach(function(w){ var d=bankDegree(g[w]); tot+=d; ideal+=1; if(d>worst) worst=d; });
+  return {cycles:tot, ideal:ideal, worst:worst};
+}
+function warpsTouched(tids){
+  var s={}, i; for(i=0;i<tids.length;i++) s[tids[i]>>5]=1;
+  return Object.keys(s).length;
+}
+function emptyRoles(n){ var r=[],i; for(i=0;i<n;i++) r.push('q'); return r; }
+
+/* ---- block reduce: W warps, each reduces by shuffle-down, lane 0 -> smem, warp 0 reduces again ---- */
+function reduceFrames(threads){
+  var W = threads / WARP, frames = [], v = [], roles, w, l, off;
+  for(w=0;w<W;w++){ v.push([]); for(l=0;l<WARP;l++) v[w].push(seedVal(w*WARP+l)); }
+  var total = 0; for(w=0;w<W;w++) for(l=0;l<WARP;l++) total += v[w][l];
+  var smem = []; for(l=0;l<WARP;l++) smem.push(0);
+  function snap(){ return v.map(function(r){return r.slice();}); }
+  function allRoles(fill){ return v.map(function(){return emptyRoles(WARP).map(function(){return fill;});}); }
+  frames.push({kind:'reduce', title:'Load: one value per lane',
+    text:'Each of the '+threads+' threads holds one input in a register. That is '+W+' warp(s) x 32 lanes. In a real kernel these came from global memory (see the coalescing pages).',
+    regs:snap(), regRole:allRoles('n'), smem:smem.slice(), smemRole:emptyRoles(WARP),
+    useful:0, executed:0, cycles:0, ideal:0, syncs:0, worst:0, regOp:0, smemAddrs:null});
+  for(off=16; off>=1; off>>=1){
+    roles = allRoles('q');
+    for(w=0;w<W;w++){
+      for(l=0;l<WARP;l++){
+        if(l<off) roles[w][l]='w'; else if(l<2*off) roles[w][l]='r';
+      }
+      for(l=0;l<off;l++) v[w][l] = v[w][l] + v[w][l+off];
+    }
+    frames.push({kind:'reduce', title:'Warp shuffle step: offset '+off,
+      text:'Lane i reads lane i+'+off+' with __shfl_down_sync and adds it. Only lanes 0-'+(off-1)+' ('+off+' lanes) hold a needed partial sum; lanes '+off+'-31 still execute the instruction but their result is ignored. No shared memory is used: this is register-to-register.',
+      regs:snap(), regRole:roles, smem:smem.slice(), smemRole:emptyRoles(WARP),
+      useful:off*W, executed:WARP*W, cycles:0, ideal:0, syncs:0, worst:0, smemAddrs:null});
+  }
+  if(W>1){
+    var sr = emptyRoles(WARP), addrs=[];
+    for(w=0;w<W;w++){ smem[w]=v[w][0]; sr[w]='w'; addrs.push(w); }
+    var ac = accessCycles(addrs);
+    roles = allRoles('q'); for(w=0;w<W;w++) roles[w][0]='r';
+    frames.push({kind:'reduce', title:'Write warp sums to shared memory',
+      text:'Lane 0 of each warp stores its warp total to smem[warpId]. Warp w writes word w, which is bank w, so '+W+' distinct banks: conflict-free ('+ac.worst+'-way).',
+      regs:snap(), regRole:roles, smem:smem.slice(), smemRole:sr,
+      useful:0, executed:WARP*W, cycles:ac.cycles, ideal:ac.ideal, syncs:0, worst:ac.worst, smemAddrs:addrs});
+    frames.push({kind:'reduce', title:'__syncthreads()',
+      text:'Warp 0 must not read smem until every warp has written. The barrier makes all '+W+' warps wait for each other. This is why a block reduce needs one __syncthreads but a warp-level reduce needs none (the _sync shuffles only synchronise the lanes of one warp, via the mask).',
+      regs:snap(), regRole:allRoles('q'), smem:smem.slice(), smemRole:emptyRoles(WARP),
+      useful:0, executed:0, cycles:0, ideal:0, syncs:1, worst:0, smemAddrs:null});
+    var a2=[]; for(l=0;l<WARP;l++) a2.push(l<W?l:-1);
+    var rd = accessCycles(a2.filter(function(x){return x>=0;}));
+    var nv=[]; for(l=0;l<WARP;l++) nv.push(l<W?smem[l]:0);
+    v[0]=nv;
+    var sr2=emptyRoles(WARP); for(l=0;l<W;l++) sr2[l]='r';
+    roles=allRoles('q'); for(l=0;l<WARP;l++) roles[0][l]='w';
+    frames.push({kind:'reduce', title:'Warp 0 loads the warp sums',
+      text:'Lanes 0-'+(W-1)+' of warp 0 read smem[lane] (consecutive words, consecutive banks: no conflict). Lanes '+W+'-31 load 0 so the shuffle tree below stays correct.',
+      regs:snap(), regRole:roles, smem:smem.slice(), smemRole:sr2,
+      useful:0, executed:WARP, cycles:rd.cycles, ideal:rd.ideal, syncs:0, worst:rd.worst, smemAddrs:a2.filter(function(x){return x>=0;})});
+    for(off=W>>1; off>=1; off>>=1){
+      roles = allRoles('q');
+      for(l=0;l<WARP;l++){ if(l<off) roles[0][l]='w'; else if(l<2*off) roles[0][l]='r'; }
+      for(l=0;l<off;l++) v[0][l] += v[0][l+off];
+      frames.push({kind:'reduce', title:'Final warp-0 shuffle: offset '+off,
+        text:'Only warp 0 runs this ('+(W-1)+' other warp(s) idle). Same shuffle tree on the '+W+' warp sums. Useful lanes: '+off+' of 32.',
+        regs:snap(), regRole:roles, smem:smem.slice(), smemRole:emptyRoles(WARP),
+        useful:off, executed:WARP, cycles:0, ideal:0, syncs:0, worst:0, smemAddrs:null});
+    }
+  }
+  roles = allRoles('q'); roles[0][0]='d';
+  frames.push({kind:'reduce', title:'Result in thread 0',
+    text:'Thread 0 holds the block total '+v[0][0]+' (expected '+total+'). In a real grid, thread 0 would now write it out or atomicAdd it to a global result. Blocks cannot synchronise with each other, so that last combine is a second kernel, an atomic, or a cooperative-groups grid sync.',
+    regs:snap(), regRole:roles, smem:smem.slice(), smemRole:emptyRoles(WARP),
+    useful:0, executed:0, cycles:0, ideal:0, syncs:0, worst:0, smemAddrs:null, result:v[0][0], expected:total});
+  return frames;
+}
+
+/* ---- scans on n shared-memory words ---- */
+function scanBase(n, pad){
+  var phys = padAddr(n-1, pad) + 1, i, a=[];
+  for(i=0;i<n;i++) a.push(seedVal(i));
+  return {a:a, phys:phys};
+}
+/* more = extra access lists (thread order) that also hit shared memory, e.g. the read of x[bi] */
+function mkScanFrame(title, text, x, n, pad, rd, wr, tids, more, extra){
+  var role = emptyRoles(n), i;
+  for(i=0;i<rd.length;i++) role[rd[i]]='r';
+  for(i=0;i<wr.length;i++) role[wr[i]]='w';
+  var ra = accessCycles(rd.map(function(a){return padAddr(a,pad);}), tids);
+  var wa = accessCycles(wr.map(function(a){return padAddr(a,pad);}), tids);
+  (more||[]).forEach(function(lst){
+    var m = accessCycles(lst.map(function(a){return padAddr(a,pad);}), tids);
+    ra.cycles+=m.cycles; ra.ideal+=m.ideal; ra.worst=Math.max(ra.worst,m.worst);
+  });
+  var f = {kind:'scan', title:title, text:text, vals:x.slice(), role:role, n:n, pad:pad,
+    useful:tids.length, executed:warpsTouched(tids)*WARP,
+    cycles:ra.cycles+wa.cycles, ideal:ra.ideal+wa.ideal, syncs:1, worst:Math.max(ra.worst,wa.worst),
+    readAddrs:rd.map(function(a){return padAddr(a,pad);}), writeAddrs:wr.map(function(a){return padAddr(a,pad);}),
+    tids:tids};
+  if(extra) for(var k in extra) f[k]=extra[k];
+  return f;
+}
+function hillisFrames(n, pad){
+  var b=scanBase(n,pad), x=b.a.slice(), frames=[], d, i;
+  var ref=[], s=0; for(i=0;i<n;i++){ s+=b.a[i]; ref.push(s); }
+  frames.push({kind:'scan', title:'Load into shared memory', text:'n='+n+' words, one per thread. Word i sits at byte '+(4)+'*i, bank i mod 32.'+(pad?' Padding is on: one empty word after every 32, shifting later words by one bank.':''),
+    vals:x.slice(), role:emptyRoles(n), n:n, pad:pad, useful:0, executed:0, cycles:0, ideal:0, syncs:0, worst:0, readAddrs:[], writeAddrs:[], tids:[]});
+  for(d=1; d<n; d<<=1){
+    var rd=[], wr=[], tids=[], nx=x.slice();
+    for(i=d;i<n;i++){ rd.push(i-d); wr.push(i); tids.push(i); nx[i]=x[i]+x[i-d]; }
+    frames.push(mkScanFrame('Hillis-Steele step: distance '+d,
+      'Every thread i >= '+d+' adds the value from i-'+d+' ('+(n-d)+' active threads of '+n+'). Reads need a snapshot, so real code uses a second buffer or a sync between read and write. Result after this step: x[i] = sum of the last '+Math.min(2*d,n)+' inputs.',
+      nx, n, pad, rd, wr, tids, [wr]));
+    x = nx;
+  }
+  var fin = frames[frames.length-1]; fin.role = fin.role.map(function(){return 'd';});
+  fin.result = x; fin.expected = ref; fin.title += ' (done: inclusive scan)';
+  return frames;
+}
+function blellochFrames(n, pad){
+  var b=scanBase(n,pad), x=b.a.slice(), frames=[], d, t, i;
+  var ref=[], s=0; for(i=0;i<n;i++){ ref.push(s); s+=b.a[i]; }
+  frames.push({kind:'scan', title:'Load into shared memory', text:'n='+n+' words but only n/2='+(n/2)+' threads (each owns two elements).'+(pad?' Padding on: a spare word after every 32 shifts alignment.':''),
+    vals:x.slice(), role:emptyRoles(n), n:n, pad:pad, useful:0, executed:0, cycles:0, ideal:0, syncs:0, worst:0, readAddrs:[], writeAddrs:[], tids:[]});
+  for(d=1; d<n; d<<=1){
+    var rd=[], wr=[], tids=[], nx=x.slice();
+    for(t=0;t<n/(2*d);t++){ var ai=d*(2*t+1)-1, bi=d*(2*t+2)-1; rd.push(ai); wr.push(bi); tids.push(t); nx[bi]=x[bi]+x[ai]; }
+    frames.push(mkScanFrame('Up-sweep (reduce) stride '+d,
+      'Thread t adds x[ai] into x[bi] with ai='+d+'*(2t+1)-1 and bi='+d+'*(2t+2)-1. Active threads: '+tids.length+'. Neighbouring threads are '+(2*d)+' words apart, so a full warp of lanes would reach only '+Math.max(1,WARP/Math.min(WARP,2*d))+' distinct bank(s) without padding (stride '+(2*d)+' words); fewer active lanes means a smaller conflict degree.',
+      nx, n, pad, rd, wr, tids, [wr]));
+    x = nx;
+  }
+  x[n-1]=0;
+  frames.push({kind:'scan', title:'Clear the last element', text:'Thread 0 sets x['+(n-1)+'] = 0. This turns the up-sweep total into the identity so the down-sweep produces an exclusive scan.',
+    vals:x.slice(), role:emptyRoles(n).map(function(r,i){return i===n-1?'w':r;}), n:n, pad:pad, useful:1, executed:WARP,
+    cycles:1, ideal:1, syncs:0, worst:1, readAddrs:[], writeAddrs:[padAddr(n-1,pad)], tids:[0]});
+  for(d=n>>1; d>=1; d>>=1){
+    var rd2=[], wr2=[], tids2=[], nx2=x.slice();
+    for(t=0;t<n/(2*d);t++){ var a=d*(2*t+1)-1, bb=d*(2*t+2)-1; rd2.push(a); wr2.push(bb); tids2.push(t); nx2[a]=x[bb]; nx2[bb]=x[bb]+x[a]; }
+    frames.push(mkScanFrame('Down-sweep stride '+d,
+      'Thread t: tmp=x[ai]; x[ai]=x[bi]; x[bi]+=tmp. Active threads: '+tids2.length+'. Same addresses as the up-sweep in reverse order, so the same bank pattern: stride '+(2*d)+' words.',
+      nx2, n, pad, rd2, wr2, tids2, [wr2, rd2]));
+    x = nx2;
+  }
+  var fin = frames[frames.length-1]; fin.role = fin.role.map(function(){return 'd';});
+  fin.result = x; fin.expected = ref; fin.title += ' (done: exclusive scan)';
+  return frames;
+}
+function buildFrames(mode, size, pad){
+  if(mode==='reduce') return reduceFrames(size);
+  if(mode==='hs') return hillisFrames(size, pad);
+  return blellochFrames(size, pad);
+}
+/* cumulative counters up to and including frame k */
+function totalsUpTo(frames, k){
+  var t={useful:0, executed:0, cycles:0, ideal:0, syncs:0, worst:0}, i;
+  for(i=0;i<=k && i<frames.length;i++){
+    var f=frames[i]; t.useful+=f.useful; t.executed+=f.executed; t.cycles+=f.cycles;
+    t.ideal+=f.ideal; t.syncs+=f.syncs; if(f.worst>t.worst) t.worst=f.worst;
+  }
+  t.util = t.executed ? t.useful/t.executed : 0;
+  t.extra = t.cycles - t.ideal;
+  return t;
+}
+function checkResult(frames){
+  var f=frames[frames.length-1];
+  if(typeof f.result==='number') return f.result===f.expected;
+  for(var i=0;i<f.expected.length;i++) if(f.result[i]!==f.expected[i]) return false;
+  return true;
+}
+function compareTable(n){
+  function sum(fr){ return totalsUpTo(fr, fr.length-1); }
+  var h=hillisFrames(n,false), bl=blellochFrames(n,false), bp=blellochFrames(n,true);
+  var th=sum(h), tb=sum(bl), tp=sum(bp);
+  return [
+    {name:'Hillis-Steele', steps:h.length-1, adds:th.useful, threads:n, cycles:th.cycles, extra:th.extra, ok:checkResult(h)},
+    {name:'Blelloch (no pad)', steps:bl.length-1, adds:tb.useful, threads:n/2, cycles:tb.cycles, extra:tb.extra, ok:checkResult(bl)},
+    {name:'Blelloch (padded)', steps:bp.length-1, adds:tp.useful, threads:n/2, cycles:tp.cycles, extra:tp.extra, ok:checkResult(bp)}
+  ];
+}
+/* Test hook: in Node, eval this script text; document is undefined so initUI is skipped. */
+var __api = {WARP:WARP, BANKS:BANKS, bankDegree:bankDegree, accessCycles:accessCycles, padAddr:padAddr,
+  reduceFrames:reduceFrames, hillisFrames:hillisFrames, blellochFrames:blellochFrames, buildFrames:buildFrames,
+  totalsUpTo:totalsUpTo, checkResult:checkResult, compareTable:compareTable, seedVal:seedVal};
+(typeof window!=='undefined' ? window : globalThis).__calc = __api;
+
+/* ===================== DOM / rendering =====================
+   Everything below touches the document and is only run in a browser.
+   The step lists (frames) come from the pure functions above.
+   Each frame carries: registers or shared-memory values, per-cell roles,
+   and counters (useful lanes, issued lane slots, smem cycles, syncs).
+   Roles: r = read, w = written, d = final, q = idle, n = neutral.
+   Bank of word w is w mod 32; byte address is 4*w.
+   Padding maps logical index a to physical word a + floor(a/32).
+*/
+function initUI(){
+  var $ = function(id){ return document.getElementById(id); };
+  var st = {mode:'reduce', size:64, pad:false, frames:[], k:0, timer:null};
+
+  function grid(name, sub, cells, perRow, opts){
+    opts = opts||{};
+    var h='<div class="gridwrap"><div class="nm">'+name+'</div>'+(sub?'<div class="sub">'+sub+'</div>':'');
+    h+='<div class="grid" style="min-width:'+(perRow*22+(opts.rowLabel?64:0))+'px;grid-template-columns:'+(opts.rowLabel?'64px ':'')+'repeat('+perRow+',minmax(0,1fr))">';
+    if(opts.hdr){
+      if(opts.rowLabel) h+='<div></div>';
+      for(var i=0;i<perRow;i++) h+='<div class="hdr">'+(opts.hdr==='bank'?'b'+i:i)+'</div>';
+    }
+    for(var j=0;j<cells.length;j++){
+      if(opts.rowLabel && j%perRow===0) h+='<div class="rowlab">'+opts.rowLabel(Math.floor(j/perRow))+'</div>';
+      var c=cells[j];
+      h+='<div class="c '+c.cls+'" title="'+(c.tip||'')+'">'+c.txt+'</div>';
+    }
+    return h+'</div></div>';
+  }
+  function cls(role){ return role==='r'?'r':role==='w'?'w':role==='d'?'done':role==='n'?'':'q'; }
+
+  function renderReduce(f){
+    var W = f.regs.length, cells=[], w, l;
+    for(w=0;w<W;w++) for(l=0;l<WARP;l++)
+      cells.push({txt:f.regs[w][l], cls:cls(f.regRole[w][l]), tip:'warp '+w+' lane '+l+' (thread '+(w*32+l)+') register v = '+f.regs[w][l]});
+    var h = grid('Registers: v in every thread ('+W+' warps x 32 lanes)','Each cell is one lane\'s private register. Row = warp. Column = lane.',cells,WARP,{hdr:'lane',rowLabel:function(r){return 'warp '+r;}});
+    var sc=[]; for(l=0;l<WARP;l++) sc.push({txt:f.smem[l], cls:(f.smemRole[l]==='q'?'':cls(f.smemRole[l])), tip:'smem word '+l+' = byte '+(4*l)+', bank '+l});
+    h += grid('Shared memory: float warpSums[32] (bytes 0-127 of the block\'s shared window)','One word per bank: word w is in bank w, so the row below is also the bank map.',sc,WARP,{hdr:'bank'});
+    return h;
+  }
+  function renderScan(f){
+    var n=f.n, pad=f.pad, phys=padAddr(n-1,pad)+1, cells=[], i, p;
+    var map = {}; for(i=0;i<n;i++) map[padAddr(i,pad)] = i;
+    var rset={}, wset={};
+    f.readAddrs.forEach(function(a){rset[a]=1;}); f.writeAddrs.forEach(function(a){wset[a]=1;});
+    var rows = Math.ceil(phys/BANKS);
+    // find conflicted words (per warp, per access)
+    var bad={};
+    [f.readAddrs,f.writeAddrs].forEach(function(arr){
+      var groups={};
+      arr.forEach(function(a,j){ var g=f.tids[j]>>5; (groups[g]=groups[g]||[]).push(a); });
+      Object.keys(groups).forEach(function(g){
+        var perB={};
+        groups[g].forEach(function(a){ var b=a%BANKS; (perB[b]=perB[b]||{})[a]=1; });
+        for(var b in perB) if(Object.keys(perB[b]).length>1) Object.keys(perB[b]).forEach(function(a){bad[a]=1;});
+      });
+    });
+    for(p=0;p<rows*BANKS;p++){
+      if(p>=phys){ cells.push({txt:'',cls:'q',tip:'unused'}); continue; }
+      if(!(p in map)){ cells.push({txt:'pad',cls:'pad',tip:'padding word, byte '+4*p+', bank '+(p%BANKS)}); continue; }
+      var li=map[p], role=f.role[li], c=cls(role);
+      if(bad[p] && (rset[p]||wset[p])) c='cf';
+      cells.push({txt:f.vals[li], cls:c, tip:'element '+li+' at word '+p+' = byte '+4*p+', bank '+(p%BANKS)+', value '+f.vals[li]});
+    }
+    var sub='Row r, column b = word 32r+b = byte 4(32r+b), bank b. '+(pad?'Yellow "pad" words are the 1-per-32 spacers.':'No padding: logical index = word index.');
+    var h = grid('Shared memory: float x['+n+'] ('+(4*phys)+' bytes)', sub, cells, BANKS, {hdr:'bank',rowLabel:function(r){return 'word '+(32*r);}});
+    if(f.tids.length){
+      h += '<div class="sub">Thread map: '+(f.title.indexOf('Hillis')===0?'thread i handles element i':'thread t handles elements ai(t), bi(t)')+'. Active threads: '+f.tids.length+' ('+warpsTouched(f.tids)+' warp(s) issue).</div>';
+    }
+    return h;
+  }
+  function addrText(f){
+    if(f.kind==='reduce'){
+      if(f.smemAddrs) return 'smem words touched: ['+f.smemAddrs.slice(0,16).join(', ')+(f.smemAddrs.length>16?', ...':'')+']\nbanks: ['+f.smemAddrs.slice(0,16).map(function(a){return a%32;}).join(', ')+']\nbyte addresses: '+f.smemAddrs.slice(0,8).map(function(a){return 4*a;}).join(', ')+(f.smemAddrs.length>8?' ...':'')+'\nconflict degree: '+f.worst+'-way';
+      return 'No shared-memory access this step.\nShuffle uses the warp\'s register-exchange network: 0 smem cycles.';
+    }
+    if(!f.readAddrs.length && !f.writeAddrs.length) return 'No shared-memory access this step.';
+    var firstW = f.tids.length ? f.tids[0]>>5 : 0, w0 = f.readAddrs.filter(function(a,j){return (f.tids[j]>>5)===firstW;}), banks = w0.map(function(a){return a%32;});
+    var uniq={}; banks.forEach(function(b){uniq[b]=1;});
+    return 'Warp '+firstW+' (first active warp) reads words: ['+w0.slice(0,12).join(', ')+(w0.length>12?', ...':'')+']\nbyte addresses: '+w0.slice(0,6).map(function(a){return 4*a;}).join(', ')+(w0.length>6?' ...':'')+'\nbanks hit: '+Object.keys(uniq).length+' distinct bank(s) for '+w0.length+' lane(s)\nworst conflict this step (any warp, any access): '+f.worst+'-way'+(f.worst>1?'  ('+f.worst+' cycles per access instead of 1)':'');
+  }
+  function renderCounters(f){
+    var t = totalsUpTo(st.frames, st.k);
+    function K(v,l,sm,bad){ return '<div class="k'+(bad?' bad':'')+'"><b>'+v+'</b><small>'+l+(sm?' - '+sm:'')+'</small></div>'; }
+    var u = Math.round(t.util*100);
+    $('counters').innerHTML =
+      K(t.useful,'useful additions','lanes whose result is needed') +
+      K(t.executed,'lane slots issued','whole warps x 32') +
+      '<div class="k"><b>'+u+'%</b><small>lane utilisation (useful / issued)</small><div class="bar"><div style="width:'+u+'%"></div></div></div>'+
+      K(t.syncs,'__syncthreads so far','') +
+      K(t.cycles,'shared-memory cycles','ideal '+t.ideal) +
+      K(t.extra,'extra cycles from conflicts','worst '+t.worst+'-way', t.extra>0);
+  }
+  function renderCompare(){
+    var rows = compareTable(st.size), h='<tr><th>Scan variant</th><th>Steps</th><th>Threads</th><th>Useful adds</th><th>smem cycles</th><th>Conflict extra</th><th>Correct</th></tr>';
+    rows.forEach(function(r){ h+='<tr><td>'+r.name+'</td><td>'+r.steps+'</td><td>'+r.threads+'</td><td>'+r.adds+'</td><td>'+r.cycles+'</td><td>'+r.extra+'</td><td>'+(r.ok?'yes':'NO')+'</td></tr>'; });
+    $('cmp').innerHTML = h;
+  }
+  function render(){
+    var f = st.frames[st.k];
+    $('stage').innerHTML = f.kind==='reduce' ? renderReduce(f) : renderScan(f);
+    var extra='';
+    if(st.k===st.frames.length-1) extra='<p><b>Check against a plain CPU loop: '+(checkResult(st.frames)?'matches':'MISMATCH')+'.</b></p>';
+    $('explain').innerHTML = '<h3>Step '+st.k+' of '+(st.frames.length-1)+': '+f.title+'</h3><p>'+f.text+'</p>'+extra+'<div class="addr">'+addrText(f).replace(/</g,'&lt;')+'</div>';
+    renderCounters(f);
+    $('slider').max = st.frames.length-1; $('slider').value = st.k;
+    $('stepno').textContent = st.k+' / '+(st.frames.length-1);
+    $('prev').disabled = st.k===0; $('next').disabled = st.k===st.frames.length-1;
+  }
+  function rebuild(){
+    stop();
+    st.mode=$('mode').value; st.size=+$('size').value; st.pad=$('pad').checked;
+    $('padlab').style.display = st.mode==='reduce' ? 'none':'flex';
+    st.frames = buildFrames(st.mode, st.size, st.pad); st.k=0;
+    renderCompare(); render();
+  }
+  function stop(){ if(st.timer){ clearInterval(st.timer); st.timer=null; $('play').textContent='Play'; } }
+  function go(k){ st.k=Math.max(0,Math.min(st.frames.length-1,k)); render(); }
+  $('mode').onchange=rebuild; $('size').onchange=rebuild; $('pad').onchange=rebuild;
+  $('prev').onclick=function(){ stop(); go(st.k-1); };
+  $('next').onclick=function(){ stop(); go(st.k+1); };
+  $('reset').onclick=function(){ stop(); go(0); };
+  $('slider').oninput=function(){ stop(); go(+this.value); };
+  $('play').onclick=function(){
+    if(st.timer){ stop(); return; }
+    if(st.k>=st.frames.length-1) go(0);
+    $('play').textContent='Pause';
+    st.timer=setInterval(function(){ if(st.k>=st.frames.length-1){ stop(); return; } go(st.k+1); }, 1100);
+  };
+  rebuild();
+}
+if(typeof document!=='undefined' && document.getElementById){ initUI(); }
+</script>
+</body>
+</html>

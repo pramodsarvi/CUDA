@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roofline and LLM decode - why batching raises intensity</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#586174; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a43; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#c2410c; --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:16px 24px 6px;max-width:1280px;margin:0 auto}
+.back{font-size:13px}
+h1{margin:6px 0 2px;font-size:24px;letter-spacing:-.01em}
+header p{margin:2px 0 0;color:var(--mute);max-width:900px}
+main{max-width:1280px;margin:0 auto;padding:8px 24px 32px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.panel>h2{margin:0;padding:10px 14px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.layout{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,3fr);gap:16px;align-items:start}
+@media(max-width:1000px){.layout{grid-template-columns:1fr}}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 18px;padding:12px 14px;border-bottom:1px solid var(--line);background:#fbfbfd}
+.ctl label{display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:3px}
+.ctl output{font:600 13px ui-monospace,Menlo,monospace;color:var(--comp)}
+.ctl input[type=range]{width:100%}
+.ctl .mute{font-size:12px}
+select,button{font:inherit;border:1px solid #b9c0cd;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;color:var(--ink)}
+select{width:100%}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+.counters{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;padding:12px 14px}
+.cnt{border-radius:10px;padding:8px 12px;background:var(--comp-bg)}
+.cnt.x{background:var(--xfer-bg)} .cnt.g{background:var(--shared-bg)} .cnt.s{background:var(--src-bg)}
+.cnt .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.sec{padding:10px 14px}
+.sec h3{margin:0 0 4px;font-size:14px}
+.mute{color:var(--mute);font-size:13px;margin:2px 0 8px}
+svg{display:block;width:100%;height:auto}
+svg text{font-family:ui-monospace,Menlo,monospace}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);padding:6px 14px 12px}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c);border:1px solid #9aa3b5}
+.mem{display:grid;grid-template-columns:1.1fr 60px .7fr 60px 1fr;align-items:stretch;gap:0;padding:6px 14px 10px}
+.blk{border:1.5px solid #cfd5e0;border-radius:10px;padding:8px;background:#fbfbfd;font-size:12px}
+.blk b{display:block;font-size:12px;color:var(--ink)}
+.blk small{color:var(--mute);display:block}
+.blk.hbm{border-color:#e6c9a6;background:var(--xfer-bg)}
+.blk.l2{border-color:#b9c9f3;background:var(--comp-bg)}
+.blk.sm{border-color:#b5e0c8;background:var(--shared-bg)}
+.stacks{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:6px}
+.stack{border:1px solid #d9b98f;border-radius:5px;background:#fff;padding:2px;text-align:center;font:10px ui-monospace,Menlo,monospace}
+.stack i{display:block;height:5px;margin:1px 0;background:#e6c9a6;border-radius:1px}
+.sms{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;margin-top:6px}
+.sms i{height:16px;border-radius:3px;background:#fff;border:1px solid #9fd2b6;transition:background .3s}
+.pipe{display:flex;flex-direction:column;justify-content:center;align-items:center;font-size:10px;color:var(--mute);text-align:center}
+.pipe .p{position:relative;width:100%;height:16px;border-radius:8px;background:#eceef3;overflow:hidden}
+.pipe.on .p{background:var(--xfer-bg)}
+.pipe.on .p::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,var(--xfer) 0 8px,transparent 8px 20px);opacity:.75;animation:fl .7s linear infinite}
+@keyframes fl{to{background-position:20px 0}}
+@media(prefers-reduced-motion:reduce){.pipe.on .p::before{animation:none}}
+.sms i.hot{background:var(--comp)}
+.addr{display:flex;height:34px;border:1.5px solid #9aa3b5;border-radius:6px;overflow:hidden;margin:4px 0}
+.addr div{height:100%;display:flex;align-items:center;justify-content:center;font:600 11px ui-monospace,Menlo,monospace;color:#fff;overflow:hidden;white-space:nowrap;border-right:1px solid #fff}
+.addr .w{background:var(--src)} .addr .k{background:var(--xfer)}
+.addr.dim div{opacity:.35}
+.addr div.act{opacity:1;box-shadow:inset 0 0 0 3px #facc15}
+table.kv{width:100%;border-collapse:collapse;font-size:12.5px}
+table.kv th{text-align:left;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--mute);padding:5px 8px;border-bottom:2px solid var(--line)}
+table.kv td{padding:4px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;font-family:ui-monospace,Menlo,monospace}
+.tablewrap{max-height:230px;overflow:auto}
+.explain{padding:12px 16px}
+.explain h3{margin:0 0 4px;font-size:17px}
+.explain p{margin:4px 0;color:#2f3645}
+.stepbar{display:flex;gap:6px;align-items:center;padding:10px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.dots{display:flex;gap:4px}
+.dots b{width:10px;height:10px;border-radius:50%;background:#d5dae3}
+.dots b.on{background:var(--ink)}
+.box{border-radius:10px;padding:10px 14px;margin:10px 14px;font-size:14px;border-left:4px solid}
+.box.tip{background:var(--shared-bg);border-color:var(--shared)}
+.box.warn{background:var(--xfer-bg);border-color:var(--xfer)}
+.box h4{margin:0 0 4px;font-size:14px}
+.box ul{margin:4px 0;padding-left:20px}
+.badge{display:inline-block;font-weight:700;font-size:12px;border-radius:999px;padding:2px 10px}
+.badge.m{background:var(--xfer-bg);color:var(--xfer)} .badge.c{background:var(--comp-bg);color:var(--comp)} .badge.o{background:#fde2e2;color:#b91c1c}
+dl{margin:0;padding:8px 14px 12px;font-size:13px}
+dt{font-weight:700;margin-top:6px}
+dd{margin:0;color:#2f3645}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">&larr; Back to visual index</a>
+  <h1>The roofline, and why LLM decode is memory-bound</h1>
+  <p>A GPU can be limited by <b>how fast it computes</b> or by <b>how fast it reads memory</b>. The roofline plots both limits on one chart. Decode (generating one token at a time) reads every weight from HBM to do almost no maths per byte, so it sits far left on the chart. Batching more sequences shares one weight read between many tokens and slides the dot to the right. Based on curriculum modules 20 and 30.</p>
+</header>
+<main>
+<div class="layout">
+<div>
+  <section class="panel" aria-label="Controls and roofline">
+    <h2>Roofline chart (log-log)</h2>
+    <div class="controls">
+      <div class="ctl"><label for="gpu">GPU preset (illustrative)</label>
+        <select id="gpu"></select><div class="mute" id="gpuNote"></div></div>
+      <div class="ctl"><label for="batch">Decode batch size B <output id="batchO">1</output></label>
+        <input id="batch" type="range" min="0" max="9" value="0"><div class="mute">sequences generating a token together (1, 2, 4 ... 512)</div></div>
+      <div class="ctl"><label for="ctx">Context length S <output id="ctxO">2048</output></label>
+        <input id="ctx" type="range" min="128" max="16384" step="128" value="2048"><div class="mute">tokens already in each sequence's KV cache</div></div>
+      <div class="ctl"><label for="prec">Weight precision</label>
+        <select id="prec"><option value="2">FP16 (2 B/param)</option><option value="1">FP8 / INT8 (1 B/param)</option><option value="0.5">4-bit (0.5 B/param)</option></select>
+        <div class="mute">fewer bytes per weight = fewer bytes moved</div></div>
+    </div>
+    <div class="sec"><svg id="chart" viewBox="0 0 760 400" role="img" aria-label="Roofline chart with kernel dots and the decode trail for batch sizes 1 to 512"></svg></div>
+    <div class="legend">
+      <span style="--c:#1b1f27">roofline (slanted = memory limit, flat = compute limit)</span>
+      <span style="--c:#7c3aed">decode now (current B)</span>
+      <span style="--c:#c4b5fd">decode trail B = 1..512</span>
+      <span style="--c:#2563eb">other kernels</span>
+    </div>
+    <div class="counters" id="counters"></div>
+  </section>
+
+  <section class="panel" aria-label="Memory layout">
+    <h2>What one decode step moves (HBM &rarr; L2 &rarr; SMs)</h2>
+    <div class="sec"><p class="mute"><b>HBM</b> = High Bandwidth Memory, the GPU's main memory, stacked DRAM dies beside the chip. <b>L2</b> = a cache shared by all SMs. <b>SM</b> = streaming multiprocessor, the unit that runs warps (32 threads) and holds tensor cores.</p></div>
+    <div class="mem">
+      <div class="blk hbm"><b>HBM stacks</b><small id="hbmSub">weights + KV caches</small>
+        <div class="stacks" id="stacks"></div></div>
+      <div class="pipe" id="pipe1"><div class="p"></div><span id="pipe1l">0 B</span></div>
+      <div class="blk l2"><b>L2 cache</b><small>tens of MB; far smaller than the weights (about 16 GB at FP16), so weights stream through and are not reused across steps</small></div>
+      <div class="pipe" id="pipe2"><div class="p"></div><span id="pipe2l">&nbsp;</span></div>
+      <div class="blk sm"><b>SMs</b><small id="smSub">tensor cores wait for data</small><div class="sms" id="sms"></div></div>
+    </div>
+    <div class="sec"><h3>HBM byte-address layout (segment width proportional to bytes read per step)</h3>
+      <div class="addr" id="addr" role="img" aria-label="Address space: one weights block followed by one KV cache block per sequence"></div>
+      <p class="mute" id="addrNote"></p></div>
+    <div class="sec"><h3>Weight tensors (Llama-3-8B shape; offsets in bytes from the weights base)</h3>
+      <div class="tablewrap"><table class="kv"><thead><tr><th>Tensor</th><th>Shape</th><th>Start address</th><th>Bytes</th></tr></thead><tbody id="tbl"></tbody></table></div></div>
+    <div class="sec"><h3>Bytes per generated token vs batch size</h3>
+      <svg id="chart2" viewBox="0 0 760 240" role="img" aria-label="Bytes of HBM traffic per generated token falling as batch size grows"></svg></div>
+  </section>
+</div>
+
+<div>
+  <section class="panel" aria-label="Step by step">
+    <h2>Step by step</h2>
+    <div class="explain" id="explain" aria-live="polite"></div>
+    <div class="stepbar">
+      <button id="prev">&larr; Prev</button><button id="next" class="primary">Next &rarr;</button>
+      <button id="play">Play walkthrough</button><span class="dots" id="dots"></span>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="box tip"><h4>What to notice</h4><ul>
+      <li>At B = 1 (FP16) the dot sits at intensity about 1 FLOP/byte: 25x to 300x left of the ridge, depending on the GPU preset.</li>
+      <li>Raise B: weights are read once per step no matter how many sequences share them, so bytes per token fall.</li>
+      <li>KV bytes are <i>per sequence</i> and do not share, so with long S the dot stops climbing before the ridge.</li>
+      <li>Switch to 4-bit weights: the dot moves right and tokens/s rise with the same maths, just fewer bytes.</li></ul></div>
+    <div class="box warn"><h4>Real-hardware caveat</h4>
+      <p style="margin:2px 0">Real: HBM sectors are 32 B, a warp is 32 threads, intensity = FLOPs / bytes. Illustrative: every peak (TFLOP/s, TB/s, GB) here is a spec-sheet-class round number and varies by exact GPU. Real kernels reach only a fraction of peak bandwidth, and launch overhead and attention maths add time. Outputs are model results, not measurements.</p></div>
+    <dl>
+      <dt>Arithmetic intensity</dt><dd>FLOPs done per byte moved to or from memory (FLOP/byte).</dd>
+      <dt>Ridge point</dt><dd>peak FLOP/s divided by peak bytes/s. Left of it: memory-bound. Right: compute-bound.</dd>
+      <dt>KV cache</dt><dd>stored Keys and Values of earlier tokens, re-read every decode step.</dd>
+      <dt>Decode vs prefill</dt><dd>prefill processes the whole prompt at once; decode adds one token per sequence per step.</dd>
+    </dl>
+  </section>
+</div>
+</div>
+</main>
+<script>
+(function(root){
+'use strict';
+/* ---------- pure computation ---------- */
+var MODEL={name:'Llama-3-8B',N:8.03e9,L:32,d:4096,Hq:32,Hkv:8,dh:128,dff:14336,vocab:128256};
+var GPUS=[
+  {id:'ex',name:'Example GPU (course): 20 TFLOP/s, 0.8 TB/s',P:20e12,BW:0.8e12,mem:16e9,note:'Made-up round numbers from module 20.'},
+  {id:'a100',name:'A100-class: 312 TFLOP/s FP16, 2.0 TB/s',P:312e12,BW:2.0e12,mem:80e9,note:'Spec-sheet-class, illustrative; dense FP16 tensor.'},
+  {id:'h100',name:'H100-class: 989 TFLOP/s FP16, 3.35 TB/s',P:989e12,BW:3.35e12,mem:80e9,note:'Spec-sheet-class, illustrative; dense FP16 tensor (module 30).'},
+  {id:'mid',name:'Mid-range: 100 TFLOP/s, 1.0 TB/s',P:100e12,BW:1.0e12,mem:24e9,note:'Made-up round numbers for contrast.'}
+];
+function ridge(P,BW){return P/BW;}
+function attainable(P,BW,ai){return Math.min(P,BW*ai);}
+function bound(P,BW,ai){var r=ridge(P,BW);return ai<r*0.9?'memory-bound':(ai>r*1.1?'compute-bound':'near ridge');}
+function vecAddAI(){return 1/12;}                 /* fp32: 1 FLOP, 12 B (2 reads + 1 write) */
+function gemmAI(n,bpe){return 2*n*n*n/(3*n*n*bpe);} /* = n/3 for FP16 */
+function attnDecodeAI(Hq,Hkv){return Hq/Hkv;}        /* 4*S*Hq*dh FLOP / (4*S*Hkv*dh B) at FP16 KV */
+function kvPerToken(m,kvBytes){return 2*m.L*m.Hkv*m.dh*kvBytes;}
+function decodeStep(m,B,S,wBytesPerParam,kvBytes,P,BW){
+  var W=m.N*wBytesPerParam, kv=B*S*kvPerToken(m,kvBytes), bytes=W+kv, flops=B*2*m.N;
+  var tm=bytes/BW, tc=flops/P, t=Math.max(tm,tc);
+  return {W:W,kv:kv,bytes:bytes,flops:flops,ai:flops/bytes,tMem:tm,tCmp:tc,t:t,tokPerS:B/t,perSeq:1/t,bytesPerTok:bytes/B,
+    computeUtil:Math.min(1,tc/t),bwUtil:Math.min(1,tm/t)};
+}
+function prefillAI(m,Ptok,wbpp){return Ptok*2*m.N/(m.N*wbpp);}
+function weightTensors(m,wbpp){
+  var rows=[],off=0;
+  function add(n,r,c){var b=r*c*wbpp;rows.push({name:n,shape:r+' x '+c,addr:off,bytes:b});off+=b;}
+  add('embed_tokens',m.vocab,m.d);
+  for(var l=0;l<2;l++){
+    add('L'+l+'.Wq',m.d,m.Hq*m.dh);add('L'+l+'.Wk',m.d,m.Hkv*m.dh);add('L'+l+'.Wv',m.d,m.Hkv*m.dh);add('L'+l+'.Wo',m.Hq*m.dh,m.d);
+    add('L'+l+'.W_gate',m.d,m.dff);add('L'+l+'.W_up',m.d,m.dff);add('L'+l+'.W_down',m.dff,m.d);
+  }
+  return rows;
+}
+function hex(n){return '0x'+Math.round(n).toString(16).toUpperCase().padStart(10,'0');}
+function fmtB(b){var u=['B','KB','MB','GB','TB'],i=0;while(b>=1000&&i<4){b/=1000;i++;}return (b>=100?b.toFixed(0):b>=10?b.toFixed(1):b.toFixed(2))+' '+u[i];}
+function fmtF(f){var u=['','K','M','G','T','P'],i=0;while(f>=1000&&i<5){f/=1000;i++;}return (f>=100?f.toFixed(0):f>=10?f.toFixed(1):f.toFixed(2))+' '+u[i];}
+function fmtT(s){return s>=1?s.toFixed(2)+' s':(s*1e3>=1?(s*1e3).toFixed(2)+' ms':(s*1e6).toFixed(1)+' us');}
+function batchOf(idx){return Math.pow(2,idx);}
+function kernelDots(m,B,S,wbpp,kvB,P,BW){
+  var d=decodeStep(m,B,S,wbpp,kvB,P,BW);
+  return [
+    {id:'vec',label:'vector add',ai:vecAddAI()},
+    {id:'g64',label:'GEMM 64',ai:gemmAI(64,2)},
+    {id:'g512',label:'GEMM 512',ai:gemmAI(512,2)},
+    {id:'g4096',label:'GEMM 4096',ai:gemmAI(4096,2)},
+    {id:'att',label:'decode attn (GQA 4:1)',ai:attnDecodeAI(m.Hq,m.Hkv)},
+    {id:'pre',label:'prefill 1000 tok',ai:prefillAI(m,1000,wbpp)},
+    {id:'dec',label:'decode B='+B,ai:d.ai,decode:true}
+  ];
+}
+var calc={MODEL:MODEL,GPUS:GPUS,ridge:ridge,attainable:attainable,bound:bound,vecAddAI:vecAddAI,gemmAI:gemmAI,attnDecodeAI:attnDecodeAI,
+  kvPerToken:kvPerToken,decodeStep:decodeStep,prefillAI:prefillAI,weightTensors:weightTensors,hex:hex,fmtB:fmtB,fmtF:fmtF,fmtT:fmtT,batchOf:batchOf,kernelDots:kernelDots};
+root.__calc=calc;
+
+/* ---------- DOM ---------- */
+function init(){
+  var $=function(id){return document.getElementById(id);};
+  var st={gpu:2,bi:0,S:2048,wbpp:2,step:0,timer:null};
+  var steps=5;
+  GPUS.forEach(function(g,i){var o=document.createElement('option');o.value=i;o.textContent=g.name;$('gpu').appendChild(o);});
+  $('gpu').value=2;
+  var h='';for(var i=0;i<5;i++){h+='<div class="stack"><i></i><i></i><i></i><i></i>HBM'+i+'</div>';}
+  $('stacks').innerHTML=h;
+  var sm='';for(i=0;i<24;i++)sm+='<i></i>';$('sms').innerHTML=sm;
+
+  var CW=760,CH=400,pl=58,pr=14,pt=14,pb=44,lx0=-2,lx1=4,ly0=9,ly1=15.5;
+  function X(ai){return pl+(Math.log10(ai)-lx0)/(lx1-lx0)*(CW-pl-pr);}
+  function Y(f){return CH-pb-(Math.log10(f)-ly0)/(ly1-ly0)*(CH-pt-pb);}
+  function drawChart(g,kd,trail){
+    var s='',i,v;
+    for(i=lx0;i<=lx1;i++){v=Math.pow(10,i);s+='<line x1="'+X(v)+'" x2="'+X(v)+'" y1="'+pt+'" y2="'+(CH-pb)+'" stroke="#e3e6ec"/><text x="'+X(v)+'" y="'+(CH-pb+16)+'" font-size="11" text-anchor="middle" fill="#586174">'+(i<0?(i===-2?'0.01':'0.1'):v)+'</text>';}
+    for(i=ly0;i<=15;i++){v=Math.pow(10,i);s+='<line x1="'+pl+'" x2="'+(CW-pr)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="#e3e6ec"/><text x="'+(pl-6)+'" y="'+(Y(v)+4)+'" font-size="11" text-anchor="end" fill="#586174">'+fmtF(v)+'</text>';}
+    s+='<text x="'+(pl+(CW-pl-pr)/2)+'" y="'+(CH-6)+'" font-size="12" text-anchor="middle" fill="#1b1f27">arithmetic intensity (FLOP per byte)</text>';
+    s+='<text transform="translate(12 '+(CH/2)+') rotate(-90)" font-size="12" text-anchor="middle" fill="#1b1f27">attainable FLOP/s</text>';
+    var rx=ridge(g.P,g.BW),x0=Math.pow(10,lx0);
+    s+='<path d="M'+X(x0)+' '+Y(g.BW*x0)+' L'+X(rx)+' '+Y(g.P)+' L'+(CW-pr)+' '+Y(g.P)+'" fill="none" stroke="#1b1f27" stroke-width="2.5"/>';
+    s+='<line x1="'+X(rx)+'" x2="'+X(rx)+'" y1="'+Y(g.P)+'" y2="'+(CH-pb)+'" stroke="#1b1f27" stroke-dasharray="4 4"/>';
+    s+='<text x="'+(X(rx)+4)+'" y="'+(CH-pb-6)+'" font-size="11" fill="#1b1f27">ridge '+rx.toFixed(0)+'</text>';
+    s+='<text x="'+(X(rx)+8)+'" y="'+(Y(g.P)-6)+'" font-size="11" fill="#1b1f27">compute roof '+fmtF(g.P)+'FLOP/s</text>';
+    s+='<text x="'+(X(0.03))+'" y="'+(Y(g.BW*0.03)-26)+'" font-size="11" fill="#1b1f27" transform="rotate(-24 '+X(0.03)+' '+(Y(g.BW*0.03)-26)+')">memory roof '+fmtF(g.BW)+'B/s</text>';
+    var pts='';
+    trail.forEach(function(t){pts+=X(t.ai)+','+Y(attainable(g.P,g.BW,t.ai))+' ';});
+    s+='<polyline points="'+pts+'" fill="none" stroke="#c4b5fd" stroke-width="2"/>';
+    trail.forEach(function(t,j){s+='<circle cx="'+X(t.ai)+'" cy="'+Y(attainable(g.P,g.BW,t.ai))+'" r="3.5" fill="#c4b5fd" stroke="#7c3aed"/>'+((j%3===0||j===trail.length-1)?'<text x="'+(X(t.ai)+5)+'" y="'+(Y(attainable(g.P,g.BW,t.ai))+14)+'" font-size="10" fill="#7c3aed">B'+t.B+'</text>':'');});
+    kd.forEach(function(k,j){
+      var cx=X(k.ai),cy=Y(attainable(g.P,g.BW,k.ai)),c=k.decode?'#7c3aed':'#2563eb';
+      s+='<circle cx="'+cx+'" cy="'+cy+'" r="'+(k.decode?8:5.5)+'" fill="'+c+'" stroke="#fff" stroke-width="2"/>';
+      if(!k.decode){var up=(j%2===0);s+='<text x="'+cx+'" y="'+(cy+(up?-11:20))+'" font-size="10.5" text-anchor="middle" fill="#1e3a8a">'+k.label+'</text>';}
+    });
+    $('chart').innerHTML=s;
+  }
+  function drawChart2(m,S,wbpp,g){
+    var W=760,H=240,l=58,r=14,t=12,b=34,s='',i,max=0,bpt=[];
+    for(i=0;i<=9;i++){var d=decodeStep(m,batchOf(i),S,wbpp,2,g.P,g.BW);bpt.push(d.bytesPerTok);}
+    max=bpt[0];var mn=Math.min.apply(null,bpt)*0.8,lmx=Math.log10(max*1.2),lmn=Math.log10(mn);
+    function x(i){return l+i/9*(W-l-r);} function y(v){return H-b-(Math.log10(v)-lmn)/(lmx-lmn)*(H-t-b);}
+    var pts='';
+    for(i=0;i<=9;i++){pts+=x(i)+','+y(bpt[i])+' ';s+='<text x="'+x(i)+'" y="'+(H-b+15)+'" font-size="11" text-anchor="middle" fill="#586174">'+batchOf(i)+'</text>';}
+    s+='<line x1="'+l+'" x2="'+(W-r)+'" y1="'+(H-b)+'" y2="'+(H-b)+'" stroke="#9aa3b5"/>';
+    var kvTok=S*kvPerToken(m,2);
+    s+='<line x1="'+l+'" x2="'+(W-r)+'" y1="'+y(kvTok)+'" y2="'+y(kvTok)+'" stroke="#b45309" stroke-dasharray="4 4"/><text x="'+(W-r-4)+'" y="'+(y(kvTok)-5)+'" font-size="10.5" text-anchor="end" fill="#b45309">floor = own KV cache: '+fmtB(kvTok)+'</text>';
+    s+='<polyline points="'+pts+'" fill="none" stroke="#7c3aed" stroke-width="2.5"/>';
+    for(i=0;i<=9;i++){s+='<circle cx="'+x(i)+'" cy="'+y(bpt[i])+'" r="'+(i===st.bi?7:3.5)+'" fill="'+(i===st.bi?'#7c3aed':'#c4b5fd')+'" stroke="#7c3aed"/>';}
+    s+='<text x="'+(x(0)+8)+'" y="'+(y(bpt[0])+4)+'" font-size="11" fill="#1b1f27">'+fmtB(bpt[0])+'</text>';
+    s+='<text x="'+(l+(W-l-r)/2)+'" y="'+(H-4)+'" font-size="12" text-anchor="middle" fill="#1b1f27">batch size B (log y: bytes of HBM traffic per generated token)</text>';
+    $('chart2').innerHTML=s;
+  }
+  function stepText(g,d,B,S){
+    var T=[
+      ['1. Weights stream out of HBM','Every decode step needs every weight once. That is '+fmtB(d.W)+' read from HBM at '+fmtF(g.BW)+'B/s. Weights are laid out as big row-major matrices (see the address table), so reads are long, coalesced bursts. L2 is too small to keep them, so they flow straight to the SMs.'],
+      ['2. Each sequence reads its own KV cache','Attention needs the Keys and Values of all S = '+S+' earlier tokens. That is '+fmtB(S*kvPerToken(MODEL,2))+' per sequence (128 KiB per token for FP16, GQA with 8 KV heads), '+B+' sequence'+(B>1?'s':'')+' = '+fmtB(d.kv)+'. This traffic is <b>not shared</b>.'],
+      ['3. The SMs do tiny maths per byte','Each weight is multiplied by '+B+' activation value'+(B>1?'s (one per sequence)':'')+': '+fmtF(d.flops)+'FLOP in total. That is only '+d.ai.toFixed(2)+' FLOP per byte. A GEMV-like kernel has the tensor cores mostly idle.'],
+      ['4. Which clock runs out first?','Memory time = '+fmtB(d.bytes)+' / bandwidth = <b>'+fmtT(d.tMem)+'</b>. Compute time = '+fmtF(d.flops)+'FLOP / peak = <b>'+fmtT(d.tCmp)+'</b>. The step takes the larger: '+fmtT(d.t)+'. Ridge is '+ridge(g.P,g.BW).toFixed(0)+' FLOP/byte; you are at '+d.ai.toFixed(2)+'.'],
+      ['5. Result: tokens per second','B tokens come out per step: '+d.tokPerS.toFixed(0)+' tokens/s total, '+d.perSeq.toFixed(0)+' per sequence (upper bound from the model). Raise B: the weight bytes are amortised over more tokens; the KV bytes grow with B, so returns diminish.']
+    ];
+    return T;
+  }
+  function render(){
+    var g=GPUS[st.gpu],B=batchOf(st.bi),S=st.S,m=MODEL;
+    $('batchO').textContent=B;$('ctxO').textContent=S;$('gpuNote').textContent=g.note+' Memory '+fmtB(g.mem)+'.';
+    var d=decodeStep(m,B,S,st.wbpp,2,g.P,g.BW);
+    var trail=[];for(var i=0;i<=9;i++){var dd=decodeStep(m,batchOf(i),S,st.wbpp,2,g.P,g.BW);trail.push({B:batchOf(i),ai:dd.ai});}
+    drawChart(g,kernelDots(m,B,S,st.wbpp,2,g.P,g.BW),trail);
+    drawChart2(m,S,st.wbpp,g);
+    var fits=d.bytes<=g.mem*0.9, bd=bound(g.P,g.BW,d.ai);
+    var C=[['x',fmtB(d.bytes),'bytes moved / step'],['x',fmtB(d.bytesPerTok),'bytes / token'],['',d.ai.toFixed(2),'intensity FLOP/B'],['',ridge(g.P,g.BW).toFixed(0),'ridge FLOP/B'],
+      ['g',fmtT(d.t),'step time (model)'],['g',d.tokPerS.toFixed(0),'tokens/s total'],['s',(d.bwUtil*100).toFixed(0)+'%','bandwidth busy'],['s',(d.computeUtil*100).toFixed(1)+'%','tensor compute busy']];
+    var c='';C.forEach(function(x){c+='<div class="cnt '+x[0]+'"><div class="v">'+x[1]+'</div><div class="k">'+x[2]+'</div></div>';});
+    c+='<div class="cnt" style="grid-column:1/-1"><span class="badge '+(bd==='memory-bound'?'m':'c')+'">'+bd+'</span> '+(fits?'Fits in '+fmtB(g.mem)+' of GPU memory.':'<span class="badge o">does not fit</span> weights + KV exceed 90% of '+fmtB(g.mem)+'; a real engine could not run this.')+'</div>';
+    $('counters').innerHTML=c;
+    /* address bar */
+    var tot=d.bytes,a='',shown=Math.min(B,8);
+    a+='<div class="w'+(st.step===0?' act':'')+'" style="width:'+Math.max(d.W/tot*100,3)+'%">weights '+fmtB(d.W)+'</div>';
+    var kvw=d.kv/tot*100/Math.max(B,1);
+    for(i=0;i<shown;i++)a+='<div class="k'+(st.step===1?' act':'')+'" style="width:'+Math.max(kvw,0.8)+'%">'+(kvw>6?'KV'+i:'')+'</div>';
+    if(B>shown)a+='<div class="k" style="width:'+Math.max(kvw*(B-shown),1)+'%">+'+(B-shown)+' more</div>';
+    $('addr').innerHTML=a;$('addr').className='addr'+(st.step>1?' dim':'');
+    var kvBase=Math.ceil(d.W/1073741824)*1073741824;
+    $('addrNote').innerHTML='Weights start at <code>'+hex(0)+'</code> and end near <code>'+hex(d.W)+'</code>. KV regions (sequence i at base + i x '+fmtB(S*kvPerToken(m,2))+') start at <code>'+hex(kvBase)+'</code> in this simplified contiguous layout; real engines use pages of tokens. Weights are '+(d.W/tot*100).toFixed(1)+'% of this step\'s traffic.';
+    var rows=weightTensors(m,st.wbpp),t='';
+    rows.forEach(function(r){t+='<tr><td>'+r.name+'</td><td>'+r.shape+'</td><td>'+hex(r.addr)+'</td><td>'+r.bytes.toLocaleString('en-US')+'</td></tr>';});
+    $('tbl').innerHTML=t;
+    /* flow */
+    var sms=$('sms').children,hot=Math.max(1,Math.round(d.computeUtil*24)),act=(st.step===2||st.step===3);
+    for(i=0;i<sms.length;i++)sms[i].className=(act&&i<hot)?'hot':'';
+    $('pipe1').className='pipe'+((st.step<=1)?' on':'');$('pipe2').className='pipe'+((st.step<=2)?' on':'');
+    $('pipe1l').textContent=st.step===0?fmtB(d.W):st.step===1?fmtB(d.kv):fmtB(d.bytes);
+    $('pipe2l').textContent=fmtB(d.bytes);
+    $('smSub').textContent=act?hot+' of 24 drawn SMs busy ('+(d.computeUtil*100).toFixed(1)+'% of peak FLOP/s)':'waiting for operands';
+    var tx=stepText(g,d,B,S)[st.step];
+    $('explain').innerHTML='<h3>'+tx[0]+'</h3><p>'+tx[1]+'</p>';
+    var dots='';for(i=0;i<steps;i++)dots+='<b class="'+(i===st.step?'on':'')+'"></b>';$('dots').innerHTML=dots;
+    $('prev').disabled=st.step===0;$('next').disabled=st.step===steps-1;
+  }
+  function stop(){if(st.timer){clearInterval(st.timer);st.timer=null;$('play').textContent='Play walkthrough';}}
+  function setStep(n){st.step=Math.max(0,Math.min(steps-1,n));render();}
+  $('gpu').addEventListener('change',function(e){st.gpu=+e.target.value;render();});
+  $('batch').addEventListener('input',function(e){st.bi=+e.target.value;render();});
+  $('ctx').addEventListener('input',function(e){st.S=+e.target.value;render();});
+  $('prec').addEventListener('change',function(e){st.wbpp=+e.target.value;render();});
+  $('prev').addEventListener('click',function(){stop();setStep(st.step-1);});
+  $('next').addEventListener('click',function(){stop();setStep(st.step+1);});
+  $('play').addEventListener('click',function(){
+    if(st.timer){stop();return;}
+    st.step=0;render();$('play').textContent='Stop';
+    st.timer=setInterval(function(){if(st.step>=steps-1){stop();return;}setStep(st.step+1);},1800);
+  });
+  render();
+}
+if(typeof document!=='undefined'){
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+}
+})(typeof window!=='undefined'?window:(typeof globalThis!=='undefined'?globalThis:this));
+</script>
+</body>
+</html>

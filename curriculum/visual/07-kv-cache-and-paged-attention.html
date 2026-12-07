@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KV cache in HBM: bytes per token, paged blocks, prefix sharing</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#566074; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a43; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#b91c1c; --bad-bg:#fee9e9;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:16px 24px 6px}
+.back{display:inline-block;margin-bottom:6px;font-size:13px}
+h1{margin:0;font-size:22px}
+header p{margin:2px 0 0;color:var(--mute);max-width:980px}
+main{padding:6px 24px 30px;max-width:1500px;margin:0 auto}
+section{margin-top:18px}
+section>h2.sec{font-size:15px;margin:0 0 8px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.panel h3{margin:0;padding:9px 14px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.pad{padding:12px 14px}
+.grid2{display:grid;grid-template-columns:minmax(380px,7fr) 5fr;gap:16px;align-items:start}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+@media(max-width:980px){.grid2{grid-template-columns:1fr}}
+.controls{display:flex;align-items:center;gap:12px;padding:10px 14px;flex-wrap:wrap;border-bottom:1px solid var(--line);background:#fbfbfd}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+select,input[type=number]{font:inherit;border:1px solid #aab2c0;border-radius:6px;padding:4px 6px;background:#fff;color:var(--ink)}
+input[type=range]{min-width:110px}
+button{font:inherit;border:1px solid #aab2c0;background:#fff;border-radius:8px;padding:6px 14px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible,.seqrow:focus-visible,a:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mute);padding:8px 14px;border-top:1px solid var(--line)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.sw{width:14px;height:14px;border-radius:3px;border:1px solid #8a93a6;display:inline-block}
+.sw.hatch{background:repeating-linear-gradient(45deg,#f3f4f7,#f3f4f7 3px,#d6dae3 3px,#d6dae3 5px)}
+.sw.free{background:#fff}
+.sw.shr{background:var(--shared-bg);border:2px solid var(--shared)}
+.sw.cch{background:var(--src-bg);border:2px dashed var(--src)}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.formula{background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:10px 14px;font:13px/1.7 ui-monospace,Menlo,monospace;overflow:auto}
+.formula b{color:#facc15}
+.def{font-size:13px;color:#2f3645}
+.def dt{font-weight:700;float:left;clear:left;margin-right:6px}
+.def dd{margin:0 0 3px}
+.note{border-radius:10px;padding:10px 14px;font-size:13.5px;margin-top:12px}
+.note.look{background:var(--comp-bg);border:1px solid #b9cdf7}
+.note.cav{background:var(--xfer-bg);border:1px solid #f0c79a}
+.note h4{margin:0 0 4px;font-size:13px}
+.note ul{margin:4px 0 0 18px;padding:0}
+/* strips */
+.strip{display:flex;gap:2px;flex-wrap:wrap;margin:6px 0}
+.slot{min-width:20px;height:28px;border:1px solid #8a93a6;border-radius:4px;background:#fff;font:10px ui-monospace,monospace;display:flex;align-items:center;justify-content:center;color:var(--mute)}
+.slot.sel{background:var(--comp-bg);border:2px solid var(--comp);color:var(--ink);font-weight:700}
+.head{min-width:34px;height:30px}
+.sect{width:30px;height:30px;border:1px solid var(--xfer);background:var(--xfer-bg);border-radius:3px;font:9px ui-monospace,monospace;display:flex;align-items:center;justify-content:center;color:var(--xfer)}
+.addr{font:13px/1.6 ui-monospace,Menlo,monospace;background:#f3f5f9;border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow:auto}
+.tokbar{display:flex;height:34px;border:1px solid #8a93a6;border-radius:6px;overflow:hidden;margin:6px 0}
+.tokbar i{flex:1;border-right:1px solid #fff;display:flex;align-items:center;justify-content:center;font:10px ui-monospace,monospace;font-style:normal;color:#fff;min-width:0;overflow:hidden}
+.tokbar i.k{background:var(--comp)} .tokbar i.v{background:var(--src)}
+/* pool */
+.pool{display:grid;gap:3px;padding:12px 14px;grid-template-columns:repeat(16,1fr)}
+.blk{position:relative;aspect-ratio:3/2;min-height:26px;border:1px solid #8a93a6;border-radius:5px;background:#fff;overflow:hidden;font:10px ui-monospace,monospace;transition:background .25s,border-color .25s}
+.blk .fillbar{position:absolute;left:0;right:0;bottom:0;transition:height .25s}
+.blk .rest{position:absolute;left:0;right:0;top:0;background:repeating-linear-gradient(45deg,#f3f4f7,#f3f4f7 3px,#d6dae3 3px,#d6dae3 5px)}
+.blk .lbl{position:absolute;left:2px;top:1px;color:#111;font-weight:700;z-index:2;text-shadow:0 0 2px #fff,0 0 2px #fff}
+.blk.free{background:#fff}
+.blk.shr{border:2px solid var(--shared)}
+.blk.cch{border:2px dashed var(--src)}
+.blk.pick{outline:3px solid #f59e0b;outline-offset:1px;z-index:3}
+.blk.flash{animation:fl .8s}
+@keyframes fl{0%{box-shadow:0 0 0 4px #f59e0b}100%{box-shadow:0 0 0 0 transparent}}
+@media (prefers-reduced-motion:reduce){.blk.flash{animation:none}.blk .fillbar{transition:none}}
+.counters{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;padding:10px 14px;border-top:1px solid var(--line)}
+.ctr{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#fbfbfd}
+.ctr small{display:block;color:var(--mute);font-size:11px}
+.ctr b{font-size:17px}
+.ctr.bad b{color:var(--bad)}
+.seqlist{max-height:240px;overflow:auto}
+.seqrow{display:grid;grid-template-columns:18px 54px 1fr auto;gap:6px;align-items:center;padding:4px 14px;border-bottom:1px solid var(--line);cursor:pointer;font-size:12.5px}
+.seqrow[aria-pressed=true]{background:var(--comp-bg)}
+.seqrow .dot{width:14px;height:14px;border-radius:3px;border:1px solid #556}
+.st{font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px}
+.st.run{background:var(--shared-bg);color:var(--shared)}
+.st.wait{background:var(--xfer-bg);color:var(--xfer)}
+.st.done{background:#eef0f4;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mute);font-weight:600;font-size:12px}
+.log{font:12px/1.55 ui-monospace,Menlo,monospace;max-height:210px;overflow:auto;padding:8px 14px;background:var(--code-bg);color:var(--code-ink)}
+.log div.e{color:#fca5a5}.log div.h{color:#86efac}.log div.p{color:#c4b5fd}
+.narr{padding:12px 16px}
+.narr h4{margin:0 0 4px;font-size:16px}
+ol.steps{margin:6px 0 0 20px;padding:0;font-size:13.5px}
+ol.steps li{margin:3px 0}
+.membar{display:flex;height:34px;border:1px solid #8a93a6;border-radius:6px;overflow:hidden;margin:8px 0}
+.membar div{display:flex;align-items:center;justify-content:center;font-size:11px;color:#fff;overflow:hidden;white-space:nowrap}
+.warn{color:var(--bad);font-weight:700}
+@media(max-width:900px){main{padding:6px 12px 24px}header{padding:12px}}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="../../visual-guide/index.html">&larr; Back to the visual guide (index.html)</a>
+  <h1>KV cache in GPU memory: bytes per token, paged blocks, prefix sharing</h1>
+  <p>During text generation a GPU keeps a saved Key/Value vector pair for every earlier token. This page shows exactly how many bytes that is, where those bytes sit in HBM (the GPU's main memory), and how an engine like vLLM hands out memory in fixed blocks instead of one big slab per request.</p>
+</header>
+<main>
+
+<section aria-label="Global settings">
+  <div class="panel">
+    <div class="controls" role="group" aria-label="Model and data type (shared by every section)">
+      <label>Model <select id="model"></select></label>
+      <label>KV cache data type <select id="kvdt"></select></label>
+      <span class="def" id="modelinfo"></span>
+    </div>
+    <div class="pad">
+      <dl class="def">
+        <dt>HBM</dt><dd>High-Bandwidth Memory: the stacked DRAM next to the GPU die that holds weights and the KV cache.</dd>
+        <dt>KV cache</dt><dd>For each earlier token, each attention layer keeps its Key (K) and Value (V) vector so they never need recomputing.</dd>
+        <dt>GQA</dt><dd>Grouped-Query Attention: many query heads share a few K/V heads, so fewer K/V vectors are stored.</dd>
+        <dt>Block</dt><dd>A fixed-size chunk of KV space (for example 16 tokens) that can live anywhere in HBM.</dd>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="s1">
+  <h2 class="sec" id="s1">1. Bytes per token, and where one token's bytes sit</h2>
+  <div class="grid2">
+    <div class="panel">
+      <h3>Formula with your numbers</h3>
+      <div class="pad">
+        <div class="formula" id="formula"></div>
+        <p class="def">One token's whole cache is spread over <b id="ntens"></b> separate tensors (one K and one V per layer). In the common paged layout each tensor is shaped <code>[num_blocks][block_size][kv_heads][head_dim]</code>.</p>
+        <div id="tokbar" class="tokbar" aria-label="One token across all layers: K then V per layer"></div>
+        <div class="legend"><span><i class="sw" style="background:var(--comp)"></i>K tensor of a layer</span><span><i class="sw" style="background:var(--src)"></i>V tensor of a layer</span><span>(one segment = one layer's K or V for this token; shown capped at 16 layers)</span></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Address explorer (inside one tensor)</h3>
+      <div class="controls">
+        <label>Layer <select id="alayer"></select></label>
+        <button id="akv" aria-pressed="false">Tensor: K</button>
+        <label>Physical block <input id="ablk" type="range" min="0" max="63" value="7" aria-label="physical block number"><b id="ablkv" class="mono"></b></label>
+        <label>Slot in block <input id="aslot" type="range" min="0" max="15" value="3" aria-label="slot in block"><b id="aslotv" class="mono"></b></label>
+        <label>KV head <input id="ahead" type="range" min="0" max="7" value="2" aria-label="KV head"><b id="aheadv" class="mono"></b></label>
+      </div>
+      <div class="pad">
+        <div class="def">Slots of the chosen block (each slot = one token):</div>
+        <div class="strip" id="aslots"></div>
+        <div class="def">Heads inside the chosen slot:</div>
+        <div class="strip" id="aheads"></div>
+        <div class="def">32-byte sectors of the chosen head vector (a <b>sector</b> is the smallest piece the memory system moves):</div>
+        <div class="strip" id="asects"></div>
+        <div class="addr" id="aaddr"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="s2">
+  <h2 class="sec" id="s2">2. The block pool: allocation, indirection, fragmentation, sharing, eviction</h2>
+  <div class="grid2">
+    <div class="panel">
+      <h3>Physical pool (every square = one block of HBM)</h3>
+      <div class="controls">
+        <label>Allocator <select id="mode"><option value="paged">Paged blocks</option><option value="contig">Contiguous slab per request</option></select></label>
+        <label>Block size <select id="bsz"><option>8</option><option selected>16</option><option>32</option></select> tokens</label>
+        <label><input type="checkbox" id="share" checked> Share system-prompt prefix</label>
+      </div>
+      <div class="controls">
+        <button class="primary" id="play">Play</button>
+        <button id="step">Step 1 tick</button>
+        <button id="reset">Reset</button>
+        <label>Speed <input id="speed" type="range" min="1" max="10" value="4" aria-label="animation speed"></label>
+      </div>
+      <div class="pool" id="pool" role="img" aria-label="Grid of physical KV blocks coloured by owning request"></div>
+      <div class="legend">
+        <span><i class="sw free"></i>free block</span>
+        <span><i class="sw" style="background:#60a5fa"></i>coloured = owned by one request (height = tokens stored)</span>
+        <span><i class="sw hatch"></i>reserved but empty (waste)</span>
+        <span><i class="sw shr"></i>shared by several requests (label P x refcount)</span>
+        <span><i class="sw cch"></i>cached prefix, refcount 0 (evictable)</span>
+      </div>
+      <div class="counters" id="counters" aria-live="off"></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="panel">
+        <h3>What is happening</h3>
+        <div class="narr" aria-live="polite"><h4 id="nhead">Press Play</h4><p id="nbody" style="margin:4px 0"></p></div>
+        <ol class="steps">
+          <li><b>Admit:</b> a request needs blocks for its prompt. Paged: only what the prompt fills. Contiguous: the full max length, as one unbroken run.</li>
+          <li><b>Prefix hit:</b> full blocks of the shared system prompt already in HBM are reused; their refcount goes up and no prefill compute is spent.</li>
+          <li><b>Decode:</b> each tick every running request appends tokens; a new block is grabbed only when the last one is full.</li>
+          <li><b>Finish:</b> private blocks are freed; shared blocks lose one refcount and become evictable cache at zero.</li>
+          <li><b>Pressure:</b> when no block is free, cached prefix blocks are evicted (oldest first), then the newest request is preempted.</li>
+        </ol>
+        <div style="height:10px"></div>
+      </div>
+      <div class="panel">
+        <h3>Requests (click one to see its block table)</h3>
+        <div class="seqlist" id="seqlist"></div>
+        <div class="pad" id="btable"></div>
+      </div>
+      <div class="panel"><h3>Event log</h3><div class="log" id="log" aria-live="off"></div></div>
+    </div>
+  </div>
+  <div class="panel" style="margin-top:16px">
+    <h3>Same workload, both allocators (toy simulation, run to completion)</h3>
+    <div class="pad"><table id="cmp"></table>
+    <p class="def" style="margin-bottom:0">Workload: 10 requests arriving every 2 ticks, shared 48-token system prompt + 8..40 user tokens, 20..90 generated tokens, reserved max length 192, pool of 640 tokens. One tick = 4 decoded tokens. These are outcomes of this toy model, not benchmarks.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="s3">
+  <h2 class="sec" id="s3">3. Capacity calculator: how many conversations fit?</h2>
+  <div class="panel">
+    <div class="controls">
+      <label>GPU <select id="gpu"></select></label>
+      <label>GPUs <select id="ngpu"><option>1</option><option>2</option><option>4</option><option>8</option></select></label>
+      <label>Memory fraction <input id="util" type="range" min="50" max="98" value="90" aria-label="GPU memory utilisation percent"><b id="utilv" class="mono"></b></label>
+      <label>Weights type <select id="wdt"></select></label>
+      <label>Avg context <input id="avgl" type="number" min="16" max="1000000" value="2048" step="256"> tok</label>
+      <label>Max context <input id="maxl" type="number" min="16" max="1000000" value="4096" step="256"> tok</label>
+    </div>
+    <div class="pad">
+      <div class="membar" id="membar" role="img" aria-label="Memory split"></div>
+      <div class="legend"><span><i class="sw" style="background:#475569"></i>weights</span><span><i class="sw" style="background:var(--comp)"></i>KV budget</span><span><i class="sw" style="background:#cbd5e1"></i>reserved headroom (1 - fraction)</span></div>
+      <div id="capout" class="grid3" style="margin-top:10px"></div>
+    </div>
+  </div>
+  <div class="note look"><h4>What to notice</h4><ul>
+    <li>Switching Llama-3-8B (8 KV heads) to Llama-2-7B (32 KV heads) makes each token 4x bigger: GQA is a memory feature, not only a speed feature.</li>
+    <li>In the contiguous mode, free squares can exist (leftover tail, or holes left by finished requests) while no run is long enough for a new request's full reservation: that is external fragmentation. With this toy's equal-size reservations it stays mild; real mixed-size slabs fragment worse. Hatched squares inside owned blocks are internal fragmentation.</li>
+    <li>Paged mode wastes at most block_size - 1 tokens per request. Try block size 32 versus 8 and watch the waste counter.</li>
+    <li>With sharing on, the system prompt occupies the same physical blocks for everyone (label P x refcount); the counter "blocks saved" is how much HBM that avoids.</li>
+    <li>Click a request: its block table shows logical block order and the physical byte offset of each block. Neighbours in the table are usually far apart in memory.</li>
+  </ul></div>
+  <div class="note cav"><h4>Real-hardware caveat</h4>
+    Real constants here: sector = 32 B, bytes per token = 2 x layers x kv_heads x head_dim x bytes, model shapes (Llama configs from the course). Illustrative: GPU capacities are typical nominal sizes, the pool is shrunk to 1024 tokens so you can see it, tensor base addresses and the [block][slot][head][dim] layout are one common choice (engines differ, and kernels may split K into vectorised sub-layouts), the memory fraction ignores activation and CUDA-graph overhead, and the allocator comparison is a toy workload, not a measurement. Paged attention kernels pay extra: a block-table load (typically a 4-byte index) per block, and reads that jump between blocks. Check your engine's docs for exact defaults.
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+/* ---------------- pure computation ---------------- */
+var MODELS = {
+  "Llama-2-7B (MHA)":  {layers:32, qh:32, kvh:32, hd:128, paramsB:6.74},
+  "Llama-3-8B (GQA)":  {layers:32, qh:32, kvh:8,  hd:128, paramsB:8.03},
+  "Llama-3-70B (GQA)": {layers:80, qh:64, kvh:8,  hd:128, paramsB:70.6}
+};
+var BYTES = {fp32:4, fp16:2, bf16:2, fp8:1, int8:1, int4:0.5};
+var GPUS = {"24 GB class":24, "48 GB class":48, "80 GB class":80, "141 GB class":141};
+var POOL_BASE = 0x7f0000000000;
+var SECTOR = 32;
+
+function kvBytesPerToken(m, dt){ return 2*m.layers*m.kvh*m.hd*BYTES[dt]; }
+function headVecBytes(m, dt){ return m.hd*BYTES[dt]; }
+function tensorBytes(m, dt, B, nBlocks){ return nBlocks*B*m.kvh*headVecBytes(m,dt); }
+function addrOf(m, dt, B, nBlocks, layer, kv, blk, slot, head){
+  var tb = tensorBytes(m,dt,B,nBlocks);
+  return POOL_BASE + (layer*2+kv)*tb + ((blk*B+slot)*m.kvh+head)*headVecBytes(m,dt);
+}
+function sectorsTouched(addr, len){ return Math.floor((addr+len-1)/SECTOR) - Math.floor(addr/SECTOR) + 1; }
+function capacity(o){
+  o=Object.assign({},o,{avgLen:Math.max(1,Math.floor(o.avgLen)||1)}); o.maxLen=Math.max(o.avgLen,Math.floor(o.maxLen)||1);
+  var m=o.model, kvb=kvBytesPerToken(m,o.kvdt);
+  var total=o.gpuGB*1e9*o.ngpu, usable=total*o.util;
+  var weights=m.paramsB*1e9*BYTES[o.wdt];
+  var kv=usable-weights, ok=kv>0;
+  var tokens=ok?Math.floor(kv/kvb):0;
+  var B=o.block||16;
+  var contig=Math.floor(tokens/o.maxLen);
+  var perSeqPaged=Math.ceil(o.avgLen/B)*B;               /* rounds up to whole blocks */
+  var paged=Math.floor(tokens/perSeqPaged);
+  return {kvBytesPerToken:kvb,total:total,usable:usable,weights:weights,kvBudget:ok?kv:0,fits:ok,tokens:tokens,
+    contigSeqs:contig,pagedSeqs:paged,perSeqContig:o.maxLen*kvb,perSeqPaged:perSeqPaged*kvb,
+    wasteContigTok:o.maxLen-o.avgLen,wastePagedMaxTok:B-1};
+}
+function lcg(seed){ var s=seed>>>0; return function(){ s=(Math.imul(s,1664525)+1013904223)>>>0; return s/4294967296; }; }
+function makeWorkload(seed,n){
+  var r=lcg(seed), out=[];
+  for(var i=0;i<n;i++){
+    var user=8+Math.floor(r()*33), gen=20+Math.floor(r()*71);
+    out.push({id:i+1, arrive:i*2, shared:48, promptLen:48+user, outLen:gen, maxLen:192});
+  }
+  return out;
+}
+function fmtBytes(b){
+  var u=["B","KiB","MiB","GiB","TiB"], i=0; while(b>=1024&&i<4){b/=1024;i++;}
+  return (i?b.toFixed(b<10?2:1):b)+" "+u[i];
+}
+function fmtGB(b){ return (b/1e9).toFixed(1)+" GB"; }
+
+/* simulator: poolTokens fixed, block size varies */
+function createSim(cfg){
+  var B=cfg.B, N=Math.floor(cfg.poolTokens/B);
+  var sim={cfg:cfg,B:B,N:N,tick:0,blocks:[],seqs:[],queue:[],log:[],narr:null,done:false,
+    stats:{evictions:0,preempt:0,prefillComputed:0,prefillSaved:0,recomputed:0,peakRun:0,utilSum:0,utilTicks:0,stalls:0}};
+  for(var i=0;i<N;i++) sim.blocks.push({state:"free",ref:0,fill:0,key:null,lru:0,owners:[]});
+  var wl=makeWorkload(cfg.seed||7,cfg.nReq||10);
+  sim.seqs=wl.map(function(w){ return {id:w.id,arrive:w.arrive,shared:w.shared,promptLen:w.promptLen,outLen:w.outLen,maxLen:w.maxLen,
+      status:"future",len:0,table:[],start:-1,admitted:0}; });
+  return sim;
+}
+function say(sim,kind,head,body){ sim.log.push({t:sim.tick,k:kind,m:head+(body?" - "+body:"")}); sim.narr={head:head,body:body||""}; sim.lastBlocks=sim.lastBlocks||[]; }
+function freeCount(sim){ var c=0; sim.blocks.forEach(function(b){ if(b.state==="free")c++; }); return c; }
+function cachedCount(sim){ var c=0; sim.blocks.forEach(function(b){ if(b.state==="cached")c++; }); return c; }
+function allocBlock(sim){
+  var i; for(i=0;i<sim.N;i++) if(sim.blocks[i].state==="free") return i;
+  var best=-1; for(i=0;i<sim.N;i++){ var b=sim.blocks[i]; if(b.state==="cached"&&(best<0||b.lru<sim.blocks[best].lru)) best=i; }
+  if(best>=0){ sim.stats.evictions++; say(sim,"p","Evict cached prefix block "+best,"no free block, so the least-recently-used cached block (refcount 0) is recycled"); sim.blocks[best]={state:"free",ref:0,fill:0,key:null,lru:0,owners:[]}; return best; }
+  return -1;
+}
+function largestRun(sim){
+  var best=0,cur=0; for(var i=0;i<sim.N;i++){ if(sim.blocks[i].state==="free"){cur++; if(cur>best)best=cur;} else cur=0; } return best;
+}
+function findRun(sim,n){
+  var cur=0; for(var i=0;i<sim.N;i++){ if(sim.blocks[i].state==="free"){cur++; if(cur===n) return i-n+1;} else cur=0; } return -1;
+}
+function tryAdmit(sim,s){
+  var B=sim.B;
+  if(sim.cfg.mode==="contig"){
+    var need=Math.ceil(s.maxLen/B), st=findRun(sim,need);
+    if(st<0) return false;
+    for(var i=0;i<need;i++){ var b=sim.blocks[st+i]; b.state="used"; b.ref=1; b.owners=[s.id]; b.key=null; }
+    s.start=st; s.table=[]; for(i=0;i<need;i++) s.table.push(st+i);
+    s.len=s.promptLen; s.status="run"; sim.stats.prefillComputed+=s.promptLen;
+    say(sim,"h","Request "+s.id+" admitted","reserved "+need+" contiguous blocks (max length "+s.maxLen+") starting at block "+st+"; only "+Math.ceil(s.promptLen/B)+" hold data yet");
+    return true;
+  }
+  var nb=Math.ceil(s.promptLen/B), k=sim.cfg.share?Math.floor(s.shared/B):0, hits=[], newNeed=0, i2, key;
+  for(i2=0;i2<nb;i2++){
+    key=(i2<k)?"P"+i2:null; var found=-1;
+    if(key) for(var j=0;j<sim.N;j++) if(sim.blocks[j].key===key&&sim.blocks[j].state!=="free"){found=j;break;}
+    hits.push(found); if(found<0) newNeed++;
+  }
+  var cachedHit=0; hits.forEach(function(h){ if(h>=0&&sim.blocks[h].state==="cached")cachedHit++; });
+  if(freeCount(sim)+cachedCount(sim)-cachedHit<newNeed) return false;
+  hits.forEach(function(h){ if(h>=0){ var b=sim.blocks[h]; b.state="used"; b.ref++; b.owners.push(s.id); } });
+  s.table=[]; var hitN=0;
+  for(i2=0;i2<nb;i2++){
+    if(hits[i2]>=0){ s.table.push(hits[i2]); hitN++; continue; }
+    var a=allocBlock(sim), bb=sim.blocks[a];
+    bb.state="used"; bb.ref=1; bb.owners=[s.id]; bb.key=(i2<k)?"P"+i2:null; s.table.push(a);
+  }
+  s.len=s.promptLen; s.status="run";
+  sim.stats.prefillSaved+=hitN*B; sim.stats.prefillComputed+=s.promptLen-hitN*B;
+  say(sim,"h","Request "+s.id+" admitted",nb+" blocks needed, "+hitN+" reused from the prefix cache (refcount up, no prefill compute), "+(nb-hitN)+" newly allocated");
+  return true;
+}
+function releaseSeq(sim,s,why){
+  var B=sim.B;
+  s.table.forEach(function(bi){
+    var b=sim.blocks[bi]; if(!b) return;
+    if(sim.cfg.mode==="contig"){ sim.blocks[bi]={state:"free",ref:0,fill:0,key:null,lru:0,owners:[]}; return; }
+    b.ref--; b.owners=b.owners.filter(function(o){return o!==s.id;});
+    if(b.ref<=0){
+      if(sim.cfg.share&&b.key){ b.state="cached"; b.ref=0; b.lru=sim.tick; }
+      else sim.blocks[bi]={state:"free",ref:0,fill:0,key:null,lru:0,owners:[]};
+    }
+  });
+  s.table=[];
+}
+function refresh(sim){
+  var B=sim.B;
+  sim.blocks.forEach(function(b){ b.fill=(b.state==="cached")?B:0; });
+  sim.seqs.forEach(function(s){
+    if(s.status!=="run") return;
+    s.table.forEach(function(bi,i){
+      var b=sim.blocks[bi], f=Math.min(B,Math.max(0,s.len-i*B));
+      if(b.key) f=Math.min(B,Math.max(0,s.shared-i*B));
+      b.fill=Math.max(b.fill,f);
+    });
+  });
+}
+function metrics(sim){
+  var B=sim.B, used=0, stored=0, shared=0, saved=0, cached=0, run=0, wait=0, i;
+  for(i=0;i<sim.N;i++){ var b=sim.blocks[i];
+    if(b.state!=="free"){ used++; stored+=b.fill; if(b.state==="cached")cached++; }
+    if(b.state==="used"&&b.ref>1){ shared++; saved+=b.ref-1; } }
+  sim.seqs.forEach(function(s){ if(s.status==="run")run++; if(s.status==="wait")wait++; });
+  var lr=largestRun(sim), fr=freeCount(sim);
+  var needRun=Math.ceil(192/B);
+  return {used:used,free:fr,stored:stored,wasteTok:used*B-stored,largestRun:lr,
+    extFrag:(sim.cfg.mode==="contig"&&lr<needRun)?fr:0,
+    shared:shared,saved:saved,cached:cached,running:run,waiting:wait,util:stored/(sim.N*B)};
+}
+function stepSim(sim){
+  if(sim.done) return;
+  var B=sim.B, tpt=sim.cfg.tokPerTick||4;
+  sim.tick++; sim.narr=null;
+  sim.seqs.forEach(function(s){ if(s.status==="future"&&s.arrive<=sim.tick){ s.status="wait"; sim.queue.push(s.id); say(sim,"","Request "+s.id+" arrives","prompt "+s.promptLen+" tokens, will generate "+s.outLen); } });
+  /* decode */
+  sim.seqs.filter(function(s){return s.status==="run";}).forEach(function(s){
+    for(var t=0;t<tpt&&s.status==="run";t++){
+      if(s.len>=s.promptLen+s.outLen){ releaseSeq(sim,s); s.status="done"; sim.stats.doneAt=sim.tick; say(sim,"","Request "+s.id+" finished","blocks released: private ones freed, shared ones lose one reference"); break; }
+      if(sim.cfg.mode==="paged"&&s.len%B===0&&s.len/B>=s.table.length){
+        var a=allocBlock(sim);
+        while(a<0){
+          var victims=sim.seqs.filter(function(x){return x.status==="run";}).sort(function(p,q){return q.admitted-p.admitted;});
+          var v=victims[0]; if(!v) break;
+          sim.stats.preempt++; sim.stats.recomputed+=v.len;
+          say(sim,"e","Preempt request "+v.id,"HBM full: its blocks are freed and it will recompute its KV later ("+v.len+" tokens lost)");
+          releaseSeq(sim,v); v.status="wait"; v.len=0; sim.queue.unshift(v.id);
+          if(v===s) break;
+          a=allocBlock(sim);
+        }
+        if(s.status!=="run") break;
+        if(a<0) break;
+        var nb=sim.blocks[a]; nb.state="used"; nb.ref=1; nb.owners=[s.id]; nb.key=null; s.table.push(a);
+        say(sim,"","Request "+s.id+" grows","last block full at token "+s.len+": grabbed physical block "+a+" and appended it to its block table (logical block "+(s.table.length-1)+")");
+      }
+      s.len++;
+    }
+  });
+  /* admit FIFO */
+  while(sim.queue.length){
+    var s0=sim.seqs[sim.queue[0]-1];
+    if(s0.status!=="wait"){ sim.queue.shift(); continue; }
+    if(tryAdmit(sim,s0)){ s0.admitted=sim.tick*100+s0.id; sim.queue.shift(); }
+    else { sim.stats.stalls++; say(sim,"e","Request "+s0.id+" must wait",sim.cfg.mode==="contig"?"needs a run of "+Math.ceil(s0.maxLen/B)+" contiguous free blocks; free blocks exist ("+freeCount(sim)+") but the longest hole is "+largestRun(sim):"not enough free or evictable blocks yet"); break; }
+  }
+  refresh(sim);
+  var m=metrics(sim); sim.stats.peakRun=Math.max(sim.stats.peakRun,m.running);
+  if(m.running>0){ sim.stats.utilSum+=(m.used?m.stored/(m.used*sim.B):0); sim.stats.utilTicks++; }
+  if(sim.seqs.every(function(s){return s.status==="done";})){ sim.done=true; say(sim,"h","All requests finished","tick "+sim.tick); }
+  if(!sim.narr) sim.narr={head:"Tick "+sim.tick,body:"Every running request decoded "+tpt+" more tokens; nothing else changed."};
+  if(sim.log.length>200) sim.log=sim.log.slice(-120);
+}
+function runToEnd(cfg){
+  var s=createSim(cfg), g=0; refresh(s);
+  while(!s.done&&g++<3000) stepSim(s);
+  return {ticks:s.tick,peakRun:s.stats.peakRun,avgUtil:s.stats.utilTicks?s.stats.utilSum/s.stats.utilTicks:0,
+    stalls:s.stats.stalls,preempt:s.stats.preempt,evictions:s.stats.evictions,prefillComputed:s.stats.prefillComputed,prefillSaved:s.stats.prefillSaved};
+}
+
+var __api={MODELS:MODELS,BYTES:BYTES,GPUS:GPUS,kvBytesPerToken:kvBytesPerToken,headVecBytes:headVecBytes,tensorBytes:tensorBytes,
+  addrOf:addrOf,sectorsTouched:sectorsTouched,capacity:capacity,makeWorkload:makeWorkload,createSim:createSim,stepSim:stepSim,
+  runToEnd:runToEnd,metrics:metrics,refresh:refresh,fmtBytes:fmtBytes,largestRun:largestRun};
+(typeof window!=="undefined"?window:globalThis).__calc=__api;
+
+/* ---------------- DOM / animation ---------------- */
+function initDom(){
+  var $=function(id){return document.getElementById(id);};
+  var PAL=["#60a5fa","#f59e0b","#34d399","#f472b6","#a78bfa","#f87171","#22d3ee","#a3e635","#fb923c","#94a3b8"];
+  var sim=null, timer=null, sel=1, akv=0;
+  var POOL_TOKENS=640;
+  function opt(sel_,items,def){ sel_.innerHTML=items.map(function(x){return "<option"+(x===def?" selected":"")+">"+x+"</option>";}).join(""); }
+  opt($("model"),Object.keys(MODELS),"Llama-3-8B (GQA)");
+  opt($("kvdt"),["fp16","fp8","fp32","int4"],"fp16");
+  opt($("wdt"),["fp16","fp8","int4","fp32"],"fp16");
+  opt($("gpu"),Object.keys(GPUS),"80 GB class");
+  function model(){return MODELS[$("model").value];}
+  function dt(){return $("kvdt").value;}
+  function B(){return +$("bsz").value;}
+
+  function renderS1(){
+    var m=model(), d=dt(), bpe=BYTES[d], kvb=kvBytesPerToken(m,d);
+    $("modelinfo").textContent=m.layers+" layers, "+m.qh+" query heads, "+m.kvh+" KV heads, head_dim "+m.hd+", ~"+m.paramsB+"B params";
+    $("formula").innerHTML="KV bytes per token = <b>2</b> (K and V) x <b>"+m.layers+"</b> layers x <b>"+m.kvh+"</b> KV heads x <b>"+m.hd+"</b> head_dim x <b>"+bpe+"</b> B ("+d+")<br>"+
+      "= <b>"+kvb.toLocaleString()+" bytes</b> = <b>"+fmtBytes(kvb)+"</b> per token<br>"+
+      "A 4,096-token chat = "+fmtBytes(kvb*4096)+"; one head's vector = "+m.hd+" x "+bpe+" = "+headVecBytes(m,d)+" B = "+Math.ceil(headVecBytes(m,d)/SECTOR)+" sectors";
+    $("ntens").textContent=2*m.layers;
+    var n=Math.min(m.layers,16), h="";
+    for(var l=0;l<n;l++) h+="<i class='k' title='layer "+l+" K'>K"+l+"</i><i class='v' title='layer "+l+" V'>V"+l+"</i>";
+    $("tokbar").innerHTML=h;
+    var al=$("alayer"), keep=Math.min(+al.value||0,m.layers-1); al.innerHTML="";
+    for(l=0;l<m.layers;l++){ var o=document.createElement("option"); o.textContent=l; al.appendChild(o); } al.value=keep;
+    $("ahead").max=m.kvh-1; if(+$("ahead").value>m.kvh-1) $("ahead").value=m.kvh-1;
+    renderAddr();
+  }
+  function renderAddr(){
+    var m=model(), d=dt(), b=B(), N=Math.floor(POOL_TOKENS/b);
+    $("ablk").max=N-1; $("aslot").max=b-1;
+    var blk=Math.min(+$("ablk").value,N-1), slot=Math.min(+$("aslot").value,b-1), head=Math.min(+$("ahead").value,m.kvh-1), layer=+$("alayer").value||0;
+    $("ablkv").textContent=blk; $("aslotv").textContent=slot; $("aheadv").textContent=head;
+    var hv=headVecBytes(m,d), c=capacity(curCap()), nReal=c.fits?Math.max(N,Math.floor(c.tokens/b)):N;
+    var addr=addrOf(m,d,b,nReal,layer,akv,blk,slot,head), ns=sectorsTouched(addr,hv);
+    var h="",i; for(i=0;i<b;i++) h+="<div class='slot"+(i===slot?" sel":"")+"'>"+i+"</div>"; $("aslots").innerHTML=h;
+    h=""; for(i=0;i<m.kvh;i++) h+="<div class='slot head"+(i===head?" sel":"")+"'>h"+i+"</div>"; $("aheads").innerHTML=h;
+    h=""; var s0=Math.floor(addr/SECTOR); for(i=0;i<ns;i++) h+="<div class='sect' title='sector "+(s0+i)+"'>"+i+"</div>"; $("asects").innerHTML=h;
+    var tb=tensorBytes(m,d,b,nReal), rowB=m.kvh*hv, blkB=b*rowB;
+    $("aaddr").innerHTML="tensor = layer "+layer+", "+(akv?"V":"K")+" ; size "+fmtBytes(tb)+" ("+nReal+" blocks)<br>"+
+      "block bytes = "+b+" slots x "+m.kvh+" heads x "+hv+" B = "+blkB.toLocaleString()+" B<br>"+
+      "slot bytes = "+m.kvh+" x "+hv+" = "+rowB.toLocaleString()+" B<br>"+
+      "<b>address = 0x"+addr.toString(16)+"</b> (illustrative base 0x"+POOL_BASE.toString(16)+")<br>"+
+      "= tensor_base + (block "+blk+" x "+b+" + slot "+slot+") x "+rowB+" + head "+head+" x "+hv+"<br>"+
+      "covers "+hv+" B = "+ns+" sectors of 32 B; first sector #"+s0+"; 128 B line offset "+(addr%128)+" "+(addr%SECTOR===0?"(sector aligned)":"(MISALIGNED)");
+  }
+  function curCap(){
+    return {model:model(),kvdt:dt(),wdt:$("wdt").value,gpuGB:GPUS[$("gpu").value],ngpu:+$("ngpu").value,util:+$("util").value/100,
+      avgLen:+$("avgl").value||1,maxLen:Math.max(+$("maxl").value||1,+$("avgl").value||1),block:B()};
+  }
+  function renderCap(){
+    $("utilv").textContent=$("util").value+"%";
+    var o=curCap(), c=capacity(o), tot=c.total, pct=function(x){return Math.max(0,x/tot*100).toFixed(2)+"%";};
+    var w=Math.min(c.weights,c.usable), kv=c.kvBudget, head=tot-c.usable;
+    $("membar").innerHTML="<div style='background:#475569;width:"+pct(w)+"'>weights "+fmtGB(c.weights)+"</div>"+
+      "<div style='background:var(--comp);width:"+pct(kv)+"'>KV "+fmtGB(kv)+"</div><div style='background:#cbd5e1;color:#334;width:"+pct(head)+"'>headroom</div>";
+    var cards=[["KV bytes per token",fmtBytes(c.kvBytesPerToken)],
+      ["Total memory x fraction",fmtGB(c.usable)],
+      ["Weights ("+o.wdt+")",fmtGB(c.weights)+(c.fits?"":" <span class='warn'>does not fit</span>")],
+      ["KV budget",fmtGB(c.kvBudget)],
+      ["Tokens cacheable",c.tokens.toLocaleString()],
+      ["Contiguous: reserve "+o.maxLen+" tok each",c.contigSeqs+" requests ("+fmtBytes(c.perSeqContig)+" each)"],
+      ["Paged: ~"+o.avgLen+" tok each",c.pagedSeqs+" requests ("+fmtBytes(c.perSeqPaged)+" each)"],
+      ["Waste per request","contig up to "+(o.maxLen-o.avgLen)+" tok; paged under "+o.block+" tok"]];
+    $("capout").innerHTML=cards.map(function(x){return "<div class='ctr'><small>"+x[0]+"</small><b style='font-size:15px'>"+x[1]+"</b></div>";}).join("");
+  }
+
+  function mkCfg(){ return {mode:$("mode").value,B:B(),share:$("share").checked&&$("mode").value==="paged",poolTokens:POOL_TOKENS,tokPerTick:4,seed:7,nReq:10}; }
+  function reset(){
+    stop(); sim=createSim(mkCfg()); refresh(sim);
+    $("pool").style.gridTemplateColumns="repeat("+(sim.N>64?16:8)+",1fr)";
+    $("nhead").textContent="Press Play"; $("nbody").textContent="Requests arrive every 2 ticks. Watch blocks fill, share and free.";
+    renderPool(); renderCmp(); renderAddr();
+  }
+  function renderPool(){
+    var html="", pickSet={}, s=sim.seqs[sel-1]; if(s&&s.status==="run") s.table.forEach(function(x){pickSet[x]=1;});
+    sim.blocks.forEach(function(b,i){
+      var cls="blk", style="", inner="", f=b.fill||0, pc=Math.round(f/sim.B*100), col;
+      if(b.state==="free") cls+=" free";
+      else {
+        var owner=b.owners[0]||0; col=b.state==="cached"?"#ddd0fb":PAL[(owner-1+PAL.length)%PAL.length];
+        if(b.state==="cached") cls+=" cch"; else if(b.ref>1) cls+=" shr";
+        var rest=(b.key&&b.state!=="free")?0:100-pc;
+        inner="<div class='rest' style='height:"+rest+"%'></div><div class='fillbar' style='height:"+(100-rest)+"%;background:"+(b.ref>1?"#7ddba5":col)+"'></div>"+
+          "<span class='lbl'>"+(b.key?"P"+b.key.slice(1)+(b.ref>1?"x"+b.ref:(b.state==="cached"?"c":"")):owner)+"</span>";
+      }
+      if(pickSet[i]) cls+=" pick";
+      html+="<div class='"+cls+"' title='physical block "+i+": "+b.state+(b.state!=="free"?", "+f+"/"+sim.B+" tokens, refcount "+b.ref:"")+"'>"+inner+"</div>";
+    });
+    $("pool").innerHTML=html;
+    var m=metrics(sim), kvb=kvBytesPerToken(model(),dt()), blockB=sim.B*kvb;
+    var C=[["Tick",sim.tick,""],["Running / waiting",m.running+" / "+m.waiting,""],["Blocks used / free",m.used+" / "+m.free,""],
+      ["Pool filled with tokens",(m.util*100).toFixed(0)+"%",""],
+      ["Internal waste",m.wasteTok+" tok = "+fmtBytes(m.wasteTok*kvb),m.wasteTok>sim.B*3?"bad":""],
+      ["Longest free hole",m.largestRun+" blocks",""],
+      ["External frag (free but unusable)",m.extFrag+" blocks",m.extFrag?"bad":""],
+      ["Shared blocks / blocks saved",m.shared+" / "+m.saved+" ("+fmtBytes(m.saved*blockB)+")",""],
+      ["Evictions / preemptions",sim.stats.evictions+" / "+sim.stats.preempt,""],
+      ["Prefill tokens computed / saved",sim.stats.prefillComputed+" / "+sim.stats.prefillSaved,""],
+      ["Block size in real bytes",fmtBytes(blockB)+" (all layers)",""]];
+    $("counters").innerHTML=C.map(function(c){return "<div class='ctr "+c[2]+"'><small>"+c[0]+"</small><b>"+c[1]+"</b></div>";}).join("");
+    var rows="";
+    sim.seqs.forEach(function(q){
+      var st=q.status==="run"?"run":(q.status==="done"?"done":"wait"), nm=q.status==="future"?"soon":q.status;
+      rows+="<div class='seqrow' tabindex='0' role='button' aria-pressed='"+(q.id===sel)+"' data-id='"+q.id+"'><span class='dot' style='background:"+PAL[(q.id-1)%PAL.length]+"'></span><b>R"+q.id+"</b><span class='mono'>"+q.len+" / "+(q.promptLen+q.outLen)+" tok</span><span class='st "+st+"'>"+nm+"</span></div>";
+    });
+    $("seqlist").innerHTML=rows;
+    var q=sim.seqs[sel-1], bt="<div class='def'><b>Block table of R"+sel+"</b> (logical block to physical block; byte offset in layer-0 K tensor)</div>";
+    if(q.table.length){
+      var rowBytes=model().kvh*headVecBytes(model(),dt());
+      bt+="<table><tr><th>logical</th><th>physical</th><th>offset</th><th>refcount</th></tr>"+q.table.map(function(p,i){
+        return "<tr><td>"+i+"</td><td>"+p+"</td><td class='mono'>"+(p*sim.B*rowBytes).toLocaleString()+" B</td><td>"+sim.blocks[p].ref+"</td></tr>";}).join("")+"</table>";
+      bt+="<p class='def'>To read token "+Math.max(0,q.len-1)+": block_table["+Math.floor(Math.max(0,q.len-1)/sim.B)+"] = "+q.table[Math.min(q.table.length-1,Math.floor(Math.max(0,q.len-1)/sim.B))]+", slot "+(Math.max(0,q.len-1)%sim.B)+". One extra 4 B index load per block, then the K/V reads.</p>";
+    } else bt+="<p class='def'>No blocks yet ("+q.status+").</p>";
+    $("btable").innerHTML=bt;
+    var lg=sim.log.slice(-40).map(function(e){return "<div class='"+e.k+"'>t="+e.t+"  "+e.m+"</div>";}).join("");
+    var L=$("log"); L.innerHTML=lg; L.scrollTop=L.scrollHeight;
+    if(sim.narr){ $("nhead").textContent=sim.narr.head; $("nbody").textContent=sim.narr.body; }
+  }
+  function renderCmp(){
+    var base=mkCfg(), a=runToEnd(Object.assign({},base,{mode:"contig",share:false})), p=runToEnd(Object.assign({},base,{mode:"paged",share:$("share").checked}));
+    function r(l,x,y){return "<tr><td>"+l+"</td><td>"+x+"</td><td>"+y+"</td></tr>";}
+    $("cmp").innerHTML="<tr><th>Metric (block "+base.B+" tok)</th><th>Contiguous</th><th>Paged"+(base.share||$("share").checked?" + sharing":"")+"</th></tr>"+
+      r("Ticks to finish all 10 requests",a.ticks,p.ticks)+r("Peak concurrent requests",a.peakRun,p.peakRun)+
+      r("Mean fill efficiency (tokens stored / tokens reserved)",(a.avgUtil*100).toFixed(0)+"%",(p.avgUtil*100).toFixed(0)+"%")+
+      r("Admission stalls (ticks head request waited)",a.stalls,p.stalls)+r("Preemptions",a.preempt,p.preempt)+
+      r("Prefill tokens computed",a.prefillComputed,p.prefillComputed);
+  }
+  function tick(){ stepSim(sim); renderPool(); if(sim.done) stop(); }
+  function stop(){ if(timer){clearInterval(timer);timer=null;} if($("play")) $("play").textContent="Play"; }
+  function play(){
+    if(timer){stop();return;} if(sim.done) reset();
+    $("play").textContent="Pause"; timer=setInterval(tick, 1100-$("speed").value*100);
+  }
+  $("play").onclick=play; $("step").onclick=function(){stop(); if(sim.done)reset(); else tick();}; $("reset").onclick=reset;
+  $("speed").oninput=function(){ if(timer){stop();play();} };
+  ["mode","bsz","share"].forEach(function(id){$(id).onchange=function(){reset();renderAddr();};});
+  $("seqlist").addEventListener("click",function(e){var r=e.target.closest(".seqrow"); if(r){sel=+r.dataset.id; renderPool();}});
+  $("seqlist").addEventListener("keydown",function(e){ if(e.key==="Enter"||e.key===" "){var r=e.target.closest(".seqrow"); if(r){e.preventDefault(); sel=+r.dataset.id; renderPool(); var n=document.querySelector(".seqrow[data-id='"+sel+"']"); if(n)n.focus();}}});
+  ["model","kvdt"].forEach(function(id){$(id).onchange=function(){renderS1();renderCap();renderPool();};});
+  ["alayer","ablk","aslot","ahead"].forEach(function(id){$(id).oninput=renderAddr;});
+  $("akv").onclick=function(){akv=akv?0:1;this.textContent="Tensor: "+(akv?"V":"K");this.setAttribute("aria-pressed",akv?"true":"false");renderAddr();};
+  ["gpu","ngpu","util","wdt","avgl","maxl"].forEach(function(id){$(id).oninput=function(){renderCap();renderAddr();};});
+  renderS1(); renderCap(); reset();
+}
+if(typeof document!=="undefined") initDom();
+</script>
+</body>
+</html>

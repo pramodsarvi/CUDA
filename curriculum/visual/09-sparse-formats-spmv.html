@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sparse formats and SpMV - how it works on a real GPU</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#586174; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a45; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#c2410c; --bad-bg:#fde4d6;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+a{color:var(--comp)}
+header{padding:16px 24px 6px;max-width:1240px;margin:0 auto}
+header .back{font-size:13px}
+h1{margin:6px 0 0;font-size:24px}
+header p{margin:4px 0 0;color:var(--mute);max-width:900px}
+main{max-width:1240px;margin:0 auto;padding:6px 24px 30px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:16px 0;overflow:hidden}
+section>h2{margin:0;padding:12px 18px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,4fr)}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.vis{padding:14px 18px;min-width:0}
+.side{padding:14px 18px;border-left:1px solid var(--line);background:#fbfbfd}
+@media(max-width:900px){.side{border-left:0;border-top:1px solid var(--line)}}
+.side h3{margin:0 0 4px;font-size:16px}
+.side p{margin:6px 0;color:#2f3645;font-size:14px}
+.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+select,button{font:inherit;font-size:14px;border:1px solid #c5ccd8;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--comp);outline-offset:2px}
+output{font:600 13px ui-monospace,Menlo,monospace;min-width:2em;display:inline-block}
+.counters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+@media(max-width:600px){.counters{grid-template-columns:repeat(2,1fr)}}
+.cnt{border-radius:10px;padding:7px 10px;background:var(--comp-bg)}
+.cnt.bad{background:var(--bad-bg)} .cnt.ok{background:var(--shared-bg)}
+.cnt .v{font-size:20px;font-weight:700}
+.cnt .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:6px 0}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--c);border:1px solid rgba(0,0,0,.25)}
+code{background:#eef0f5;border-radius:4px;padding:1px 5px;font:12.5px ui-monospace,Menlo,monospace}
+.def{font-size:13px;color:#2f3645;background:#f3f5fa;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0}
+.def b{color:var(--ink)}
+.notice,.caveat{border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px;border-left:4px solid}
+.notice{background:var(--shared-bg);border-color:var(--shared)}
+.caveat{background:var(--xfer-bg);border-color:var(--xfer);font-size:13px}
+.mat{display:grid;gap:1px;background:#d5dae3;border:1px solid #d5dae3;width:max-content;max-width:100%}
+.mc{width:20px;height:20px;padding:0;border:0;border-radius:0;background:#fff;font:9px ui-monospace,monospace;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.mc.nz{background:var(--comp)}
+.mc.hot{background:var(--bad)}
+.mc:focus-visible{outline:2px solid #000;outline-offset:-2px}
+.arr{margin:8px 0}
+.arr .nm{font:600 12px ui-monospace,Menlo,monospace;color:#394150;margin-bottom:3px}
+.sects{display:flex;flex-wrap:wrap;gap:3px 2px;align-items:flex-start}
+.sec{display:flex;flex-direction:column;border:1px solid #b9c0cf;border-radius:4px;background:#fafbfd;padding:1px;position:relative}
+.sec.l0{margin-left:8px}
+.sec small{font:8px ui-monospace,monospace;color:var(--mute);line-height:1.1}
+.els{display:flex;gap:1px}
+.el{min-width:18px;height:20px;padding:0 1px;font:10px/20px ui-monospace,monospace;text-align:center;border-radius:2px;background:#fff;border:1px solid #dfe3ea;color:#222}
+.el.b4{min-width:13px;font-size:9px}
+.el.pad{background:repeating-linear-gradient(45deg,#e6e8ee,#e6e8ee 3px,#cfd3dc 3px,#cfd3dc 6px);color:#666}
+.sec.touch{border:2px solid var(--c);background:var(--c2)}
+.el.hit{outline:2px solid #000;font-weight:700;background:var(--c2)}
+.lanes{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px;margin:6px 0}
+.lane{border:1px solid #cfd5e0;border-radius:5px;padding:1px 3px;font:10px/1.3 ui-monospace,Menlo,monospace;background:#fff;overflow:hidden;white-space:nowrap}
+.lane.idle{background:repeating-linear-gradient(45deg,#f1f2f5,#f1f2f5 4px,#e4e6ec 4px,#e4e6ec 8px);color:#888}
+.addr{font:12px ui-monospace,Menlo,monospace;background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:8px 12px;margin:8px 0;overflow-x:auto;white-space:pre}
+.bars{display:flex;flex-direction:column;gap:2px;margin:8px 0;max-height:300px;overflow:auto}
+.bar{display:flex;align-items:center;gap:6px;font:10px ui-monospace,monospace}
+.bar .lb{width:46px;color:var(--mute);text-align:right}
+.bar .tr{flex:1;display:flex;height:11px;background:#f1f2f5}
+.bar .u{background:var(--comp)} .bar .w{background:repeating-linear-gradient(45deg,#f5c9b3,#f5c9b3 3px,#e8956a 3px,#e8956a 6px)}
+table.kv{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+table.kv th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);padding:5px 8px;border-bottom:2px solid var(--line)}
+table.kv td{padding:5px 8px;border-bottom:1px solid var(--line)}
+table.kv tr.cur td{background:var(--comp-bg)}
+.scroll{overflow-x:auto}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">&larr; Back to index</a>
+  <h1>Sparse formats and SpMV: CSR, ELL, COO as real bytes</h1>
+  <p><b>SpMV</b> means sparse matrix times dense vector, <code>y = A x</code>. Most of A is zero, so we only store the nonzeros. How we store them decides which bytes each thread touches and how well the memory system is used. Edit the matrix below and watch real byte addresses, 32-byte sectors and warp lanes change.</p>
+  <div class="def"><b>Warp</b> = 32 threads running together (each one a <b>lane</b>). <b>Sector</b> = the 32-byte unit the memory system moves; touching one byte costs the whole sector. <b>Coalesced</b> = lanes read neighbouring addresses so few sectors are needed. <b>CSR/ELL/COO</b> = three ways to lay nonzeros out in memory. Values are FP64 (8 B), indices int32 (4 B).</div>
+</header>
+<main>
+
+<section aria-labelledby="h1a">
+  <h2 id="h1a">1. Matrix editor and the stored byte arrays</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Preset <select id="preset"><option value="readme">README 4x4 example</option><option value="stencil">5-point stencil (short, even rows)</option><option value="skew">One dense row (skewed)</option><option value="power">Power-law rows</option><option value="rand">Random 20%</option><option value="diag">Diagonal only</option></select></label>
+        <label>Size <select id="size"><option selected>4</option><option>8</option><option>12</option><option>16</option><option>24</option><option>32</option></select></label>
+        <button id="clear" type="button">Clear</button>
+      </div>
+      <div class="def"><b>Click cells</b> (or Tab + Enter) to toggle nonzeros. Row r is handled by thread / warp according to the format chosen in section 2.</div>
+      <div id="mat" class="mat" role="grid" aria-label="Sparse matrix editor"></div>
+      <div class="counters" id="mcnt" aria-live="polite"></div>
+      <div class="controls"><label>Format shown <select id="fmt"><option value="csr_scalar">CSR-scalar (thread per row)</option><option value="csr_vector">CSR-vector (warp per row)</option><option value="ell">ELL (column-major, thread per row)</option><option value="coo">COO (thread per nonzero)</option></select></label></div>
+      <div id="arrays"></div>
+      <div class="legend"><span style="--c:#fff">element (8 B value or 4 B index)</span><span style="--c:#d5d9e2">padding slot</span><span style="--c:#c9b6ff">sector touched by this step</span></div>
+    </div>
+    <div class="side">
+      <h3>How it works</h3>
+      <p><b>CSR</b> stores three arrays: <code>val</code> (all nonzeros, row after row), <code>col</code> (each one's column) and <code>rowptr</code> (where each row starts). Row i is <code>val[rowptr[i] .. rowptr[i+1]-1]</code>. Cost: 12 B per nonzero + 4 B per row.</p>
+      <p><b>COO</b> stores <code>row</code>, <code>col</code>, <code>val</code> for every nonzero: 16 B each, but every nonzero is self-describing.</p>
+      <p><b>ELL</b> pads every row to the longest row length K and stores slot j of row r at index <code>j*n + r</code> (column-major). Padding slots (hatched) hold nothing useful but still take space.</p>
+      <p>Arrays below are drawn as 32-byte sectors (a bordered box). Every 4th sector starts a new 128 B cache line (small gap). Addresses use illustrative 128 B-aligned base addresses.</p>
+      <div class="notice"><b>What to notice:</b> pick the <i>skewed</i> preset. ELL's hatched padding explodes because one dense row sets K for everybody.</div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h2a">
+  <h2 id="h2a">2. Which lane reads which address (step through a warp)</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="controls">
+        <label>Warp / row <input id="warp" type="number" min="0" value="0" style="width:60px"></label>
+        <label>Step <input id="step" type="range" min="0" max="0" value="0"><output id="stepout">0</output></label>
+        <button id="prev" type="button">Prev</button><button id="next" type="button">Next</button><button id="play" class="primary" type="button">Play</button>
+      </div>
+      <div class="addr" id="stepinfo" aria-live="polite"></div>
+      <div id="lanes" class="lanes"></div>
+      <div class="counters" id="scnt" aria-live="polite"></div>
+    </div>
+    <div class="side">
+      <h3 id="stitle">Step</h3>
+      <p id="sbody"></p>
+      <p>The memory system serves <b>sectors</b>, not bytes. This step's cost is the number of distinct 32 B sectors its active lanes touch. Perfect case for 8 B values: 32 lanes x 8 B = 256 B = 8 sectors. Perfect case for 4 B indices: 128 B = 4 sectors.</p>
+      <p><b>Gather x:</b> every lane also reads <code>x[col]</code> (8 B). That gather depends on the matrix pattern, not on the format, so it is counted separately.</p>
+      <div class="notice"><b>What to notice:</b> CSR-scalar lanes read <code>rowptr[i]+k</code>, which are one row-length apart, so they land in different sectors. ELL lanes read <code>j*n+r</code>, which are adjacent: coalesced.</div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h3a">
+  <h2 id="h3a">3. Format comparison, padding waste, load imbalance</h2>
+  <div class="grid">
+    <div class="vis">
+      <div class="scroll"><table class="kv" id="cmp"></table></div>
+      <h4 style="margin:12px 0 0;font-size:13px">Per-row busy time for the selected format (blue = useful lane-steps, hatched = lanes idle or padding while the warp waits)</h4>
+      <div id="bars" class="bars" role="img" aria-label="Bars showing useful versus idle lane steps per row"></div>
+    </div>
+    <div class="side">
+      <h3>How it works</h3>
+      <p><b>Efficiency</b> = useful bytes (value + index of every real nonzero, plus rowptr) divided by bytes actually moved (sectors x 32 B) for the matrix arrays. Sector waste comes from strided reads; ELL also wastes bytes on padding index reads.</p>
+      <p><b>Lane utilisation</b> = real multiply-adds / lane-slots the warps spend. CSR-scalar runs for as many steps as the longest row in the warp, so short rows idle. CSR-vector gives a whole warp to each row, so rows shorter than 32 idle lanes. ELL runs K steps for everyone.</p>
+      <p>SpMV does 2 flops per 12 B of CSR data (about 0.17 flop/B) so it is always memory-bound: the goal is fewer wasted bytes, and every byte moved efficiently.</p>
+      <div class="notice"><b>What to notice:</b> COO has the best balance (every lane gets one nonzero) but pays 16 B per nonzero and needs a segmented reduction or atomics to combine partial sums.</div>
+      <div class="caveat"><b>Real-hardware caveat:</b> sector size 32 B, warp 32 and the element sizes are real. The kernels here are the textbook versions (Bell and Garland style); the L1/L2 caches can recover some strided reads, and tuned libraries (cuSPARSE, merge-based, SELL-C-sigma) do better. Counts are model counts for one pass without caching, not measurements.</div>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+(function(root){
+'use strict';
+var BASE={rowptr:0x10000,x:0x20000,col:0x30000,val:0x40000,row:0x50000};
+var SECTOR=32, WARP=32;
+var FMTS=['csr_scalar','csr_vector','ell','coo'];
+
+function defaultVal(r,c){return ((r*7+c*3)%9)+1;}
+function makeGrid(n){var g=[];for(var i=0;i<n;i++){g.push(new Array(n).fill(0));}return g;}
+function prng(seed){var s=seed>>>0;return function(){s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
+function preset(name,n){
+  var g=makeGrid(n),r,c,rnd=prng(7);
+  if(name==='readme'){n=4;g=[[4,0,1,0],[0,3,0,0],[2,0,5,6],[0,0,0,7]];return g;}
+  if(name==='diag'){for(r=0;r<n;r++)g[r][r]=defaultVal(r,r);}
+  else if(name==='stencil'){for(r=0;r<n;r++){g[r][r]=4;if(r>0)g[r][r-1]=1;if(r<n-1)g[r][r+1]=1;if(r>=4)g[r][r-4]=2;if(r+4<n)g[r][r+4]=2;}}
+  else if(name==='skew'){for(r=0;r<n;r++){g[r][r]=defaultVal(r,r);if(r<n-1&&r%2===0)g[r][r+1]=defaultVal(r,r+1);}for(c=0;c<n;c++)g[Math.min(3,n-1)][c]=defaultVal(3,c);}
+  else if(name==='power'){for(r=0;r<n;r++){var len=Math.max(1,Math.min(n,Math.floor(n/(1+r*0.6))));for(c=0;c<len;c++){g[r][Math.floor(rnd()*n)]=defaultVal(r,c);}g[r][r]=g[r][r]||1;}}
+  else if(name==='rand'){for(r=0;r<n;r++)for(c=0;c<n;c++)if(rnd()<0.2)g[r][c]=defaultVal(r,c);}
+  return g;
+}
+function resize(g,n){var o=makeGrid(n);for(var r=0;r<Math.min(n,g.length);r++)for(var c=0;c<Math.min(n,g.length);c++)o[r][c]=g[r][c];return o;}
+
+// Build all three storage layouts (arrays of element records) from a dense grid.
+function build(g){
+  var n=g.length,rowLen=[],nnz=0,r,c;
+  var csr={val:[],col:[],rowptr:[0]},coo={row:[],col:[],val:[]};
+  for(r=0;r<n;r++){var l=0;for(c=0;c<n;c++){if(g[r][c]){csr.val.push(g[r][c]);csr.col.push(c);coo.row.push(r);coo.col.push(c);coo.val.push(g[r][c]);l++;nnz++;}}rowLen.push(l);csr.rowptr.push(nnz);}
+  var K=0;for(r=0;r<n;r++)K=Math.max(K,rowLen[r]);
+  var ell={K:K,col:new Array(K*n).fill(-1),val:new Array(K*n).fill(0)};
+  for(r=0;r<n;r++){for(var j=0;j<rowLen[r];j++){ell.col[j*n+r]=csr.col[csr.rowptr[r]+j];ell.val[j*n+r]=csr.val[csr.rowptr[r]+j];}}
+  var sx=0;
+  return {n:n,nnz:nnz,rowLen:rowLen,K:K,csr:csr,coo:coo,ell:ell,
+    stored:{csr:12*nnz+4*(n+1),coo:16*nnz,ell:12*K*n}};
+}
+function spmv(m,x){var y=[],r,k;for(r=0;r<m.n;r++){var s=0;for(k=m.csr.rowptr[r];k<m.csr.rowptr[r+1];k++)s+=m.csr.val[k]*x[m.csr.col[k]];y.push(s);}return y;}
+
+function acc(name,idx,bytes){return {a:name,addr:BASE[name]+idx*bytes,bytes:bytes,idx:idx};}
+// Trace of one warp: returns {steps:[{lanes:[null|{reads:[acc...]}]}], laneSlots, useful}
+function trace(fmt,m,warp){
+  var n=m.n,steps=[],lane,k;
+  function mk(){var a=[];for(var i=0;i<WARP;i++)a.push(null);return a;}
+  if(fmt==='csr_scalar'){
+    var r0=warp*WARP,rows=Math.max(0,Math.min(WARP,n-r0)),maxL=0;
+    for(lane=0;lane<rows;lane++)maxL=Math.max(maxL,m.rowLen[r0+lane]);
+    var s0=mk();
+    for(lane=0;lane<rows;lane++)s0[lane]={reads:[acc('rowptr',r0+lane,4),acc('rowptr',r0+lane+1,4)],real:false};
+    if(rows)steps.push({title:'Load rowptr[i], rowptr[i+1]',lanes:s0});
+    for(k=0;k<maxL;k++){var L=mk();
+      for(lane=0;lane<rows;lane++){var rr=r0+lane;if(k<m.rowLen[rr]){var p=m.csr.rowptr[rr]+k;L[lane]={reads:[acc('val',p,8),acc('col',p,4),acc('x',m.csr.col[p],8)],real:true};}}
+      steps.push({title:'Inner loop k='+k+': val[rowptr[i]+k], col[...], x[col]',lanes:L});}
+    return {steps:steps,slots:rows*maxL,real:sumReal(steps)};
+  }
+  if(fmt==='csr_vector'){
+    var r=warp;if(r>=n)return {steps:[],slots:0,real:0};
+    var len=m.rowLen[r],iters=Math.max(1,Math.ceil(len/WARP)),s1=mk();
+    for(lane=0;lane<WARP;lane++)s1[lane]={reads:[acc('rowptr',r,4),acc('rowptr',r+1,4)],real:false};
+    steps.push({title:'All lanes load rowptr[row], rowptr[row+1] (same address: broadcast)',lanes:s1});
+    for(var j=0;j<iters;j++){var L2=mk();
+      for(lane=0;lane<WARP;lane++){var q=j*WARP+lane;if(q<len){var p2=m.csr.rowptr[r]+q;L2[lane]={reads:[acc('val',p2,8),acc('col',p2,4),acc('x',m.csr.col[p2],8)],real:true};}}
+      steps.push({title:'Lane l reads element rowptr[row]+l+32*'+j,lanes:L2});}
+    return {steps:steps,slots:iters*WARP,real:len};
+  }
+  if(fmt==='ell'){
+    var r1=warp*WARP,rows1=Math.max(0,Math.min(WARP,n-r1));
+    for(var jj=0;jj<m.K;jj++){var L3=mk();
+      for(lane=0;lane<rows1;lane++){var idx=jj*n+r1+lane,c=m.ell.col[idx];
+        var rd=[acc('col',idx,4)];if(c>=0){rd.push(acc('val',idx,8));rd.push(acc('x',c,8));}
+        L3[lane]={reads:rd,real:c>=0};}
+      steps.push({title:'Slot j='+jj+': col[j*n+row] (val and x skipped if col=-1)',lanes:L3});}
+    return {steps:steps,slots:rows1*m.K,real:sumReal(steps)};
+  }
+  // coo
+  var t0=warp*WARP,L4=mk(),any=false;
+  for(lane=0;lane<WARP;lane++){var t=t0+lane;if(t<m.nnz){any=true;L4[lane]={reads:[acc('row',t,4),acc('col',t,4),acc('val',t,8),acc('x',m.coo.col[t],8)],real:true};}}
+  if(any)steps.push({title:'Lane l handles nonzero 32*warp+l: row[t], col[t], val[t], x[col]',lanes:L4});
+  return {steps:steps,slots:any?WARP:0,real:sumReal(steps)};
+}
+function sumReal(steps){var c=0;steps.forEach(function(s){s.lanes.forEach(function(l){if(l&&l.real)c++;});});return c;}
+function warpCount(fmt,m){
+  if(fmt==='csr_vector')return m.n;
+  if(fmt==='coo')return Math.max(1,Math.ceil(m.nnz/WARP));
+  return Math.max(1,Math.ceil(m.n/WARP));
+}
+// distinct sectors per array for one step
+function stepSectors(step){
+  var map={};step.lanes.forEach(function(l,i){if(!l)return;l.reads.forEach(function(a){
+    var key=a.a+':'+Math.floor(a.addr/SECTOR);(map[key]=map[key]||{a:a.a,sector:Math.floor(a.addr/SECTOR),lanes:[]}).lanes.push(i);});});
+  return map;
+}
+function stepStats(step){
+  var map=stepSectors(step),mat=0,xs=0;
+  Object.keys(map).forEach(function(k){if(map[k].a==='x')xs++;else mat++;});
+  var act=0;step.lanes.forEach(function(l){if(l)act++;});
+  return {matSectors:mat,xSectors:xs,active:act,matBytes:mat*SECTOR,xBytes:xs*SECTOR};
+}
+function totals(fmt,m){
+  var W=warpCount(fmt,m),t={matSectors:0,xSectors:0,slots:0,real:0,steps:0,maxSteps:0},w;
+  for(w=0;w<W;w++){var tr=trace(fmt,m,w);tr.steps.forEach(function(s){var st=stepStats(s);t.matSectors+=st.matSectors;t.xSectors+=st.xSectors;});
+    t.slots+=tr.slots;t.real+=tr.real;t.steps+=tr.steps.length;t.maxSteps=Math.max(t.maxSteps,tr.steps.length);}
+  var useful=(fmt==='coo'?16:12)*m.nnz+(fmt==='csr_scalar'||fmt==='csr_vector'?4*(m.n+1):0);
+  var moved=t.matSectors*SECTOR;
+  return {fmt:fmt,warps:W,matBytes:moved,xBytes:t.xSectors*SECTOR,usefulBytes:useful,
+    efficiency:moved?Math.min(1,useful/moved):1,
+    laneUtil:t.slots?t.real/t.slots:1,
+    stored:fmt==='ell'?m.stored.ell:fmt==='coo'?m.stored.coo:m.stored.csr,
+    padSlots:fmt==='ell'?m.K*m.n-m.nnz:0,
+    padBytes:fmt==='ell'?(m.K*m.n-m.nnz)*12:0,
+    criticalSteps:t.maxSteps};
+}
+// per-row useful vs total lane-steps
+function imbalance(fmt,m){
+  var out=[],r,maxL=0;m.rowLen.forEach(function(l){maxL=Math.max(maxL,l);});
+  for(r=0;r<m.n;r++){var l=m.rowLen[r];
+    if(fmt==='csr_scalar'){var s=Math.floor(r/WARP)*WARP,mx=0;for(var q=s;q<Math.min(m.n,s+WARP);q++)mx=Math.max(mx,m.rowLen[q]);out.push({used:l,total:mx});}
+    else if(fmt==='ell')out.push({used:l,total:m.K});
+    else if(fmt==='csr_vector')out.push({used:l,total:WARP*Math.max(1,Math.ceil(l/WARP))});
+    else out.push({used:l,total:l});}
+  return out;
+}
+function elemList(fmt,m){
+  // arrays to draw: [{name,key,bytes,items:[{t,pad}]}]
+  var a=[];
+  function mkitems(arr,pad){return arr.map(function(v,i){return {t:String(v),pad:pad?pad(i):false};});}
+  if(fmt==='coo'){
+    a.push({key:'row',name:'row[] int32',bytes:4,items:mkitems(m.coo.row)});
+    a.push({key:'col',name:'col[] int32',bytes:4,items:mkitems(m.coo.col)});
+    a.push({key:'val',name:'val[] FP64',bytes:8,items:mkitems(m.coo.val)});
+  }else if(fmt==='ell'){
+    a.push({key:'col',name:'col[] int32 (K='+m.K+' x n='+m.n+', col-major, -1=pad)',bytes:4,items:mkitems(m.ell.col,function(i){return m.ell.col[i]<0;})});
+    a.push({key:'val',name:'val[] FP64',bytes:8,items:mkitems(m.ell.val,function(i){return m.ell.col[i]<0;})});
+  }else{
+    a.push({key:'rowptr',name:'rowptr[] int32 (n+1)',bytes:4,items:mkitems(m.csr.rowptr)});
+    a.push({key:'col',name:'col[] int32',bytes:4,items:mkitems(m.csr.col)});
+    a.push({key:'val',name:'val[] FP64',bytes:8,items:mkitems(m.csr.val)});
+  }
+  return a;
+}
+function hex(a){return '0x'+a.toString(16).toUpperCase();}
+root.__calc={BASE:BASE,preset:preset,resize:resize,build:build,spmv:spmv,trace:trace,stepStats:stepStats,stepSectors:stepSectors,totals:totals,imbalance:imbalance,warpCount:warpCount,elemList:elemList,makeGrid:makeGrid,hex:hex};
+
+// ---------------- DOM ----------------
+if(typeof document==='undefined')return;
+var $=function(id){return document.getElementById(id);};
+var grid=preset('readme',4),m,timer=null,CAP=256;
+function hue(i){return 'hsl('+((i*67)%360)+',65%,45%)';}
+function hueBg(i){return 'hsl('+((i*67)%360)+',70%,88%)';}
+
+function drawMatrix(){
+  var n=grid.length,el=$('mat');el.innerHTML='';
+  el.style.gridTemplateColumns='repeat('+n+',20px)';
+  var hot=(parseInt($('warp').value,10)||0),fmt=$('fmt').value;
+  for(var r=0;r<n;r++)for(var c=0;c<n;c++){(function(r,c){
+    var b=document.createElement('button');b.type='button';b.className='mc'+(grid[r][c]?' nz':'');
+    if(grid[r][c]&&fmt==='csr_vector'&&r===hot)b.className+=' hot';
+    if(grid[r][c]&&fmt!=='csr_vector'&&fmt!=='coo'&&Math.floor(r/WARP)===hot)b.className+=' hot';
+    b.textContent=grid[r][c]||'';b.setAttribute('aria-label','row '+r+' col '+c+(grid[r][c]?' value '+grid[r][c]:' empty'));
+    b.onclick=function(){grid[r][c]=grid[r][c]?0:defaultVal(r,c);refresh();};el.appendChild(b);})(r,c);}
+}
+function cnt(k,v,cls){return '<div class="cnt '+(cls||'')+'"><div class="v">'+v+'</div><div class="k">'+k+'</div></div>';}
+function pct(x){return (x*100).toFixed(0)+'%';}
+function drawArrays(sel){
+  var fmt=$('fmt').value,list=elemList(fmt,m),host=$('arrays');host.innerHTML='';
+  var touched={};
+  if(sel){var sm=stepSectors(sel.step),ci=0;Object.keys(sm).forEach(function(k){sm[k].color=ci++;touched[k]=sm[k];});
+    var hitEl={};sel.step.lanes.forEach(function(l){if(l)l.reads.forEach(function(a){hitEl[a.a+':'+a.idx]=true;});});}
+  list.forEach(function(arr){
+    var per=SECTOR/arr.bytes,d=document.createElement('div');d.className='arr';
+    var cap=Math.min(arr.items.length,CAP);
+    d.innerHTML='<div class="nm">'+arr.name+' - base '+hex(BASE[arr.key])+', '+arr.items.length+' elements = '+arr.items.length*arr.bytes+' B'+(arr.items.length>cap?' (first '+cap+' drawn)':'')+'</div>';
+    var s=document.createElement('div');s.className='sects';
+    for(var i=0;i<cap;i+=per){
+      var sec=document.createElement('div'),sidx=Math.floor((BASE[arr.key]+i*arr.bytes)/SECTOR);
+      sec.className='sec'+(sidx%4===0?' l0':'');
+      var key=arr.key+':'+sidx;
+      if(touched[key]){sec.className+=' touch';sec.style.setProperty('--c',hue(touched[key].color));sec.style.setProperty('--c2',hueBg(touched[key].color));}
+      var els=document.createElement('div');els.className='els';
+      for(var j=i;j<Math.min(i+per,cap);j++){var e=document.createElement('span');e.className='el'+(arr.bytes===4?' b4':'')+(arr.items[j].pad?' pad':'');
+        e.textContent=arr.items[j].t;if(touched[key]&&hitEl&&hitEl[arr.key+':'+j]){e.className+=' hit';e.style.setProperty('--c2',hueBg(touched[key].color));}
+        els.appendChild(e);}
+      var sm2=document.createElement('small');sm2.textContent=hex(sidx*SECTOR);
+      sec.appendChild(sm2);sec.appendChild(els);s.appendChild(sec);}
+    d.appendChild(s);host.appendChild(d);});
+}
+function drawStep(){
+  var fmt=$('fmt').value,W=warpCount(fmt,m),w=Math.min(W-1,Math.max(0,parseInt($('warp').value,10)||0));
+  $('warp').max=W-1;$('warp').value=w;
+  var tr=trace(fmt,m,w),S=tr.steps.length;$('step').max=Math.max(0,S-1);
+  var si=Math.min(parseInt($('step').value,10)||0,Math.max(0,S-1));$('step').value=si;$('stepout').textContent=si+'/'+Math.max(0,S-1);
+  var host=$('lanes');host.innerHTML='';
+  if(!S){$('stepinfo').textContent='This warp has no work.';$('scnt').innerHTML='';drawArrays(null);return;}
+  var step=tr.steps[si],st=stepStats(step),sm=stepSectors(step);
+  var cum=0,cumX=0;for(var q=0;q<=si;q++){var z=stepStats(tr.steps[q]);cum+=z.matBytes;cumX+=z.xBytes;}
+  $('stitle').textContent='Step '+si+': '+step.title;
+  var ideal=Math.ceil(st.active*8/SECTOR);
+  $('sbody').textContent=st.active+' of 32 lanes active. Matrix-array sectors touched: '+st.matSectors+' ('+st.matBytes+' B moved). '+(st.matSectors>0&&st.active>0?'Lanes active x element size would fit in about '+ideal+' sectors if perfectly packed (8 B elements).':'');
+  $('stepinfo').textContent=fmt+' | warp/row '+w+' | step '+si+' | sector id = floor(address / 32)';
+  var keyIdx={},ci=0;Object.keys(sm).forEach(function(k){keyIdx[k]=ci++;});
+  step.lanes.forEach(function(l,i){var d=document.createElement('div');
+    if(!l){d.className='lane idle';d.textContent='L'+i+' idle';}
+    else{d.className='lane';var a=l.reads.filter(function(x){return x.a==='val'||x.a==='rowptr'||x.a==='row';})[0]||l.reads[0];
+      var k=a.a+':'+Math.floor(a.addr/SECTOR);d.style.borderColor=hue(keyIdx[k]);d.style.background=hueBg(keyIdx[k]);
+      d.textContent='L'+i+' '+a.a+'['+a.idx+'] '+hex(a.addr);d.title=l.reads.map(function(x){return x.a+'['+x.idx+'] '+hex(x.addr)+' ('+x.bytes+' B)';}).join('; ');}
+    host.appendChild(d);});
+  $('scnt').innerHTML=cnt('sectors this step',st.matSectors,st.matSectors>8?'bad':'ok')+cnt('bytes moved this step',st.matBytes)+cnt('cumulative matrix bytes (this warp)',cum)+cnt('x gather sectors (cum.)',cumX);
+  drawArrays({step:step});drawMatrix();
+}
+function drawCompare(){
+  var cur=$('fmt').value,html='<tr><th>Format</th><th>Stored B</th><th>Matrix B moved</th><th>Useful</th><th>Efficiency</th><th>Lane util.</th><th>Pad slots / B</th><th>Critical steps</th><th>x gather B</th></tr>';
+  var names={csr_scalar:'CSR-scalar',csr_vector:'CSR-vector',ell:'ELL',coo:'COO'};
+  FMTS.forEach(function(f){var t=totals(f,m);
+    html+='<tr'+(f===cur?' class="cur"':'')+'><td>'+names[f]+'</td><td>'+t.stored+'</td><td>'+t.matBytes+'</td><td>'+t.usefulBytes+'</td><td>'+pct(t.efficiency)+'</td><td>'+pct(t.laneUtil)+'</td><td>'+(f==='ell'?t.padSlots+' / '+t.padBytes:'-')+'</td><td>'+t.criticalSteps+'</td><td>'+t.xBytes+'</td></tr>';});
+  $('cmp').innerHTML=html;
+  var im=imbalance(cur,m),mx=1;im.forEach(function(b){mx=Math.max(mx,b.total);});
+  var h='';im.forEach(function(b,r){h+='<div class="bar"><span class="lb">row '+r+'</span><span class="tr"><span class="u" style="width:'+(b.used/mx*100)+'%"></span><span class="w" style="width:'+((b.total-b.used)/mx*100)+'%"></span></span><span>'+b.used+'/'+b.total+'</span></div>';});
+  $('bars').innerHTML=h;
+  var t0=totals('csr_scalar',m),te=totals('ell',m);
+  $('mcnt').innerHTML=cnt('rows n',m.n)+cnt('nonzeros',m.nnz)+cnt('max row length K',m.K,m.K>4*Math.max(1,m.nnz/m.n)?'bad':'')+cnt('ELL padding',m.n*m.K?pct((m.n*m.K-m.nnz)/(m.n*m.K)):'0%',te.padSlots>m.nnz?'bad':'ok');
+}
+function refresh(){m=build(grid);drawMatrix();drawStep();drawCompare();}
+$('preset').onchange=function(){var n=parseInt($('size').value,10);grid=preset($('preset').value,n);if($('preset').value==='readme')$('size').value='4';$('warp').value=0;$('step').value=0;refresh();};
+$('size').onchange=function(){grid=resize(grid,parseInt($('size').value,10));$('warp').value=0;$('step').value=0;refresh();};
+$('clear').onclick=function(){grid=makeGrid(grid.length);refresh();};
+$('fmt').onchange=function(){$('warp').value=0;$('step').value=0;refresh();};
+$('warp').oninput=function(){$('step').value=0;drawStep();};
+$('step').oninput=drawStep;
+$('prev').onclick=function(){$('step').value=Math.max(0,+$('step').value-1);drawStep();};
+$('next').onclick=function(){$('step').value=Math.min(+$('step').max,+$('step').value+1);drawStep();};
+$('play').onclick=function(){
+  if(timer){clearInterval(timer);timer=null;$('play').textContent='Play';return;}
+  $('play').textContent='Pause';
+  timer=setInterval(function(){var s=$('step');if(+s.value>=+s.max){s.value=0;}else s.value=+s.value+1;drawStep();},900);};
+refresh();
+})(typeof window!=='undefined'?window:globalThis);
+</script>
+</body>
+</html>

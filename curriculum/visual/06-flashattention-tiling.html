@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlashAttention: the memory story</title>
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#1b1f27; --mute:#566074; --line:#e3e6ec;
+  --xfer:#b45309; --xfer-bg:#fff1e3;
+  --comp:#2563eb; --comp-bg:#e8f0ff;
+  --shared:#0f7a43; --shared-bg:#e4f6ec;
+  --src:#7c3aed; --src-bg:#f0e9ff;
+  --bad:#b91c1c; --bad-bg:#fde8e8;
+  --code-bg:#0f172a; --code-ink:#dbe4f3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{padding:14px 24px 6px}
+header a{color:var(--comp);text-decoration:none;font-size:13px}
+header a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #facc15;outline-offset:2px}
+h1{margin:4px 0 0;font-size:22px}
+header p{margin:2px 0 0;color:var(--mute);max-width:900px}
+.wrap{padding:6px 24px 28px;display:flex;flex-direction:column;gap:16px}
+.layout{display:grid;grid-template-columns:minmax(0,7fr) minmax(280px,4fr);gap:16px}
+@media(max-width:980px){.layout{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.panel h2{margin:0;padding:10px 14px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line)}
+.pad{padding:12px 14px}
+.controls{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.controls label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+button,select{font:inherit;border:1px solid #b8bfcc;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+input[type=range]{min-width:110px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mute);padding:8px 14px;border-bottom:1px solid var(--line)}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px;border:1px solid #0003}
+.counters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;padding:12px 14px}
+.ctr{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fbfbfd}
+.ctr small{display:block;color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.ctr b{font:700 19px ui-monospace,Menlo,monospace}
+.ctr.bad b{color:var(--bad)} .ctr.good b{color:var(--shared)}
+.bars{padding:4px 14px 12px}
+.bar{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:12px}
+.bar span.n{width:110px;color:var(--mute)}
+.bar .track{flex:1;background:#eceef3;border-radius:6px;height:20px;position:relative;overflow:hidden}
+.bar .fill{height:100%;border-radius:6px;min-width:2px;transition:width .3s}
+.bar .v{width:130px;font:12px ui-monospace,Menlo,monospace;text-align:right}
+.explain{padding:14px 16px}
+.explain h3{margin:0 0 4px;font-size:17px}
+.explain p{margin:6px 0;color:#2f3645}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;margin-right:6px}
+.tag.x{background:var(--xfer-bg);color:var(--xfer)} .tag.c{background:var(--comp-bg);color:var(--comp)} .tag.m{background:var(--shared-bg);color:var(--shared)}
+.note{border-left:4px solid var(--shared);background:var(--shared-bg);padding:10px 14px;border-radius:0 10px 10px 0;margin:0}
+.note.warn{border-color:var(--xfer);background:var(--xfer-bg)}
+.note b.t{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px}
+.note ul{margin:4px 0 0 18px;padding:0}
+dl.gloss{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:13px}
+dl.gloss dt{font-weight:700} dl.gloss dd{margin:0;color:#2f3645}
+/* memory diagram */
+.mem{display:grid;grid-template-columns:1fr 70px 1fr;gap:0;padding:12px 14px;align-items:stretch}
+@media(max-width:900px){.mem{grid-template-columns:1fr}}
+.zone{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:#fbfbfd}
+.zone.hbm{border-color:#cbd2de}.zone.sram{border-color:#b5e0c8;background:#f3fbf6}
+.zone>b{display:block;font-size:12px;color:var(--mute)}
+.zone>small{display:block;color:var(--mute);font-size:11px;margin-bottom:6px}
+.pipe{display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;color:var(--mute);text-align:center;padding:4px}
+.pipe i{display:block;width:100%;height:18px;border-radius:9px;background:#eceef3;position:relative;overflow:hidden;margin:4px 0}
+.pipe.on i{background:var(--xfer-bg)}
+.pipe.on i::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,var(--xfer) 0 8px,transparent 8px 20px);opacity:.8;animation:fl .7s linear infinite}
+@keyframes fl{to{background-position:20px 0}}
+@media(prefers-reduced-motion:reduce){.pipe.on i::before{animation:none}}
+table.rows{border-collapse:collapse;width:100%;font:11.5px ui-monospace,Menlo,monospace;margin:4px 0}
+table.rows td{border:1px solid #d5dae3;padding:2px 5px;white-space:nowrap}
+table.rows td.a{color:var(--mute);width:1%}
+table.rows tr.ld td{background:var(--xfer-bg);border-color:var(--xfer);font-weight:700}
+table.rows tr.q td{background:var(--src-bg)}
+.sect{display:inline-flex;gap:1px;vertical-align:middle}
+.sect s{display:inline-block;width:7px;height:10px;background:#d5dae3;text-decoration:none}
+tr.ld .sect s{background:var(--xfer)} tr.q .sect s{background:var(--src)}
+.grid{display:grid;gap:2px;margin:6px 0}
+.g{height:20px;border:1px solid #cfd5e0;border-radius:3px;background:#f3f4f7;font:10px ui-monospace,Menlo,monospace;display:flex;align-items:center;justify-content:center;color:#7a8396}
+.g.done{background:var(--shared-bg);border-color:var(--shared);color:var(--shared)}
+.g.cur{background:var(--comp-bg);border-color:var(--comp);color:var(--comp);font-weight:700}
+.g.other{opacity:.45}
+.regs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}
+.reg{border:1.5px solid var(--comp);background:var(--comp-bg);border-radius:8px;padding:4px 6px;font:12px ui-monospace,Menlo,monospace;text-align:center}
+.reg small{display:block;color:var(--mute);font-size:10px}
+.reg b{font-size:14px}.reg.flash{background:#fff3b0;border-color:#a16207}
+.crossed{position:relative}
+.crossed::after{content:"never written to HBM";position:absolute;inset:auto 6px 6px auto;background:var(--bad);color:#fff;font-size:11px;padding:1px 8px;border-radius:999px}
+.eq{font:12.5px/1.6 ui-monospace,Menlo,monospace;background:var(--code-bg);color:var(--code-ink);padding:8px 12px;border-radius:8px;margin:6px 0;overflow:auto}
+</style>
+</head>
+<body>
+<header>
+<a href="index.html">&larr; Back to index</a>
+<h1>FlashAttention: the memory story</h1>
+<p>Attention is slow because of bytes, not arithmetic. See where Q, K, V live, how tiles move into on-chip SRAM, and why the N&times;N score matrix never touches HBM.</p>
+</header>
+<div class="wrap">
+
+<div class="panel"><h2>Words you need (plain sentences)</h2><div class="pad">
+<dl class="gloss">
+<dt>HBM</dt><dd>The GPU's big off-chip memory (tens of GB). Slow-ish: every trip costs time. Also called global memory.</dd>
+<dt>SRAM</dt><dd>Tiny, fast on-chip memory inside each SM (shared memory up to about 164 KB on A100 and 227 KB usable on H100, plus a 256 KB register file per SM).</dd>
+<dt>Sector</dt><dd>HBM/L2 hand data to the SM in 32-byte pieces. A 128-element fp16 row (256 B) is 8 sectors.</dd>
+<dt>Q, K, V</dt><dd>Three N&times;d matrices: N tokens, d numbers per token (head dimension, commonly 64-128). Row i of Q asks; rows of K answer "how relevant"; rows of V carry the content.</dd>
+<dt>S, P</dt><dd>S = Q&middot;K<sup>T</sup> is an N&times;N grid of scores. P = softmax(S) turns each row into weights that sum to 1. Output O = P&middot;V.</dd>
+<dt>Online softmax</dt><dd>Softmax needs the row max and row sum. Keep a running max <b>m</b> and running sum <b>l</b> and fix them up tile by tile, so you never need the whole row at once.</dd>
+</dl></div></div>
+
+<!-- ============ CALCULATOR ============ -->
+<div class="panel" id="calcPanel"><h2>1. HBM traffic calculator: naive vs flash (per head, forward)</h2>
+<div class="controls">
+<label>N (tokens) <select id="selN"></select></label>
+<label>d (head dim) <select id="selD"><option>64</option><option selected>128</option></select></label>
+<label>SRAM per block <input id="rngM" type="range" min="16" max="228" step="4" value="96" aria-label="SRAM KB"><b id="lblM">96 KB</b></label>
+<label>dtype <select id="selB"><option value="2" selected>fp16 (2 B)</option><option value="4">fp32 (4 B)</option></select></label>
+</div>
+<div class="counters" id="calcCtr"></div>
+<div class="bars" id="calcBars"></div>
+<div class="pad"><div class="note warn"><b class="t">How these numbers are computed</b>
+Naive: write S, read S, write P, read P (4&middot;N&sup2; elements) plus read Q,K,V and write O (4&middot;N&middot;d). Flash: tile width Bc = SRAM / (4&middot;d&middot;bytes) (holds Q, K, V, O tiles), Bq = min(Bc, d); Q read once, O written once, K and V re-read once per Q block: 2&middot;N&middot;d&middot;(1 + &lceil;N/Bq&rceil;) elements. Matches the module's N=4096 fp16 example (~134 MB naive S/P traffic vs ~4 MB of Q,K,V,O). Real kernels also use fp32 accumulators, double buffering and causal skipping, so treat these as first-order estimates. With a small SRAM budget Bq is small, so K/V are re-read many times and flash traffic can approach naive; the gain grows with bigger tiles.</div></div>
+</div>
+
+<!-- ============ ANIMATION ============ -->
+<div class="layout">
+<div class="panel"><h2>2. One query row streams over K/V tiles (online softmax)</h2>
+<div class="legend">
+<span><i class="sw" style="background:var(--src-bg)"></i>Q row (held on chip)</span>
+<span><i class="sw" style="background:var(--xfer-bg)"></i>tile being loaded from HBM</span>
+<span><i class="sw" style="background:var(--comp-bg)"></i>registers m, l, o</span>
+<span><i class="sw" style="background:var(--shared-bg)"></i>tile already consumed</span>
+</div>
+<div class="mem">
+ <div class="zone hbm"><b>HBM (off-chip)</b><small>K rows, 128 B each (d=64 fp16 = 4 sectors). Byte addresses shown.</small>
+  <div id="hbmK"></div></div>
+ <div class="pipe" id="pipe"><span id="pipeLbl">idle</span><i></i><span>HBM &rarr; SM<br>32 B sectors</span></div>
+ <div class="zone sram"><b>SM on-chip SRAM + registers</b><small>Only a Bc&times;1 slice of the score row exists here, briefly.</small>
+  <div class="grid" id="sgrid" aria-label="score matrix, 8 by 8"></div>
+  <div class="regs" id="regs"></div>
+  <div class="eq" id="eq"></div>
+ </div>
+</div>
+<div class="counters" id="aCtr"></div>
+<div class="controls">
+<button id="bPrev">&larr; Prev</button><button id="bNext" class="primary">Next tile &rarr;</button>
+<button id="bPlay">Play</button><button id="bReset">Reset</button>
+<label>tile size Bc <select id="selBc"><option>1</option><option selected>2</option><option>4</option><option>8</option></select></label>
+<label>score set <select id="selSet"><option value="0">rising max (rescales)</option><option value="1">max in first tile</option></select></label>
+</div>
+</div>
+<div class="right" style="display:flex;flex-direction:column;gap:16px">
+<div class="panel explain" aria-live="polite"><div id="story"></div></div>
+<div class="note"><b class="t">What to notice</b><ul>
+<li>The 8&times;8 grid is the N&times;N matrix. Green cells are done and <i>gone</i>: nothing from them was stored. Only m, l, o survive.</li>
+<li>When a new tile raises the max, the registers flash: old l and o are multiplied by exp(m_old &minus; m_new).</li>
+<li>Bytes read from HBM equal K+V once; the HBM write counter for S stays at 0.</li>
+<li>Try Bc=8: one tile, no rescale. Bc=1: most steps, same final answer.</li></ul></div>
+<div class="note warn"><b class="t">Real-hardware caveat</b>
+Sector = 32 B, warp = 32 threads are real. Capacities (SRAM size) and the toy 8-key row here are illustrative; real kernels run many query rows per block with tensor-core MMA for both matmuls, and handle fp32 accumulation, which this page does not draw.</div>
+</div>
+</div>
+
+<div class="panel"><h2>3. Why the N&times;N matrix has no HBM address</h2><div class="pad">
+<p style="margin-top:0">At N=4096, fp16, one head: S alone is 4096&times;4096&times;2 B = <b>33.5 MB</b>, comparable to or larger than L2 on many GPUs (A100 40 MB, H100 50 MB, smaller on consumer cards), so naive attention in practice streams it through HBM several times. Flash computes each Bq&times;Bc piece of S in registers/shared memory, immediately turns it into P&middot;V contributions, and overwrites it with the next tile. The only things written back are the final O rows (and a small per-row logsumexp, N floats, if backward is needed).</p>
+<div id="addrTbl"></div>
+</div></div>
+
+</div>
+<script>
+(function(root){
+'use strict';
+/* ---------- pure calculation functions ---------- */
+function ceilDiv(a,b){return Math.ceil(a/b);}
+function naiveElems(N,d){return 4*N*N+4*N*d;}
+function flashTiles(N,d,bytes,sramBytes){
+  var Bc=Math.max(1,Math.floor(sramBytes/(4*d*bytes)));
+  Bc=Math.min(Bc,N);
+  var Bq=Math.max(1,Math.min(Bc,d,N));
+  return {Bc:Bc,Bq:Bq,Tr:ceilDiv(N,Bq),Tc:ceilDiv(N,Bc)};
+}
+function flashElems(N,d,bytes,sramBytes){
+  var t=flashTiles(N,d,bytes,sramBytes);
+  return 2*N*d+2*N*d*t.Tr;
+}
+function trafficCalc(N,d,bytes,sramBytes){
+  var nv=naiveElems(N,d)*bytes, fl=flashElems(N,d,bytes,sramBytes)*bytes, t=flashTiles(N,d,bytes,sramBytes);
+  return {naiveBytes:nv,flashBytes:fl,ratio:nv/fl,SBytes:N*N*bytes,idealBytes:4*N*d*bytes,Bq:t.Bq,Bc:t.Bc,Tr:t.Tr,
+          flops:4*N*N*d, naiveIntensity:4*N*N*d/nv, flashIntensity:4*N*N*d/fl};
+}
+function fmtBytes(b){var u=['B','KB','MB','GB'],i=0;while(b>=1024&&i<3){b/=1024;i++;}return (b>=100?b.toFixed(0):b.toFixed(1))+' '+u[i];}
+function sectorsOf(addr,bytes){var s=Math.floor(addr/32),e=Math.floor((addr+bytes-1)/32);return e-s+1;}
+function hex(n){return '0x'+n.toString(16).toUpperCase().padStart(8,'0');}
+var SETS=[[1.2,0.4,3.1,-0.5,2.2,4.0,0.1,1.7],[4.0,1.2,0.4,3.1,-0.5,2.2,0.1,1.7]];
+var VALS=[[1,0],[0,1],[2,1],[-1,1],[1,2],[3,-1],[0,2],[1,1]];
+/* online softmax over tiles for a single query row; returns state after every tile */
+function onlineSteps(scores,vals,Bc){
+  var m=-Infinity,l=0,o=vals[0].map(function(){return 0;}),out=[];
+  for(var s=0;s<scores.length;s+=Bc){
+    var tile=scores.slice(s,s+Bc), tm=Math.max.apply(null,tile), mNew=Math.max(m,tm);
+    var scale=(m===-Infinity)?0:Math.exp(m-mNew);
+    var p=tile.map(function(x){return Math.exp(x-mNew);});
+    var lNew=l*scale+p.reduce(function(a,b){return a+b;},0);
+    var oNew=o.map(function(ov,k){var acc=ov*scale;for(var j=0;j<p.length;j++)acc+=p[j]*vals[s+j][k];return acc;});
+    out.push({start:s,end:s+tile.length,tileMax:tm,mOld:m,m:mNew,scale:scale,rescaled:m!==-Infinity&&mNew>m,l:lNew,o:oNew,p:p});
+    m=mNew;l=lNew;o=oNew;
+  }
+  return out;
+}
+function refAttention(scores,vals){
+  var m=Math.max.apply(null,scores),e=scores.map(function(x){return Math.exp(x-m);}),z=e.reduce(function(a,b){return a+b;},0);
+  return vals[0].map(function(_,k){return e.reduce(function(a,w,j){return a+w*vals[j][k];},0)/z;});
+}
+var calc={naiveElems:naiveElems,flashTiles:flashTiles,flashElems:flashElems,trafficCalc:trafficCalc,fmtBytes:fmtBytes,
+  sectorsOf:sectorsOf,onlineSteps:onlineSteps,refAttention:refAttention,SETS:SETS,VALS:VALS,hex:hex};
+root.__calc=calc;
+if(typeof module!=='undefined')module.exports=calc;
+
+/* ---------- DOM code ---------- */
+if(typeof document==='undefined')return;
+var $=function(id){return document.getElementById(id);};
+var Ns=[512,1024,2048,4096,8192,16384,32768];
+$('selN').innerHTML=Ns.map(function(n){return '<option'+(n===4096?' selected':'')+'>'+n+'</option>';}).join('');
+function ctr(label,val,cls){return '<div class="ctr '+(cls||'')+'"><small>'+label+'</small><b>'+val+'</b></div>';}
+function renderCalc(){
+  var N=+$('selN').value,d=+$('selD').value,b=+$('selB').value,M=+$('rngM').value*1024;
+  $('lblM').textContent=$('rngM').value+' KB';
+  var r=trafficCalc(N,d,b,M);
+  $('calcCtr').innerHTML=ctr('Naive HBM bytes',fmtBytes(r.naiveBytes),'bad')+ctr('Flash HBM bytes',fmtBytes(r.flashBytes),'good')+
+   ctr('Naive / Flash',r.ratio.toFixed(1)+'x')+ctr('S matrix size (never stored in flash)',fmtBytes(r.SBytes))+
+   ctr('Tiles Bq x Bc',r.Bq+' x '+r.Bc)+ctr('K/V passes (Q blocks)',r.Tr)+
+   ctr('FLOPs (same both)',(r.flops/1e9).toFixed(1)+' GFLOP')+ctr('FLOP/byte naive vs flash',r.naiveIntensity.toFixed(0)+' vs '+r.flashIntensity.toFixed(0));
+  var mx=Math.max(r.naiveBytes,r.flashBytes);
+  function bar(n,v,c){return '<div class="bar"><span class="n">'+n+'</span><div class="track"><div class="fill" style="width:'+(100*v/mx)+'%;background:'+c+'"></div></div><span class="v">'+fmtBytes(v)+'</span></div>';}
+  $('calcBars').innerHTML=bar('Naive',r.naiveBytes,'#b91c1c')+bar('Flash',r.flashBytes,'#0f7a43')+bar('Ideal (Q,K,V,O once)',r.idealBytes,'#2563eb');
+  var Kb=0x20000000, rowB=d*b, rows='';
+  [0,1,2].forEach(function(i){var a=Kb+i*rowB;rows+='<tr><td class="a">K['+i+']</td><td class="a">'+hex(a)+' - '+hex(a+rowB-1)+'</td><td>'+rowB+' B = '+sectorsOf(a,rowB)+' sectors</td></tr>';});
+  rows+='<tr><td class="a">...</td><td class="a" colspan="2">row i starts at base + i x '+rowB+'</td></tr>';
+  rows+='<tr><td class="a">S[i][j]</td><td class="a" colspan="2" style="color:var(--bad)">flash: no address (exists only in registers, one tile at a time); naive: base + (i x N + j) x '+b+', '+fmtBytes(r.SBytes)+'</td></tr>';
+  $('addrTbl').innerHTML='<table class="rows">'+rows+'</table>';
+}
+['selN','selD','rngM','selB'].forEach(function(id){$(id).addEventListener('input',renderCalc);});
+renderCalc();
+
+/* animation */
+var KBASE=0x10000000,ROW=128,step=-1,steps=[],timer=null,bytesRead=0;
+function setup(){
+  var sc=SETS[+$('selSet').value],Bc=+$('selBc').value;
+  steps=onlineSteps(sc,VALS,Bc);step=-1;stopPlay();render();
+}
+function rowsHtml(cur){
+  var h='<table class="rows">';
+  for(var j=0;j<8;j++){
+    var a=KBASE+j*ROW,c='';
+    if(cur&&j>=cur.start&&j<cur.end)c='ld'; 
+    h+='<tr class="'+c+'"><td class="a">K['+j+']</td><td class="a">'+hex(a)+'</td><td><span class="sect">'+'<s></s>'.repeat(4)+'</span> '+(c?'loading':'')+'</td></tr>';
+  }
+  return h+'</table>';
+}
+function fmt(x){return x===-Infinity?'-inf':x.toFixed(3);}
+function render(){
+  var cur=step>=0?steps[step]:null,sc=SETS[+$('selSet').value];
+  $('hbmK').innerHTML=rowsHtml(cur);
+  var g='';
+  for(var j=0;j<8;j++){var cls='g';
+    if(cur&&j>=cur.start&&j<cur.end)cls+=' cur';else if(cur&&j<cur.start)cls+=' done';
+    g+='<div class="'+cls+'" title="S[0]['+j+']">'+(cur&&j<cur.end?sc[j].toFixed(1):'?')+'</div>';}
+  $('sgrid').style.gridTemplateColumns='repeat(8,1fr)';
+  $('sgrid').innerHTML=g+'<div style="grid-column:1/-1;font-size:11px;color:#566074">Query row 0 only: scores S[0][0..7]. Other 7 query rows of the 8x8 matrix are processed the same way, never stored.</div>';
+  var m=cur?cur.m:-Infinity,l=cur?cur.l:0,o=cur?cur.o:[0,0],fl=cur&&cur.rescaled?' flash':'';
+  $('regs').innerHTML='<div class="reg'+fl+'"><small>m (max)</small><b>'+fmt(m)+'</b></div><div class="reg'+fl+'"><small>l (sum)</small><b>'+l.toFixed(3)+'</b></div><div class="reg'+fl+'"><small>o[0]</small><b>'+o[0].toFixed(3)+'</b></div><div class="reg'+fl+'"><small>o[1]</small><b>'+o[1].toFixed(3)+'</b></div>';
+  if(cur){$('eq').innerHTML='m_new = max('+fmt(cur.mOld)+', '+cur.tileMax.toFixed(1)+') = '+fmt(cur.m)+'<br>scale = exp(m_old-m_new) = '+cur.scale.toFixed(3)+'<br>l = l*scale + sum(p) = '+cur.l.toFixed(3);}
+  else $('eq').textContent='m = -inf, l = 0, o = 0  (start)';
+  var tiles=cur?cur.end/(+$('selBc').value):0;
+  bytesRead=cur?cur.end*ROW*2:0; /* K and V rows */
+  var sect=cur?cur.end*4*2:0;
+  $('aCtr').innerHTML=ctr('HBM bytes read (K+V rows)',bytesRead+' B','good')+ctr('32 B sectors',sect)+ctr('HBM bytes written for S/P','0 B','good')+
+    ctr('Rescales so far',steps.slice(0,step+1).filter(function(s){return s.rescaled;}).length)+ctr('Tile',(step+1)+' / '+steps.length);
+  $('pipeLbl').textContent=cur?'tile '+(step+1):'idle';
+  $('bPrev').disabled=step<0;$('bNext').disabled=step>=steps.length-1;
+  story(cur);
+}
+function story(cur){
+  var h;
+  if(!cur){h='<h3><span class="tag c">start</span>Registers empty</h3><p>Q row 0 (d=64, 128 B = 4 sectors) is already on chip. The three registers start at m = -inf, l = 0, o = 0. Press <b>Next tile</b>.</p>';}
+  else{
+    var last=step===steps.length-1,ref=refAttention(SETS[+$('selSet').value],VALS);
+    h='<h3><span class="tag x">load</span><span class="tag c">compute</span>Tile '+(step+1)+': keys '+cur.start+'-'+(cur.end-1)+'</h3>'+
+    '<p><b>Load.</b> K rows at '+hex(KBASE+cur.start*ROW)+' and V rows move HBM &rarr; SRAM as '+((cur.end-cur.start)*4)+' sectors each for K and V.</p>'+
+    '<p><b>Score.</b> Scores for this tile live only in registers; tile max = '+cur.tileMax.toFixed(1)+'.</p>'+
+    '<p><b>Update.</b> '+(cur.mOld===-Infinity?'First tile: m is set, nothing to rescale.':cur.rescaled?'The max grew from '+fmt(cur.mOld)+' to '+fmt(cur.m)+', so old l and o are scaled by '+cur.scale.toFixed(3)+'.':'The max did not grow, so scale = 1 and the old state is kept.')+' Then this tile\'s exp(s &minus; m) terms are added into l and o.</p>';
+    if(last)h+='<p><span class="tag m">done</span>Final O = o / l = ['+(cur.o[0]/cur.l).toFixed(4)+', '+(cur.o[1]/cur.l).toFixed(4)+']. Direct softmax&middot;V gives ['+ref[0].toFixed(4)+', '+ref[1].toFixed(4)+']. Same answer, exact, and no score was ever written to HBM.</p>';
+  }
+  $('story').innerHTML=h;
+}
+function stopPlay(){if(timer){clearInterval(timer);timer=null;}$('bPlay').textContent='Play';}
+$('bNext').onclick=function(){if(step<steps.length-1){step++;render();}};
+$('bPrev').onclick=function(){if(step>=0){step--;render();}};
+$('bReset').onclick=function(){stopPlay();step=-1;render();};
+$('bPlay').onclick=function(){
+  if(timer){stopPlay();return;}
+  if(step>=steps.length-1)step=-1;
+  $('bPlay').textContent='Pause';
+  var tick=function(){if(step<steps.length-1){step++;render();$('pipe').classList.add('on');setTimeout(function(){$('pipe').classList.remove('on');},500);}else stopPlay();};
+  tick();timer=setInterval(tick,1200);
+};
+$('selBc').addEventListener('change',setup);$('selSet').addEventListener('change',setup);
+setup();
+})(typeof window!=='undefined'?window:globalThis);
+</script>
+</body>
+</html>

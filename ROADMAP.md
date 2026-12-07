@@ -17,6 +17,13 @@ Each step adds exactly ONE new idea to the previous one.
 | 011 | 011-Unified-Memory | `cudaMallocManaged`, implicit migration | **new** |
 | 012 | 012-Warp-Shuffle | warps, `__shfl_down_sync` | **new** |
 | 013 | 013-Blur-2D | 2D tile + halo | **new** |
-| 014 | (next) Bitonic sort | sorting networks | planned |
+| 014 | 014-Matrix-Transpose | coalescing, shared-memory bank conflicts | **new** |
+| 015 | 015-Bitonic-Sort | sorting networks | **new** |
+| 016 | 016-Stream-Compaction | flag → scan → scatter | **new** |
+| 017 | 017-Game-of-Life | 2D stencil, double buffering | **new** |
 
 Every example: CPU reference, GPU result, and a check that they match.
+
+## Next: curriculum/
+
+The zero-to-hero course for kernel optimisation, NVIDIA libraries/GEMM and inference engineering continues in [curriculum/](curriculum/README.md) (modules 20-40).

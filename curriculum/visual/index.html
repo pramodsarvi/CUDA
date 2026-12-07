@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU memory layout - interactive pages</title>
+<style>
+:root{--bg:#0b0f17;--card:#141a26;--ink:#e6eaf2;--mute:#8b96ab;--line:#252d3d;--acc:#facc15;--blue:#60a5fa;--green:#34d399;--orange:#fb923c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{padding:24px 28px 8px}
+h1{margin:0;font-size:24px}
+header p{margin:4px 0 0;color:var(--mute);max-width:70ch}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+.back{display:inline-block;margin-top:10px;font-size:13px}
+.order{margin:16px 28px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.order b{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.strip{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.strip a{background:#1b2333;border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-size:13px;color:var(--ink)}
+.strip a:hover{border-color:var(--acc);text-decoration:none}
+.strip span{color:var(--mute)}
+section{padding:6px 28px 10px}
+h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);margin:18px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
+.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;color:var(--ink)}
+.card:hover{border-color:var(--acc);text-decoration:none}
+.card .n{font:600 12px ui-monospace,Menlo,monospace;color:var(--acc)}
+.card h3{margin:2px 0 4px;font-size:16px}
+.card p{margin:0 0 8px;color:#c3cada;font-size:14px}
+.card small{color:var(--mute);font-size:12px}
+footer{padding:18px 28px 30px;color:var(--mute);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+<h1>GPU memory layout: interactive pages</h1>
+<p>Each page shows how a kernel actually touches memory on a real GPU: bytes, lanes, banks, tiles. Open one, step through it, change the parameters.</p>
+<a class="back" href="../../visual-guide/index.html">&larr; Back to the line-by-line visual guide</a>
+</header>
+
+<div class="order"><b>Suggested order</b>
+<div class="strip">
+<a href="01-coalescing-and-transactions.html">01</a><span>&rarr;</span>
+<a href="02-shared-memory-banks.html">02</a><span>&rarr;</span>
+<a href="14-stencil-and-transpose-layout.html">14</a><span>&rarr;</span>
+<a href="05-reduction-and-scan-on-warps.html">05</a><span>&rarr;</span>
+<a href="03-gemm-data-movement.html">03</a><span>&rarr;</span>
+<a href="04-tensor-core-fragments.html">04</a><span>&rarr;</span>
+<a href="15-cute-layouts-and-swizzle.html">15</a><span>&rarr;</span>
+<a href="08-sort-and-histogram-scatter.html">08</a><span>&rarr;</span>
+<a href="09-sparse-formats-spmv.html">09</a><span>&rarr;</span>
+<a href="10-graph-bfs-on-csr.html">10</a><span>&rarr;</span>
+<a href="11-roofline-and-decode.html">11</a><span>&rarr;</span>
+<a href="06-flashattention-tiling.html">06</a><span>&rarr;</span>
+<a href="07-kv-cache-and-paged-attention.html">07</a><span>&rarr;</span>
+<a href="12-quantization-layouts.html">12</a><span>&rarr;</span>
+<a href="13-multi-gpu-collectives.html">13</a>
+</div></div>
+
+<section><h2>Memory system</h2><div class="grid">
+<a class="card" href="01-coalescing-and-transactions.html"><span class="n">01</span><h3>Coalescing and transactions</h3><p>See which 32 B sectors a warp load touches as you change stride and alignment.</p><small>Modules: <a href="../21-memory-optimisation/">21</a></small></a>
+<a class="card" href="02-shared-memory-banks.html"><span class="n">02</span><h3>Shared memory banks</h3><p>See which of the 32 banks each lane hits, and where conflicts serialize.</p><small>Modules: <a href="../21-memory-optimisation/">21</a></small></a>
+<a class="card" href="14-stencil-and-transpose-layout.html"><span class="n">14</span><h3>Stencil halo and tiled transpose</h3><p>See halo loads into a tile and how padding removes transpose bank conflicts.</p><small>Modules: <a href="../21-memory-optimisation/">21</a>, <a href="../35-parallel-algorithm-design/">35</a></small></a>
+<a class="card" href="15-cute-layouts-and-swizzle.html"><span class="n">15</span><h3>CuTe layouts and swizzle</h3><p>See shape:stride layouts map coordinates to offsets, and a swizzle spread them across banks.</p><small>Modules: <a href="../26-cutlass-and-cute/">26</a>, <a href="../24-tensor-cores/">24</a></small></a>
+</div></section>
+
+<section><h2>Compute &amp; kernels</h2><div class="grid">
+<a class="card" href="03-gemm-data-movement.html"><span class="n">03</span><h3>GEMM data movement</h3><p>See tiles move HBM, L2, shared memory, then registers during a matrix multiply.</p><small>Modules: <a href="../23-gemm-ladder/">23</a>, <a href="../25-cublas-and-cublaslt/">25</a></small></a>
+<a class="card" href="04-tensor-core-fragments.html"><span class="n">04</span><h3>Tensor-core fragments</h3><p>See which lane holds which element of A, B and C in mma.sync m16n8k16.</p><small>Modules: <a href="../24-tensor-cores/">24</a></small></a>
+<a class="card" href="05-reduction-and-scan-on-warps.html"><span class="n">05</span><h3>Reduction and scan on warps</h3><p>See lanes, warps and shared-memory banks through a block reduction and scan.</p><small>Modules: <a href="../22-reduction-scan-ladder/">22</a></small></a>
+<a class="card" href="08-sort-and-histogram-scatter.html"><span class="n">08</span><h3>Radix sort and histogram scatter</h3><p>See one radix pass: histogram, scan, then the scatter into output memory.</p><small>Modules: <a href="../36-sorting-algorithms/">36</a>, <a href="../22-reduction-scan-ladder/">22</a></small></a>
+</div></section>
+
+<section><h2>Algorithms</h2><div class="grid">
+<a class="card" href="09-sparse-formats-spmv.html"><span class="n">09</span><h3>Sparse formats and SpMV</h3><p>See the same matrix stored as CSR, ELL, COO and how SpMV reads each.</p><small>Modules: <a href="../38-sparse-and-dense-linear-algebra/">38</a></small></a>
+<a class="card" href="10-graph-bfs-on-csr.html"><span class="n">10</span><h3>BFS on CSR</h3><p>See frontier expansion walk the row-offset and column arrays in memory.</p><small>Modules: <a href="../37-graph-algorithms/">37</a></small></a>
+</div></section>
+
+<section><h2>Inference &amp; LLM</h2><div class="grid">
+<a class="card" href="06-flashattention-tiling.html"><span class="n">06</span><h3>FlashAttention tiling</h3><p>See why tiling keeps the N&times;N score matrix out of HBM.</p><small>Modules: <a href="../29-attention-and-fused-kernels/">29</a></small></a>
+<a class="card" href="07-kv-cache-and-paged-attention.html"><span class="n">07</span><h3>KV cache and paged attention</h3><p>See bytes per token, paged blocks and prefix sharing in HBM.</p><small>Modules: <a href="../30-llm-inference-fundamentals/">30</a>, <a href="../32-inference-engines-and-serving/">32</a></small></a>
+<a class="card" href="11-roofline-and-decode.html"><span class="n">11</span><h3>Roofline and decode</h3><p>See why batching raises arithmetic intensity during LLM decode.</p><small>Modules: <a href="../20-profiling-and-roofline/">20</a>, <a href="../30-llm-inference-fundamentals/">30</a>, <a href="../40-inference-algorithms/">40</a></small></a>
+<a class="card" href="12-quantization-layouts.html"><span class="n">12</span><h3>Quantization bit layouts</h3><p>See how int8/int4/fp8 values and scales pack into bytes.</p><small>Modules: <a href="../31-quantization/">31</a></small></a>
+</div></section>
+
+<section><h2>Multi-GPU</h2><div class="grid">
+<a class="card" href="13-multi-gpu-collectives.html"><span class="n">13</span><h3>Multi-GPU collectives</h3><p>See ring all-reduce, tree, and tensor-parallel traffic between GPUs.</p><small>Modules: <a href="../33-multi-gpu-and-distributed-inference/">33</a></small></a>
+</div></section>
+
+<footer>Self-contained pages, no network needed. <a href="../README.md">Curriculum README</a> &middot; <a href="../../visual-guide/index.html">Visual guide</a></footer>
+</body>
+</html>
