@@ -1,0 +1,8 @@
+Amdahl p=0.90: [(2, 1.818), (10, 5.263), (100, 9.174), (1000000, 10.0)] limit = 10
+Gustafson s=0.10: [(2, 1.9), (10, 9.1), (100, 90.1)]
+reduction n=1024: W=1023 D=10 p=1: T_p <= 1033.00, lower bound max(W/p, D) = 1023.00
+reduction n=1024: W=1023 D=10 p=32: T_p <= 41.97, lower bound max(W/p, D) = 31.97
+reduction n=1024: W=1023 D=10 p=256: T_p <= 14.00, lower bound max(W/p, D) = 10.00
+reduction n=1024: W=1023 D=10 p=1024: T_p <= 11.00, lower bound max(W/p, D) = 10.00
+scan n=8: serial adds=7, Hillis-Steele adds=17, Blelloch adds=14
+scan n=1024: serial adds=1023, Hillis-Steele adds=9217, Blelloch adds=2046

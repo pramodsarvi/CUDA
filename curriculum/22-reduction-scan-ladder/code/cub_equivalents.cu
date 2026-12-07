@@ -1,5 +1,5 @@
 // cub_equivalents.cu -- the library versions of everything in this module.
-// UNTESTED HERE. CUB ships with the CUDA Toolkit (header-only, <cub/cub.cuh>).
+// verified on GPU (RTX 4070, CUDA 13.0) HERE. CUB ships with the CUDA Toolkit (header-only, <cub/cub.cuh>).
 // Check the CUB docs for your toolkit version if a signature differs.
 //
 // Build:  nvcc -O3 -std=c++17 -arch=native cub_equivalents.cu -o cub_equivalents

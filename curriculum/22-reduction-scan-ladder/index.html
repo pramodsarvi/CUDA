@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Reduction, Scan &amp; Softmax Ladder - CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.ladder .box b{display:block;font:600 12px var(--mono);color:var(--accent)}
+.ladder .box span{font-size:12.5px;color:#c3cdd9}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:12px}
+.flow .box{flex:1 1 150px;font-size:13px}
+.flow .arr{align-self:center;color:var(--mute);font:12px var(--mono);text-align:center;min-width:60px}
+.cellgrid{display:grid;gap:2px;margin:10px 0}
+.cell{background:#222b38;border-radius:3px;font:10px var(--mono);color:#9fb0c3;display:flex;align-items:center;justify-content:center;min-height:20px;transition:background .25s}
+.cell.r{background:var(--hbm-bg);outline:1px solid var(--hbm);color:var(--ink)}
+.cell.s{background:var(--smem-bg);outline:1px solid var(--smem);color:var(--ink)}
+.cell.g{background:var(--reg-bg);outline:1px solid var(--reg);color:var(--ink)}
+.cell.w{background:var(--accent-bg);outline:1px solid var(--accent);color:var(--ink)}
+.cell.x{background:var(--bad-bg);outline:1px solid var(--bad);color:var(--ink)}
+svg{max-width:100%;height:auto;display:block}
+.small{font-size:12.5px;color:var(--mute)}
+footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../21-memory-optimisation/index.html">&larr; 21 Memory optimisation</a>
+<a class="nav" href="../23-gemm-ladder/index.html">23 GEMM ladder &rarr;</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Module 22 · Reduction / Scan / Softmax</div>
+<h1>The Reduction, Scan &amp; Softmax Ladder</h1>
+<p class="lede">Climb eight rungs from a divergent shared-memory tree to a float4, warp-shuffle, single-pass reduction that runs at the bandwidth floor.</p>
+<div class="chips"><span class="chip hbm">read-once input</span><span class="chip smem">tree in shared memory</span><span class="chip reg">warp shuffles</span><span class="chip l2">atomics in L2</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>Reduction (and its cousins scan and softmax) is "many values in, few values out". It does 1 add per 4-byte float, so arithmetic intensity is <b>0.25 FLOP/B</b>: it is always memory-bound, and the speed limit is simply <code>bytes / bandwidth</code>. Every rung of <code>reduce_ladder.cu</code> (BLOCK = 256) removes one inefficiency that stops you reaching that floor.</p>
+<svg viewBox="0 0 760 250" role="img" aria-label="Reduction ladder rungs v0 to v7"><g><text x="0" y="18" fill="var(--accent)" font-size="12" font-family="monospace">v0</text><rect x="34" y="5" width="330" height="18" rx="4" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="40" y="18" fill="#e6edf3" font-size="11">interleaved, divergent - tid % (2*st) == 0: half the warp idles each level</text></g><g><text x="0" y="48" fill="var(--accent)" font-size="12" font-family="monospace">v1</text><rect x="34" y="35" width="380" height="18" rx="4" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="40" y="48" fill="#e6edf3" font-size="11">strided index - index = 2*st*tid: no divergence but shared-memory bank conflicts</text></g><g><text x="0" y="78" fill="var(--accent)" font-size="12" font-family="monospace">v2</text><rect x="34" y="65" width="430" height="18" rx="4" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="40" y="78" fill="#e6edf3" font-size="11">sequential addressing - s[tid] += s[tid+st]: contiguous, conflict-free</text></g><g><text x="0" y="108" fill="var(--accent)" font-size="12" font-family="monospace">v3</text><rect x="34" y="95" width="480" height="18" rx="4" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="40" y="108" fill="#e6edf3" font-size="11">first add during load - each block covers 2*BLOCK elements; half the blocks</text></g><g><text x="0" y="138" fill="var(--accent)" font-size="12" font-family="monospace">v4</text><rect x="34" y="125" width="530" height="18" rx="4" fill="var(--reg-bg)" stroke="var(--reg)"/><text x="40" y="138" fill="#e6edf3" font-size="11">unroll last warp - stop at 64 values, finish with __shfl_down_sync</text></g><g><text x="0" y="168" fill="var(--accent)" font-size="12" font-family="monospace">v5</text><rect x="34" y="155" width="580" height="18" rx="4" fill="var(--reg-bg)" stroke="var(--reg)"/><text x="40" y="168" fill="#e6edf3" font-size="11">grid-stride loop - fixed grid, accumulate in a register (Brent)</text></g><g><text x="0" y="198" fill="var(--accent)" font-size="12" font-family="monospace">v6</text><rect x="34" y="185" width="630" height="18" rx="4" fill="var(--reg-bg)" stroke="var(--reg)"/><text x="40" y="198" fill="#e6edf3" font-size="11">float4 + shuffle block_sum - 16 B loads, no smem tree</text></g><g><text x="0" y="228" fill="var(--accent)" font-size="12" font-family="monospace">v7</text><rect x="34" y="215" width="680" height="18" rx="4" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="40" y="228" fill="#e6edf3" font-size="11">single pass + atomicAdd - one launch; nondeterministic float order</text></g></svg>
+<div class="legend"><span style="--c:var(--smem)">shared-memory tree</span><span style="--c:var(--reg)">register / shuffle</span><span style="--c:var(--hbm)">global atomic</span><span>bar length = rough rank, not a measurement</span></div>
+<div class="ladder">
+<div class="box"><b>reduce_ladder.cu</b><span>reduce_v0 ... reduce_v7, timed and checked against a double-precision host sum.</span></div>
+<div class="box"><b>scan.cu</b><span>scan_tile + add_offsets (multi-block), scan_blelloch (work-efficient up/down sweep).</span></div>
+<div class="box"><b>softmax.cu</b><span>softmax_3pass, softmax_online_block, softmax_warp_row: the road to FlashAttention.</span></div>
+<div class="box"><b>cub_equivalents.cu</b><span>BlockReduce / BlockScan / WarpReduce and DeviceReduce: when to stop writing kernels.</span></div>
+<div class="box"><b>cost_model.py / softmax_triton.py</b><span>bytes-and-bandwidth floor calculator; the same softmax in Triton.</span></div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<p>Key kernel: <code>reduce_v6</code>. Data flows down the hierarchy and is never written back until one float per block remains.</p>
+<div class="flow">
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM: in[n]</b><br>4n bytes, read exactly once as float4 (16 B / thread / iteration)</div>
+<div class="arr">grid-stride &rarr;</div>
+<div class="box" style="border-color:var(--reg)"><b style="color:var(--reg)">register acc</b><br>each thread sums many elements privately (no sync)</div>
+<div class="arr">__shfl_down_sync &rarr;</div>
+<div class="box" style="border-color:var(--reg)"><b style="color:var(--reg)">warp sum</b><br>5 shuffle steps: 16, 8, 4, 2, 1</div>
+<div class="arr">8 warps &rarr;</div>
+<div class="box" style="border-color:var(--smem)"><b style="color:var(--smem)">smem[32]</b><br>one float per warp (block_sum), 32 B for BLOCK = 256</div>
+<div class="arr">1 float &rarr;</div>
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM: out[blockIdx.x]</b><br>4 B per block (v7: atomicAdd into one float)</div>
+</div>
+<p class="note" style="margin-top:12px">Compare v0-v3: those stage all BLOCK values in shared memory (1 KB per block) and run log2(256) = 8 tree levels, each with a __syncthreads(). v6 replaces that with registers and shuffles: zero bank conflicts, one barrier.</p></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div class="cellgrid" id="arr" style="grid-template-columns:repeat(16,minmax(0,1fr));max-width:720px"></div>
+<div class="cellgrid" id="sm" style="grid-template-columns:repeat(16,minmax(0,1fr));max-width:720px"></div>
+<div class="legend"><span style="--c:var(--hbm)">read from global</span><span style="--c:var(--smem)">shared memory s[]</span><span style="--c:var(--accent)">written this step</span><span style="--c:var(--reg)">register / shuffle</span></div><div id="st"></div></div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="c">// v3: first add during load; sequential-addressing tree in smem</span>
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">reduce_v3</span>(<span class="k">const</span> <span class="k">float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> n) {
+  extern <span class="k">__shared__</span> <span class="k">float</span> s[];
+  <span class="k">int</span> tid = threadIdx.x;
+<span class="hl">  <span class="k">int</span> i = blockIdx.x * (blockDim.x * 2) + tid;</span>
+  <span class="k">float</span> v = (i &lt; n) ? in[i] : 0.f;
+<span class="hl">  <span class="k">if</span> (i + blockDim.x &lt; n) v += in[i + blockDim.x];</span>
+  s[tid] = v;
+  <span class="k">__syncthreads</span>();
+<span class="hl">  <span class="k">for</span> (<span class="k">int</span> st = blockDim.x / 2; st &gt; 0; st &gt;&gt;= 1) {</span>
+<span class="hl">    <span class="k">if</span> (tid &lt; st) s[tid] += s[tid + st];</span>
+    <span class="k">__syncthreads</span>();
+  }
+  <span class="k">if</span> (tid == 0) out[blockIdx.x] = s[0];
+}
+<span class="c">// v6: grid-stride + float4 + shuffle block reduction</span>
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">reduce_v6</span>(<span class="k">const</span> <span class="k">float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> n) {
+  <span class="k">int</span> gid = blockIdx.x * blockDim.x + threadIdx.x;
+  <span class="k">int</span> stride = gridDim.x * blockDim.x;
+  <span class="k">int</span> n4 = n / 4;
+<span class="hl">  <span class="k">const</span> <span class="k">float4</span>* in4 = reinterpret_cast&lt;<span class="k">const</span> <span class="k">float4</span>*&gt;(in);</span>
+  <span class="k">float</span> acc = 0.f;
+<span class="hl">  <span class="k">for</span> (<span class="k">int</span> i = gid; i &lt; n4; i += stride) { <span class="k">float4</span> v = in4[i]; acc += (v.x + v.y) + (v.z + v.w); }</span>
+  <span class="k">for</span> (<span class="k">int</span> i = n4 * 4 + gid; i &lt; n; i += stride) acc += in[i];  <span class="c">// tail (&lt;4 elems)</span>
+<span class="hl">  acc = <span class="f">block_sum</span>(acc);</span>
+  <span class="k">if</span> (threadIdx.x == 0) out[blockIdx.x] = acc;
+}</pre></div><div class="side">
+<h3>What each highlighted line buys</h3>
+<p><b>2*blockDim.x per block</b> (v3): the first level of the tree happens in registers during the load, halving blocks and idle threads.</p>
+<p><b>st = blockDim/2 ... 1</b>: sequential addressing keeps active threads contiguous (whole warps retire) and conflict-free.</p>
+<p><b>float4</b>: one 16-byte load instruction instead of four; fewer instructions in flight per byte.</p>
+<p><b>block_sum</b>: warp shuffles, one smem slot per warp, then a final warp shuffle.</p>
+<p class="tip">In production, <code>cub::DeviceReduce::Sum</code> already does all of this (see cub_equivalents.cu).</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="ln">n = 2^<output id="lnv">26</output></label><input id="ln" type="range" min="10" max="31" step="1" value="26" aria-label="log2 of element count">
+<label for="bw">DRAM GB/s <output id="bwv">800</output></label><input id="bw" type="range" min="100" max="4000" step="50" value="800" aria-label="bandwidth"></div>
+<div class="grid3" style="margin-top:12px"><div class="stat hbm"><div class="v" id="q_b">-</div><div class="k">bytes read (FP32)</div></div><div class="stat reg"><div class="v" id="q_f">-</div><div class="k">adds (n-1)</div></div><div class="stat hbm"><div class="v" id="q_ai">-</div><div class="k">FLOP / byte</div></div><div class="stat ok"><div class="v" id="q_t">-</div><div class="k">floor time (bytes / BW)</div></div><div class="stat smem"><div class="v" id="q_blk">-</div><div class="k">v3 blocks (2*256 per block)</div></div><div class="stat bad"><div class="v" id="q_lv">-</div><div class="k">smem tree levels in v0-v3</div></div></div>
+<p class="small" style="margin-top:10px">The floor ignores launch overhead (~a few µs), which dominates for small n: that is why tiny reductions never reach bandwidth. Same model as <code>cost_model.py</code>.</p></div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+
+<nav class="pager" aria-label="Pager"><a class="prev" href="../21-memory-optimisation/index.html"><small>Previous</small>21 Memory optimisation</a><a class="next" href="../23-gemm-ladder/index.html"><small>Next</small>23 GEMM ladder</a></nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+function $(s){return document.querySelector(s);}
+function fmt(x,d){if(!isFinite(x))return "-";d=d===undefined?2:d;var a=Math.abs(x);
+ if(a>=1e12)return (x/1e12).toFixed(d)+" T";if(a>=1e9)return (x/1e9).toFixed(d)+" G";if(a>=1e6)return (x/1e6).toFixed(d)+" M";if(a>=1e3)return (x/1e3).toFixed(d)+" K";return x.toFixed(d);}
+function setT(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+try{ HB.hierarchy("#mh", ['hbm','l2','smem','reg'], {hbm:'in[n] read once (4n bytes); out[] one float per block', l2:'v7 atomicAdd on *out resolves in L2', smem:'v0-v5: s[BLOCK] tree; v6: 1 float per warp', reg:'grid-stride accumulator + __shfl_down_sync'}); }catch(e){console.error(e);}
+try{
+
+var V=[3,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3,2,3,8,4,6,2,6,4,3,3,8,3,2,7,9,5];
+var arr=$('#arr'), sm=$('#sm'), A=[], S=[];
+for(var k=0;k<32;k++){var d=document.createElement('div');d.className='cell';arr.appendChild(d);A.push(d);}
+for(var k2=0;k2<16;k2++){var e=document.createElement('div');e.className='cell';sm.appendChild(e);S.push(e);}
+function draw(i){
+  var s=[]; for(var t=0;t<16;t++) s.push(V[t]+V[t+16]);
+  A.forEach(function(d,k){d.textContent=V[k];d.className='cell'+(i===0?' r':'');});
+  var st=16, active=0;
+  if(i===0){S.forEach(function(d,k){d.textContent=s[k];d.className='cell w';});return;}
+  // steps 1..4 : st=8,4,2,1
+  var levels=Math.min(i,4);
+  for(var L=0;L<levels;L++){st=8>>L;for(var t2=0;t2<st;t2++)s[t2]+=s[t2+st];active=st;}
+  S.forEach(function(d,k){d.textContent=s[k];
+    var c='cell';
+    if(i<=4){ if(k<active)c='cell w'; else if(k<2*active)c='cell g'; }
+    else if(k===0) c='cell w';
+    d.className=c;});
+}
+var tot=V.reduce(function(a,b){return a+b;},0);
+var ST=[
+ {title:'Load with first add (v3)',text:'BLOCK=16 here for display (the real code uses 256). Thread t reads in[t] and in[t+16] from global memory and stores their sum to s[t]: 32 inputs &rarr; 16 smem values, the first tree level done in registers.'},
+ {title:'st = 8',text:'__syncthreads(), then threads 0-7 do s[t] += s[t+8]. Active threads are contiguous, consecutive words &rarr; no bank conflict.'},
+ {title:'st = 4',text:'Threads 0-3 add the upper half. Each level halves the work and costs one barrier.'},
+ {title:'st = 2',text:'With the real BLOCK=256, v4 would switch to warp shuffles once 64 values are left, skipping the remaining barriers.'},
+ {title:'st = 1',text:'s[0] now holds the block sum.'},
+ {title:'Write out[blockIdx.x]',text:'Thread 0 writes one float to global memory (sum = '+tot+'). A second launch (or v7 atomicAdd) combines the per-block partials.'}];
+HB.stepper('#st',ST,function(i){draw(i);});
+function perf(){
+  var e=parseInt($('#ln').value,10); if(!(e>=10&&e<=31)) e=26;
+  var bw=parseFloat($('#bw').value); if(!(bw>0)) bw=800;
+  var n=Math.pow(2,e), B=4*n, t=B/(bw*1e9);
+  setT('lnv',e); setT('bwv',bw); setT('q_b',fmt(B,2)+'B'); setT('q_f',fmt(n-1,2)); setT('q_ai','0.25');
+  setT('q_t', t<1e-3?(t*1e6).toFixed(1)+' µs':(t*1e3).toFixed(2)+' ms'); setT('q_blk',fmt(Math.ceil(n/512),1)); setT('q_lv','8');
+}
+$('#ln').addEventListener('input',perf); $('#bw').addEventListener('input',perf); perf();
+}catch(e){console.error(e);}
+try{ HB.realRun("#run","curriculum/22-reduction-scan-ladder",2); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

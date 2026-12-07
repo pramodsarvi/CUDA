@@ -1,0 +1,18 @@
+ridge point (FLOPs/byte) = 295   -> arithmetic intensity above this = compute-bound
+weights = 16.1 GB   ctx = 2048   TP = 1
+
+    B  bytes(GB)  t_mem(ms)  t_cmp(ms)  step(ms)  tok/s total  tok/s/seq    bound  AI(F/B)
+    1       16.3       4.87       0.02      4.87          205      205.2   memory      1.0
+    2       16.6       4.95       0.03      4.95          404      201.8   memory      1.9
+    4       17.1       5.11       0.06      5.11          782      195.5   memory      3.7
+    8       18.2       5.44       0.13      5.44         1472      184.0   memory      7.1
+   16       20.4       6.08       0.26      6.08         2633      164.6   memory     12.6
+   32       24.6       7.36       0.52      7.36         4349      135.9   memory     20.8
+   64       33.2       9.92       1.04      9.92         6450      100.8   memory     30.9
+  128       50.4      15.05       2.08     15.05         8505       66.4   memory     40.8
+  256       84.8      25.31       4.16     25.31        10116       39.5   memory     48.5
+  512      153.5      45.82       8.31     45.82        11174       21.8   memory     53.6
+
+READ IT: at small B the step time barely changes as B grows (weights dominate bytes),
+so total tok/s grows ~linearly with B for free. That is why batching is THE decode optimisation.
+KV bytes grow with B*ctx, so long contexts push the 'knee' earlier and eventually cap B by memory.

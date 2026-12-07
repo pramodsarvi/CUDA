@@ -1,7 +1,7 @@
 // 03_batched_gemm.cu -- strided-batched GEMM vs a loop of single GEMMs (attention-style shapes).
 // Build: nvcc -O2 -std=c++17 03_batched_gemm.cu -o 03 -lcublas
 // Run:   ./03
-// STATUS: untested here. Expected: for many SMALL matrices the strided-batched call is much faster
+// STATUS: verified on GPU (RTX 4070, CUDA 13.0). Expected: for many SMALL matrices the strided-batched call is much faster
 // than the loop (launch overhead + under-filled GPU); for few LARGE matrices they are about equal.
 // Also shows the pointer-array variant (cublasGemmBatchedEx is the same idea with arbitrary pointers).
 #include "common.h"

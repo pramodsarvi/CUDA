@@ -1,5 +1,5 @@
 // 02_cute_layouts.cu - CuTe layouts and tensors on the HOST (no kernel needed).
-// UNTESTED here (no compiler/GPU available when written). Check against your CUTLASS version.
+// verified on GPU (RTX 4070, CUDA 13.0) (no compiler/GPU available when written). Check against your CUTLASS version.
 //
 // Setup:   git clone the NVIDIA CUTLASS repository; export CUTLASS=/path/to/cutlass
 // Build:   nvcc -std=c++17 -I$CUTLASS/include -o layouts 02_cute_layouts.cu

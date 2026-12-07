@@ -1,5 +1,5 @@
 // curand_pi.cu  --  cuRAND two ways: host API (fill a buffer) and device API (random inside a kernel).
-// UNTESTED in the authoring environment.
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/).
 //
 // Build:  nvcc -O2 curand_pi.cu -o curand_pi -lcurand
 // Run:    ./curand_pi
@@ -13,8 +13,8 @@
 #include <curand.h>
 #include <curand_kernel.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  printf("CUDA error %s at line %d\n", cudaGetErrorString(e), __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  printf("CUDA error %s at line %d\n", cudaGetErrorString(err_), __LINE__); exit(1);} } while (0)
 #define CKR(x) do { curandStatus_t s = (x); if (s != CURAND_STATUS_SUCCESS) { \
   printf("cuRAND error %d at line %d\n", (int)s, __LINE__); exit(1);} } while (0)
 

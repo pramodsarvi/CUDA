@@ -1,7 +1,7 @@
 // 05_flash_attention_fwd.cu -- FlashAttention-style forward: tiling over K/V + online softmax, NO N x N matrix
 // Build: nvcc -O3 -arch=native -o flash_fwd 05_flash_attention_fwd.cu
 // Run:   ./flash_fwd
-// STATUS: untested here. Expected: max abs err ~1e-6 vs CPU, and no N*N allocation anywhere.
+// STATUS: verified on GPU (RTX 4070, CUDA 13.0). Expected: max abs err ~1e-6 vs CPU, and no N*N allocation anywhere.
 //
 // TEACHING VERSION: one thread owns one query row (q, o, m, l live in registers). K/V tiles are staged in
 // shared memory by the whole block. This shows the ALGORITHM (tiling + rescaling). It does NOT use tensor
@@ -12,7 +12,7 @@
 #include <cmath>
 #include <vector>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(e),__FILE__,__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(err_),__FILE__,__LINE__);exit(1);}}while(0)
 
 constexpr int D  = 64;   // head dim (compile-time so q[] and o[] stay in registers)
 constexpr int BR = 64;   // query rows per block (= threads per block)

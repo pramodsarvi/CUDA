@@ -1,0 +1,8 @@
+avg cached ctx while decoding : 1125 tokens
+memory-limited concurrency    : 365 sequences/GPU
+chosen decode batch B         : 365  (step 32.1 ms <= SLO 50 ms)  [memory-limited]
+decode throughput / GPU       : 11,373 tok/s
+prefill throughput / GPU      : 24,633 tok/s
+GPU-equivalents: decode 0.22 + prefill 0.41 = 0.63
+=> provision ~1 GPUs (target 70% utilisation headroom for bursts)
+Caveat: model ignores scheduler overhead, attention FLOPs, TP communication, prefix-cache hits.

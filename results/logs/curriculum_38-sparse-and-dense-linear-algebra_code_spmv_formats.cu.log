@@ -1,0 +1,7 @@
+n=100000 nnz=841386 maxlen=400 | ELL stores 40000000 slots (efficiency 2.1%) | HYB: ELL K=8 + COO 226409 entries
+csr_scalar   max|err|=2.84e-14  0.201 ms  ~60.3 GB/s (CSR-byte model; ELL moves more)  PASS
+csr_vector   max|err|=3.55e-14  0.503 ms  ~24.0 GB/s (CSR-byte model; ELL moves more)  PASS
+ell          max|err|=2.84e-14  1.410 ms  ~8.6 GB/s (CSR-byte model; ELL moves more)  PASS
+coo(all)     max|err|=5.68e-14  0.098 ms  ~123.0 GB/s (CSR-byte model; ELL moves more)  PASS
+hyb          max|err|=7.11e-14  0.200 ms  ~60.4 GB/s (CSR-byte model; ELL moves more)  PASS
+Try avg=8 vs a matrix with one dense row (edit make_matrix) to see ELL/CSR-scalar collapse.

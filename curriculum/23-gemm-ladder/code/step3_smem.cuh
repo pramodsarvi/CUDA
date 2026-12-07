@@ -1,4 +1,4 @@
-// step3_smem.cuh -- Step 3: shared-memory tiling (BM=BN=BK=32). UNTESTED here.
+// step3_smem.cuh -- Step 3: shared-memory tiling (BM=BN=BK=32). verified on GPU (RTX 4070, CUDA 13.0).
 // A block of 32x32 threads computes a 32x32 tile of C. For each k-slab of width 32 the block
 // cooperatively copies a 32x32 tile of A and of B into shared memory ONCE, then every thread
 // reuses them 32 times. Global traffic drops 32x versus naive (each loaded float serves 32 FMAs).

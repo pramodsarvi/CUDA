@@ -4,7 +4,7 @@
 // Run:   ./p2p_bandwidth          (needs >= 2 GPUs)
 // Companion command: nvidia-smi topo -m   (prints NV#/PIX/PXB/PHB/NODE/SYS links)
 //
-// STATUS: untested in the authoring environment (no GPU, no compiler).
+// NOT run in the RTX 4070 verification (needs hardware or a server it lacks; see results/results.tsv: SKIP). (no GPU, no compiler).
 //
 // What it does:
 //   1. For every ordered pair (i,j) asks cudaDeviceCanAccessPeer.
@@ -18,13 +18,13 @@
 #include <cstdlib>
 #include <cuda_runtime.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  fprintf(stderr, "CUDA error %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  fprintf(stderr, "CUDA error %s at %s:%d\n", cudaGetErrorString(err_), __FILE__, __LINE__); exit(1);} } while (0)
 
 int main() {
   int n = 0;
   CK(cudaGetDeviceCount(&n));
-  if (n < 2) { printf("Need at least 2 GPUs (found %d).\n", n); return 0; }
+  if (n < 2) { printf("SKIP: needs at least 2 GPUs (found %d).\n", n); return 0; }
 
   const size_t bytes = 256ull << 20;  // 256 MiB: big enough to hide launch latency
   void* buf[16];

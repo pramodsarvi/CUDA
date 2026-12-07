@@ -1,5 +1,5 @@
 // 03_occupancy.cu -- query theoretical occupancy and see that more is not always faster.
-// (UNTESTED here; see README.)
+// (verified on GPU: RTX 4070, CUDA 13.0; see results/)
 //
 // Build:  nvcc -O3 -std=c++17 -lineinfo -Xptxas -v 03_occupancy.cu -o occ
 //         (-Xptxas -v prints registers/thread and spill info per kernel at compile time)
@@ -73,6 +73,7 @@ void report(const char* name, KernelPtr k, const cudaDeviceProp& p, const float*
     const int sizes[] = {32, 64, 128, 256, 512, 1024};
     printf("   block  blocks/SM  occupancy  time(ms, median of 10)\n");
     for (int bs : sizes) {
+        if (bs > fa.maxThreadsPerBlock) { printf("   %5d  (exceeds this kernel's limit of %d threads/block from __launch_bounds__)\n", bs, fa.maxThreadsPerBlock); continue; }
         int bpsm = 0;
         CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&bpsm, k, bs, 0));
         double occ = (double)(bpsm * bs / 32) / (p.maxThreadsPerMultiProcessor / 32);

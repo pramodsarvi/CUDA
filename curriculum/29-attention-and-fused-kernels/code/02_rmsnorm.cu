@@ -1,7 +1,7 @@
 // 02_rmsnorm.cu -- RMSNorm and LayerNorm, one block per row (token), warp-shuffle + smem reduction
 // Build: nvcc -O3 -arch=native -o rmsnorm 02_rmsnorm.cu
 // Run:   ./rmsnorm
-// STATUS: untested here. Expected: both max abs err ~1e-6 (float32 vs double CPU reference).
+// STATUS: verified on GPU (RTX 4070, CUDA 13.0). Expected: both max abs err ~1e-6 (float32 vs double CPU reference).
 // RMSNorm:  y = x * rsqrt(mean(x^2) + eps) * w
 // LayerNorm: y = (x - mean) * rsqrt(var + eps) * w + b
 #include <cstdio>
@@ -9,7 +9,7 @@
 #include <cmath>
 #include <vector>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(e),__FILE__,__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(err_),__FILE__,__LINE__);exit(1);}}while(0)
 
 __device__ __forceinline__ float warp_sum(float v) {
     for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffff, v, o);

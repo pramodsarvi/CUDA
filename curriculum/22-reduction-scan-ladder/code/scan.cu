@@ -1,6 +1,6 @@
 // scan.cu -- prefix sums: warp shuffle scan, block scan, 3-phase multi-block
 //            scan, and a Blelloch (work-efficient) shared-memory scan.
-// UNTESTED HERE (no GPU/compiler available when written).
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/).
 //
 // Build:  nvcc -O3 -std=c++17 -arch=native scan.cu -o scan
 // Run:    ./scan

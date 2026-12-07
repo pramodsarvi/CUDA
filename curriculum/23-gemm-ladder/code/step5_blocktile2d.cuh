@@ -1,4 +1,4 @@
-// step5_blocktile2d.cuh -- Step 5: 2D register blocking (outer products). UNTESTED here.
+// step5_blocktile2d.cuh -- Step 5: 2D register blocking (outer products). verified on GPU (RTX 4070, CUDA 13.0).
 // Block tile 128x128, BK=8, each thread owns an 8x8 patch of C (TM=TN=8) => 256 threads.
 // Per k step: load 8 values of A-column + 8 of B-row into registers (16 smem loads), do 64 FMAs
 // (0.25 loads/FMA). This is a rank-1 update (outer product) of the register patch.

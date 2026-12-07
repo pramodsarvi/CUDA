@@ -1,5 +1,5 @@
 // 03_cute_sgemm.cu - A complete FP32 GEMM written with CuTe (structure follows the
-// CuTe tutorial "sgemm_1" in the CUTLASS repo; re-derived here, UNTESTED in this environment).
+// CuTe tutorial "sgemm_1" in the CUTLASS repo; re-derived here, verified on GPU (RTX 4070, CUDA 13.0) in this environment).
 //
 // Build: nvcc -std=c++17 -O3 -I$CUTLASS/include -arch=sm_80 -o cute_sgemm 03_cute_sgemm.cu
 //        (use your GPU's arch; e.g. sm_86, sm_89, sm_90)
@@ -88,7 +88,7 @@ int main() {
   cudaMemset(dC, 0, hC.size()*4);
 
   auto prob  = make_shape(M, N, K);
-  auto bM = Int<128>{}, bN = Int<128>{}, bK = Int<8>{};
+  auto bM = Int<128>{}; auto bN = Int<128>{}; auto bK = Int<8>{};
   auto tiler = make_shape(bM, bN, bK);
   auto dA_s  = make_stride(Int<1>{}, M);              // A(m,k) at m + k*M
   auto dB_s  = make_stride(Int<1>{}, N);              // B(n,k) at n + k*N

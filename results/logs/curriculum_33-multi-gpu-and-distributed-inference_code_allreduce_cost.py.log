@@ -1,0 +1,19 @@
+== Per-layer TP all-reduce: 2 per transformer layer (after attention, after MLP) ==
+decode, batch 1    msg=     16.0 KiB NVLink-class one=      70.1 us  x160 =    11.21 ms/forward  (latency share  100%)
+decode, batch 1    msg=     16.0 KiB PCIe-class   one=     141.1 us  x160 =    22.58 ms/forward  (latency share   99%)
+
+decode, batch 64   msg=   1024.0 KiB NVLink-class one=      74.1 us  x160 =    11.85 ms/forward  (latency share   94%)
+decode, batch 64   msg=   1024.0 KiB PCIe-class   one=     213.4 us  x160 =    34.14 ms/forward  (latency share   66%)
+
+prefill 4096 tok   msg=  65536.0 KiB NVLink-class one=     331.0 us  x160 =    52.96 ms/forward  (latency share   21%)
+prefill 4096 tok   msg=  65536.0 KiB PCIe-class   one=    4837.6 us  x160 =   774.02 ms/forward  (latency share    3%)
+
+== Ring vs simplified tree, NVLink-class, N=8 ==
+S=       16 KiB ring=      70.1 us tree=      30.1 us
+S=     1024 KiB ring=      74.1 us tree=      34.7 us
+S=    65536 KiB ring=     331.0 us tree=     328.3 us
+
+== MoE all-to-all per layer (dispatch + combine), top_k=2, hidden=4096, bf16 ==
+tokens/GPU=    1 bytes/GPU=     16.0 KiB  dispatch+combine=      70.1 us
+tokens/GPU=   64 bytes/GPU=   1024.0 KiB  dispatch+combine=      74.1 us
+tokens/GPU= 4096 bytes/GPU=  65536.0 KiB  dispatch+combine=     331.0 us

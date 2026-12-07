@@ -1,0 +1,18 @@
+[1] x=[1.0, 3.0, 2.0] -> m=3.0000 d=1.5032 (hand: 3, 1.5032)
+    softmax probs [0.09, 0.6652, 0.2447]
+[2] flash tiled out=22.139  reference=22.139 (hand: ~22.14)
+[3] len 10, bs 4 -> table [0, 1, 2]  pos 9 -> (2, 1)
+    after fork+append: parent [0, 1, 2] child [0, 1, 3] (block 2 CoW'd)
+    internal waste <= bs-1 tokens; here 2
+[4] radix: match([1,2,3,4,9])=4 match([1,2,8])=2 edges=4 (hand: 4)
+[5] p=[0.5, 0.5] q=[0.8, 0.2] exact output=[0.5, 0.5]
+    empirical freq of token0 = 0.499 (expect 0.5)
+    acceptance alpha = sum_i min(p_i,q_i) = 0.70
+[6] greedy best [0, 0, 0] 0.3 | beam2 best [0, 1, 0] 0.36
+[7] LRU cap3 after A B C A D E -> ['A', 'D', 'E']
+    sinks=2 window=4 of 12 tokens keeps [0, 1, 8, 9, 10, 11]
+[8] route token0 [(0, 0.731), (1, 0.269)] token1 [(1, 0.525), (2, 0.475)]
+    aux loss balanced=1.000 skewed=3.921 (skewed ~ E=4)
+[9] lengths [2, 8, 3, 1] B=2 static=11 steps continuous=8 steps
+    useful token-steps=14; slot-steps static=22 continuous=16
+ALL PASSED

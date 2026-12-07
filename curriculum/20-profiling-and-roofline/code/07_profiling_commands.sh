@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 07_profiling_commands.sh -- the Nsight Systems -> Nsight Compute -> sanitizer workflow.
-# (UNTESTED here. Flags below are ones I am confident exist; confirm with `nsys profile --help`,
+# (reference commands, not executed by tools/run_all.sh. Flags below are ones I am confident exist; confirm with `nsys profile --help`,
 #  `ncu --help`, `compute-sanitizer --help` for your installed version.)
 #
 # Usage: bash 07_profiling_commands.sh ./your_binary [args...]

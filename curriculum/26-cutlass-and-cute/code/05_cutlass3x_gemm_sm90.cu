@@ -1,5 +1,5 @@
 // 05_cutlass3x_gemm_sm90.cu - CUTLASS 3.x style GEMM via CollectiveBuilder (Hopper, sm_90a).
-// UNTESTED, and the MOST version-sensitive file in this module. The 3.x API has shifted between
+// NOT run in the RTX 4070 verification (needs hardware or a server it lacks; see results/results.tsv: SKIP). It is also the MOST version-sensitive file in this module. The 3.x API has shifted between
 // releases; treat this as a map and diff it against the CUTLASS examples "48_hopper_warp_specialized_gemm"
 // and "49_hopper_gemm_with_collective_builder". Needs an H100/H200-class GPU and CUDA 12+.
 //
@@ -51,6 +51,8 @@ using Gemm = cutlass::gemm::device::GemmUniversalAdapter<GemmKernel>;
 // NOTE: newer 3.x releases use a 4-mode problem shape Shape<int,int,int,int> (M,N,K,L batch) and
 // {M, N, K, 1}; if this does not compile, change the shape types here to match the example you diffed against.
 int main() {
+  { int dev = 0, major = 0; cudaGetDevice(&dev); cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev);
+    if (major != 9) { printf("SKIP: this CUTLASS 3.x kernel uses Hopper TMA/WGMMA (sm_90a); this GPU is sm_%d.x\n", major); return 0; } }
   int M = 4096, N = 4096, K = 4096;
   using StrideA = typename Gemm::GemmKernel::StrideA;
   using StrideB = typename Gemm::GemmKernel::StrideB;

@@ -1,4 +1,4 @@
-// 02_vectorized.cu -- UNTESTED here.
+// 02_vectorized.cu -- verified on GPU (RTX 4070, CUDA 13.0).
 // Build: nvcc -O3 -arch=sm_80 -o vectorized 02_vectorized.cu
 // Run:   ./vectorized
 // Compares scalar float copy vs float2 vs float4 copy (grid-stride loop).
@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__);exit(1);}}while(0)
 
 __global__ void copy1(const float* __restrict__ in, float* __restrict__ out, int n){
     for(int i=blockIdx.x*blockDim.x+threadIdx.x; i<n; i+=gridDim.x*blockDim.x) out[i]=in[i];

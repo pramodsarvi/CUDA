@@ -1,0 +1,5 @@
+A1 single stream, 3 phases:   50.99 ms
+A2 4 streams, pipelined:      35.16 ms  (expect less if H2D/D2H engines and SMs overlap)
+B1 1000 plain launches:          11.016 ms  (11.02 us/launch)
+B2 1 graph of 1000 kernels:      1.163 ms  (1.16 us/kernel)
+   Expect graph <= plain for tiny kernels; for big kernels the difference vanishes.

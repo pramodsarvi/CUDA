@@ -12,7 +12,7 @@
 #include <cuda_runtime.h>
 #define E 8
 #define KTOP 2
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__);exit(1);}}while(0)
 
 __global__ void route(const float* logits, int T, int cap, int* idx, float* w, int* load, int* kept) {
     int t = blockIdx.x * blockDim.x + threadIdx.x; if (t >= T) return;

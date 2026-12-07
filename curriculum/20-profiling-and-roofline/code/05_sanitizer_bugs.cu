@@ -1,5 +1,5 @@
 // 05_sanitizer_bugs.cu -- four deliberate bugs, one per compute-sanitizer tool.
-// (UNTESTED here; see README.)
+// (verified on GPU: RTX 4070, CUDA 13.0; see results/)
 //
 // Build:  nvcc -g -G -O0 -std=c++17 05_sanitizer_bugs.cu -o bugs      # -G: device debug info
 //         (or use -lineinfo with -O3 for line numbers on optimized code)

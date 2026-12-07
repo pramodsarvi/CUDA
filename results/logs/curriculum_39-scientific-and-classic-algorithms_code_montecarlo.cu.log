@@ -1,0 +1,2 @@
+pi  : gpu hits=51466512 cpu hits=51466512 -> EXACT MATCH ; estimate = 3.14127 (std error ~ 0.00020)
+call: MC price = 10.4486 +/- 0.0018 (1 std err); Black-Scholes = 10.4506 -> PASS (within 4 std err?)

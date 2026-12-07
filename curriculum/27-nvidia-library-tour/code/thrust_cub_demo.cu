@@ -1,5 +1,5 @@
 // thrust_cub_demo.cu  --  Thrust (host-style STL for GPU) and CUB (low-level, fast primitives)
-// UNTESTED in the authoring environment (no GPU/nvcc there). Check it compiles on your machine.
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). (no GPU/nvcc there). Check it compiles on your machine.
 //
 // Build:  nvcc -O2 -std=c++17 thrust_cub_demo.cu -o thrust_cub_demo
 // Run:    ./thrust_cub_demo
@@ -8,6 +8,7 @@
 //   sum of 0..N-1 (N=1<<20) as long long = N*(N-1)/2 = 549755289600 ; both Thrust and CUB must agree.
 //   sorted keys are non-decreasing ; exclusive scan of all-ones gives 0,1,2,...
 
+#include <cuda/std/functional>
 #include <cstdio>
 #include <vector>
 #include <cstdlib>
@@ -20,8 +21,8 @@
 #include <thrust/functional.h>
 #include <cub/cub.cuh>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  printf("CUDA error %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  printf("CUDA error %s at %s:%d\n", cudaGetErrorString(err_), __FILE__, __LINE__); exit(1);} } while (0)
 
 int main() {
   const int N = 1 << 20;
@@ -30,7 +31,7 @@ int main() {
   thrust::device_vector<long long> d(N);          // allocates device memory (cudaMalloc inside)
   thrust::sequence(d.begin(), d.end());           // 0,1,2,...
   // transform with a built-in functor: d[i] = d[i] * 1  (identity; shows the pattern)
-  thrust::transform(d.begin(), d.end(), d.begin(), thrust::identity<long long>());
+  thrust::transform(d.begin(), d.end(), d.begin(), cuda::std::identity{});
   long long s_thrust = thrust::reduce(d.begin(), d.end(), 0LL, thrust::plus<long long>());
   printf("Thrust reduce = %lld (expected %lld)\n", s_thrust, (long long)N * (N - 1) / 2);
 

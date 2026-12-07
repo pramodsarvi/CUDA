@@ -1,0 +1,5 @@
+graph: n=1000000  stored edges m=7999992  avg deg=8.00  max deg=25
+top-down thread/vertex           43.343 ms   PASS
+top-down warp/vertex             40.062 ms   PASS
+bottom-up only                   48.487 ms   PASS
+hybrid (direction-optimising)    39.324 ms   PASS

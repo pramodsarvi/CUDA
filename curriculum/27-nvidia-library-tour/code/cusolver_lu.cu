@@ -1,5 +1,5 @@
 // cusolver_lu.cu  --  solve A x = b with LU factorization (cuSOLVER dense API).
-// UNTESTED in the authoring environment.
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/).
 //
 // Build:  nvcc -O2 cusolver_lu.cu -o cusolver_lu -lcusolver -lcublas
 // Run:    ./cusolver_lu

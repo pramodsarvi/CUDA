@@ -2,7 +2,7 @@
 //
 // Build: nvcc -O3 -arch=sm_80 -o w4_gemv 08_w4a16_dequant_gemv.cu    (any sm_60+ arch works)
 // Run:   ./w4_gemv
-// UNTESTED in the authoring environment. Expected: "max abs err" at float-rounding level
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Expected: "max abs err" at float-rounding level
 // (about 1e-4 or smaller relative to outputs of magnitude ~1-10), since the CPU reference
 // uses the same dequantized values.
 //
@@ -20,8 +20,8 @@
 #include <cstdint>
 #include <cuda_runtime.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  printf("CUDA error %s at %d\n", cudaGetErrorString(e), __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  printf("CUDA error %s at %d\n", cudaGetErrorString(err_), __LINE__); exit(1);} } while (0)
 
 constexpr int G = 64;  // group size along K
 

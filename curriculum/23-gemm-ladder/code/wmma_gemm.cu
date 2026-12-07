@@ -1,4 +1,4 @@
-// wmma_gemm.cu -- a first TENSOR-CORE GEMM using the WMMA API. UNTESTED here. Needs sm_70+.
+// wmma_gemm.cu -- a first TENSOR-CORE GEMM using the WMMA API. verified on GPU (RTX 4070, CUDA 13.0). Needs sm_70+.
 // Build : nvcc -O3 -std=c++17 -arch=sm_80 wmma_gemm.cu -o wmma_gemm
 // Run   : ./wmma_gemm
 // One warp computes one 16x16 tile of C by marching along K in steps of 16, each step a single

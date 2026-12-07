@@ -1,5 +1,5 @@
 // cusparse_spmv.cu  --  sparse matrix * dense vector (y = alpha*A*x + beta*y) with the cuSPARSE generic API.
-// UNTESTED in the authoring environment. Generic-API names (cusparseSpMV, CUSPARSE_SPMV_ALG_DEFAULT)
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Generic-API names (cusparseSpMV, CUSPARSE_SPMV_ALG_DEFAULT)
 // are for CUDA 11.2+ ; on older toolkits the algorithm enum had a different name -- check your docs.
 //
 // Build:  nvcc -O2 cusparse_spmv.cu -o cusparse_spmv -lcusparse
@@ -16,7 +16,7 @@
 #include <cuda_runtime.h>
 #include <cusparse.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { printf("CUDA %s line %d\n", cudaGetErrorString(e), __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { printf("CUDA %s line %d\n", cudaGetErrorString(err_), __LINE__); exit(1);} } while (0)
 #define CS(x) do { cusparseStatus_t s = (x); if (s != CUSPARSE_STATUS_SUCCESS) { printf("cuSPARSE %d line %d\n", (int)s, __LINE__); exit(1);} } while (0)
 
 int main() {

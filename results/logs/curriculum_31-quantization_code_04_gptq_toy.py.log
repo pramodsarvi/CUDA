@@ -1,0 +1,4 @@
+4-bit  RTN output err 0.0948   GPTQ output err 0.0672   fixed-Hinv approx 0.0989
+3-bit  RTN output err 0.2228   GPTQ output err 0.1624   fixed-Hinv approx 0.2371
+2-bit  RTN output err 0.6544   GPTQ output err 0.6295   fixed-Hinv approx 0.9303
+Note: the fixed-Hinv approximation can lose to RTN; the Cholesky form is the real GPTQ update (Exercise 6).

@@ -1,0 +1,6 @@
+n=       8 : OK (0 mismatches)
+n=    1000 : OK (0 mismatches)
+n=     512 : OK (0 mismatches)
+n=     513 : OK (0 mismatches)
+n= 1048576 : OK (0 mismatches)
+n= 1060921 : OK (0 mismatches)

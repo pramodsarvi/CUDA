@@ -1,4 +1,4 @@
-// cublas_gemm.cu -- the library baseline: cublasSgemm (FP32), cublasGemmEx with TF32 and FP16. UNTESTED here.
+// cublas_gemm.cu -- the library baseline: cublasSgemm (FP32), cublasGemmEx with TF32 and FP16. verified on GPU (RTX 4070, CUDA 13.0).
 // Build : nvcc -O3 -std=c++17 -arch=sm_80 cublas_gemm.cu -o cublas_gemm -lcublas
 // Run   : ./cublas_gemm [size=4096]
 // Expected behaviour (reasoning): FP32 path = CUDA cores (FMA units); TF32 / FP16 paths use Tensor
@@ -11,7 +11,7 @@
 #include <vector>
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
-#define CK(x) do { cudaError_t e=(x); if(e){printf("CUDA %s line %d\n",cudaGetErrorString(e),__LINE__);exit(1);} } while(0)
+#define CK(x) do { cudaError_t err_=(x); if(err_){printf("CUDA %s line %d\n",cudaGetErrorString(err_),__LINE__);exit(1);} } while(0)
 #define BK(x) do { cublasStatus_t s=(x); if(s){printf("cuBLAS %d line %d\n",(int)s,__LINE__);exit(1);} } while(0)
 
 __global__ void f2h(const float* in, __half* out, size_t n) {

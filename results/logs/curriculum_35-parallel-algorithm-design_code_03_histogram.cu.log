@@ -1,0 +1,4 @@
+uniform    global : OK
+uniform    private: OK
+skewed     global : OK
+skewed     private: OK

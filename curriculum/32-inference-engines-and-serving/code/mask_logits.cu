@@ -1,13 +1,13 @@
 // Apply a packed bitmask (1 bit per vocab token) to logits on the GPU: the core of
 // grammar-constrained decoding. Bit=1 means token allowed; else logit -> -inf.
 // Build: nvcc -O2 -o mask_logits mask_logits.cu && ./mask_logits
-// UNTESTED in the authoring environment; expected output: "PASS" and ~equal CPU/GPU results.
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/).; expected output: "PASS" and ~equal CPU/GPU results.
 #include <cstdio>
 #include <cstdint>
 #include <cmath>
 #include <vector>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA error %s\n",cudaGetErrorString(e)); return 1;}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA error %s\n",cudaGetErrorString(err_)); return 1;}}while(0)
 
 // grid: (ceil(V/256), batch). One thread per vocab entry; coalesced loads of logits.
 __global__ void apply_mask(float* logits, const uint32_t* mask, int V, int words_per_row) {

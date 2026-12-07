@@ -4,7 +4,7 @@
 //        (needs the NCCL dev package/headers; add -I/-L paths if installed elsewhere)
 // Run:   ./nccl_allreduce            (uses all visible GPUs)
 //
-// STATUS: untested in the authoring environment. API calls used (all standard NCCL):
+// NOT run in the RTX 4070 verification (needs hardware or a server it lacks; see results/results.tsv: SKIP). API calls used (all standard NCCL):
 //   ncclCommInitAll, ncclAllReduce, ncclGroupStart/End, ncclCommDestroy.
 //
 // Idea: one process owns all N GPUs. Each GPU holds a buffer filled with
@@ -21,8 +21,8 @@
 #include <cuda_runtime.h>
 #include <nccl.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  fprintf(stderr, "CUDA %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  fprintf(stderr, "CUDA %s at %s:%d\n", cudaGetErrorString(err_), __FILE__, __LINE__); exit(1);} } while (0)
 #define NK(x) do { ncclResult_t r = (x); if (r != ncclSuccess) { \
   fprintf(stderr, "NCCL %s at %s:%d\n", ncclGetErrorString(r), __FILE__, __LINE__); exit(1);} } while (0)
 
@@ -34,7 +34,7 @@ __global__ void fill(float* p, size_t n, float v) {
 int main() {
   int N = 0;
   CK(cudaGetDeviceCount(&N));
-  if (N < 2) { printf("Need >= 2 GPUs.\n"); return 0; }
+  if (N < 2) { printf("SKIP: needs >= 2 GPUs.\n"); return 0; }
 
   std::vector<int> devs(N);
   for (int i = 0; i < N; ++i) devs[i] = i;

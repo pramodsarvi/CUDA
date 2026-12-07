@@ -1,0 +1,18 @@
+
+70B-class GQA (80L, 8 KV, 128d): 320 KiB per token
+  prompt=  1024:    0.31 GiB | PCIe-class 25 GB/s:     13.4 ms | 400 Gb/s NIC (~50 GB/s):      6.7 ms | NVLink-class 450 GB/s:      0.7 ms
+  prompt=  8192:    2.50 GiB | PCIe-class 25 GB/s:    107.4 ms | 400 Gb/s NIC (~50 GB/s):     53.7 ms | NVLink-class 450 GB/s:      6.0 ms
+  prompt= 32768:   10.00 GiB | PCIe-class 25 GB/s:    429.5 ms | 400 Gb/s NIC (~50 GB/s):    214.7 ms | NVLink-class 450 GB/s:     23.9 ms
+
+8B-class GQA  (32L, 8 KV, 128d): 128 KiB per token
+  prompt=  1024:    0.12 GiB | PCIe-class 25 GB/s:      5.4 ms | 400 Gb/s NIC (~50 GB/s):      2.7 ms | NVLink-class 450 GB/s:      0.3 ms
+  prompt=  8192:    1.00 GiB | PCIe-class 25 GB/s:     42.9 ms | 400 Gb/s NIC (~50 GB/s):     21.5 ms | NVLink-class 450 GB/s:      2.4 ms
+  prompt= 32768:    4.00 GiB | PCIe-class 25 GB/s:    171.8 ms | 400 Gb/s NIC (~50 GB/s):     85.9 ms | NVLink-class 450 GB/s:      9.5 ms
+
+70B-class if MHA (80L, 64 KV, 128d): 2560 KiB per token
+  prompt=  1024:    2.50 GiB | PCIe-class 25 GB/s:    107.4 ms | 400 Gb/s NIC (~50 GB/s):     53.7 ms | NVLink-class 450 GB/s:      6.0 ms
+  prompt=  8192:   20.00 GiB | PCIe-class 25 GB/s:    859.0 ms | 400 Gb/s NIC (~50 GB/s):    429.5 ms | NVLink-class 450 GB/s:     47.7 ms
+  prompt= 32768:   80.00 GiB | PCIe-class 25 GB/s:   3436.0 ms | 400 Gb/s NIC (~50 GB/s):   1718.0 ms | NVLink-class 450 GB/s:    190.9 ms
+
+70B, 8192-token prompt: prefill compute ~2867 ms (at assumed 400 TFLOP/s, whole model on one 'virtual' device),
+KV transfer over ~50 GB/s: ~54 ms -> overlap layer-by-layer to hide it.

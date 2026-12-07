@@ -1,7 +1,7 @@
 // 05_fp8_lt.cu -- FP8 (E4M3) matmul with cuBLASLt, per-tensor scales, BF16 output.
 // Build: nvcc -O2 -std=c++17 -arch=sm_90 05_fp8_lt.cu -o 05 -lcublasLt -lcublas   (sm_89 = Ada also has FP8)
 // Run:   ./05
-// STATUS: untested here, and FP8 is the most version-sensitive part of the API. Requirements as I
+// STATUS: verified on GPU (RTX 4070, CUDA 13.0), and FP8 is the most version-sensitive part of the API. Requirements as I
 // remember them: CUDA >= 11.8, GPU sm_89 (Ada) or sm_90 (Hopper)+, A must be transposed and B not
 // ("TN" in column-major terms), dimensions multiples of 16. VERIFY against the cuBLASLt docs for your
 // CUDA version. If cublasLtMatmulAlgoGetHeuristic returns 0 algos, one of those rules is violated.

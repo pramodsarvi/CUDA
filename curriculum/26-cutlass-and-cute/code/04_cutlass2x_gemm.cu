@@ -1,5 +1,5 @@
 // 04_cutlass2x_gemm.cu - CUTLASS 2.x style device-level GEMM (template parameter hierarchy).
-// UNTESTED here. Template parameter ORDER is from memory of cutlass/gemm/device/gemm.h;
+// verified on GPU (RTX 4070, CUDA 13.0). Template parameter ORDER is from memory of cutlass/gemm/device/gemm.h;
 // verify in your checkout and in the CUTLASS example "00_basic_gemm".
 //
 // Build: nvcc -std=c++17 -O3 -I$CUTLASS/include -I$CUTLASS/tools/util/include -arch=sm_80 -o cutlass2x 04_cutlass2x_gemm.cu

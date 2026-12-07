@@ -1,4 +1,4 @@
-// step8_warptile.cuh -- Step 8: warp-organised tiling, BK=16. UNTESTED here.
+// step8_warptile.cuh -- Step 8: warp-organised tiling, BK=16. verified on GPU (RTX 4070, CUDA 13.0).
 // Hierarchy:  block tile 128x128  ->  8 warps (2 along M x 4 along N), each warp owns a 64x32 tile
 //             warp tile 64x32     ->  32 lanes (8 along M x 4 along N), each lane owns an 8x8 patch.
 // Why bother: making the warp the explicit unit lets you reason about which smem addresses the 32

@@ -1,0 +1,5 @@
+DeviceReduce::Sum      = 1048576 (expect 1048576)
+DeviceReduce::Max      = 1 (expect 1)
+DeviceScan::InclusiveSum last = 1048576 (expect 1048576)
+DeviceSegmentedReduce::Sum row0 = 1024 (expect 1024)
+BlockReduce block0 = 256 (expect 256), WarpReduce warp0 = 32 (expect 32), BlockScan[255] = 256 (expect 256)

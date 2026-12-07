@@ -1,7 +1,7 @@
 // Capstone C - Fused decode attention with ONLINE softmax (one query token)
 // Build: nvcc -O3 -arch=sm_80 capstone_c_fused_attention.cu -o fused_attn
 // Run:   ./fused_attn
-// STATUS: untested in the authoring environment. Expected: "max abs err" around
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Expected: "max abs err" around
 // 1e-6..1e-5 (fp32, different summation order); program prints PASS.
 //
 // Problem: for each head h:  out = softmax(q . K^T / sqrt(D)) . V

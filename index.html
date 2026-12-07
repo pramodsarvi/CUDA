@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CUDA Visual Handbook</title>
+<meta name="description" content="An unofficial, interactive visual handbook for learning CUDA: one infographic page per folder of this repository.">
+<link rel="stylesheet" href="handbook/handbook.css">
+<style>
+  .hero h1{font-size:44px}
+  .anat{display:grid;grid-template-columns:minmax(0,3fr) minmax(280px,2fr);gap:0}
+  @media(max-width:900px){.anat{grid-template-columns:1fr}}
+  .zoom{padding:16px 18px;border-left:1px solid var(--line);background:var(--panel2)}
+  @media(max-width:900px){.zoom{border-left:0;border-top:1px solid var(--line)}}
+  .sm{cursor:pointer;transition:.2s}
+  .sm:hover rect,.sm:focus rect{stroke:var(--accent);stroke-width:2}
+  .sm.sel rect{fill:rgba(118,185,0,.35);stroke:var(--accent);stroke-width:2}
+  .sm:focus{outline:none}
+  .hl-grid .smr{fill:rgba(118,185,0,.22)!important}
+  .th{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+  .th button.on{background:var(--accent);color:#0b0f14;border-color:var(--accent);font-weight:600}
+  .part{margin:28px 0 8px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .part h2{margin:0;font-size:22px} .part span{color:var(--mute);font-size:14px}
+  .toc{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+  .tc{display:flex;flex-direction:column;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;text-decoration:none;color:var(--ink);transition:.15s}
+  .tc:hover,.tc:focus-visible{border-color:var(--accent);transform:translateY(-1px);text-decoration:none}
+  .tc .hd{display:flex;align-items:center;gap:8px}
+  .tc .no{font:700 13px var(--mono);color:var(--accent)}
+  .tc .tt{font-weight:600;font-size:15px;flex:1}
+  .tc p{margin:0;font-size:13px;color:#c3cdd9}
+  .tc .chips{margin:2px 0 0}
+  .badge{font:600 10.5px var(--mono);padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+  .badge.ok{color:var(--accent);border-color:var(--accent);background:var(--accent-bg)}
+  .badge.part{color:var(--l2);border-color:var(--l2)}
+  .badge.no{color:var(--bad);border-color:var(--bad)}
+  .badge[hidden]{display:none}
+  pre.code{white-space:pre-wrap}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px;color:#c3cdd9}
+  .kv code{white-space:nowrap}
+  .zk{font:12px var(--mono);color:var(--mute)}
+  footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+  <a class="brand" href="index.html"><i></i>CUDA Visual Handbook</a>
+  <span class="sp"></span>
+  <a class="nav" href="#anatomy">GPU anatomy</a>
+  <a class="nav" href="#contents">Contents</a>
+  <a class="nav" href="#run">How to run</a>
+  <a class="nav" href="001-Vector-Addition/index.html">Start ▶</a>
+</div></nav>
+
+<header class="hero">
+  <div class="kicker">Unofficial learning handbook · one interactive page per folder</div>
+  <h1>CUDA Visual Handbook</h1>
+  <p class="lede">Every folder of this repository as one infographic: where the data lives, how the threads move it, the code that does it, and the numbers your own GPU produced.</p>
+  <div class="chips"><span class="chip host">Host RAM · PCIe</span><span class="chip hbm">Global / HBM</span><span class="chip l2">L2 cache</span><span class="chip smem">Shared memory / L1</span><span class="chip reg">Registers</span></div>
+</header>
+
+<main>
+<section class="card" id="anatomy"><h2><span class="n">01</span>Anatomy of a GPU — click any SM</h2>
+  <div class="anat">
+    <div class="body">
+      <div class="th" role="group" aria-label="Map the thread hierarchy onto the hardware">
+        <span class="zk" style="align-self:center">Thread hierarchy →</span>
+        <button data-lv="grid">Grid</button><button data-lv="block">Block</button><button data-lv="warp">Warp</button><button data-lv="thread">Thread</button>
+      </div>
+      <svg id="gpu" viewBox="0 0 700 420" width="100%" role="img" aria-labelledby="gpuT gpuD">
+        <title id="gpuT">GPU anatomy</title>
+        <desc id="gpuD">A host CPU with system RAM connects over PCIe to a GPU containing HBM stacks, a shared L2 cache and 48 streaming multiprocessors. SMs are buttons that open a detail view.</desc>
+      </svg>
+      <p id="thx" class="tip" aria-live="polite">Pick a level of the thread hierarchy to see where it runs, or click an SM to open it up.</p>
+    </div>
+    <div class="zoom" id="zoom" aria-live="polite"></div>
+  </div>
+</section>
+
+<section class="card"><h2><span class="n">02</span>The memory hierarchy, all levels on</h2>
+  <div class="split"><div class="body"><div id="mh"></div></div>
+  <div class="side">
+    <h3>The one rule behind every page</h3>
+    <p>Each step down the hierarchy is roughly an order of magnitude faster and smaller. Fast kernels load from HBM once, reuse from shared memory and registers many times, and write back once.</p>
+    <p>Each page uses these five colours the same way, so a coloured chip or arrow always points to the same level.</p>
+    <div class="legend"><span style="--c:var(--host)">host</span><span style="--c:var(--hbm)">HBM</span><span style="--c:var(--l2)">L2</span><span style="--c:var(--smem)">shared</span><span style="--c:var(--reg)">registers</span></div>
+  </div></div>
+</section>
+
+<div id="contents"></div>
+<div id="toc"></div>
+
+<section class="card" id="run"><h2><span class="n">03</span>How to run</h2>
+  <div class="split"><div class="body">
+<pre class="code"><span class="c"># 1. one-time: Python venv + CUTLASS headers (tools/setup.sh)</span>
+make setup
+<span class="c"># 2. build + run every CUDA program (.cu with main) and every .py</span>
+make all                  <span class="c"># or: make run F=004  (only paths containing "004")</span>
+<span class="c"># 3. serve the handbook from the repo root</span>
+make serve                <span class="c"># python3 -m http.server 8000</span>
+<span class="c"># then open http://localhost:8000</span></pre>
+    <p style="margin-top:12px"><code>tools/run_all.sh</code> compiles each <code>.cu</code> that has a <code>main</code> with <code>nvcc -O2 -std=c++17 -arch=native</code> (override with <code>NVCC</code>, <code>ARCH</code>), links cuBLAS, cuBLASLt, cuRAND, cuSPARSE and cuFFT, and adds the CUTLASS include paths. Each program runs from its own folder with a <code>TMO</code> = 120 s timeout. Python files run with <code>.venv/bin/python</code> when present.</p>
+  </div>
+  <div class="side">
+    <h3>What gets recorded</h3>
+    <div class="kv">
+      <code>results/results.tsv</code><span>one row per program: status, kind (cu/py), file, seconds</span>
+      <code>results/logs/</code><span>full build + run output per file</span>
+      <code>results/bin/</code><span>compiled binaries</span>
+      <code>make clean</code><span>removes bin/ and logs/</span>
+    </div>
+    <h3 style="margin-top:12px">Status meanings</h3>
+    <div class="kv">
+      <span class="badge ok">PASS</span><span>exit code 0, no error text in the log</span>
+      <span class="badge part">CHECK</span><span>exit 0, but the log mentions FAIL / mismatch / error</span>
+      <span class="badge no">FAIL</span><span>non-zero exit (or BUILD failure, or py TIMEOUT)</span>
+    </div>
+    <div class="note">The badges on the contents cards and every page's "Real run on GPU" card read these files, so they only appear when the handbook is served over HTTP after <code>make all</code>.</div>
+  </div></div>
+</section>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+
+<script src="handbook/hb.js"></script>
+<script>
+(function(){
+  const NS='http://www.w3.org/2000/svg';
+  const mk=(tag,attrs,txt)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(txt!=null)e.textContent=txt;return e;};
+  const svg=document.getElementById('gpu');
+  const add=(p,tag,a,t)=>{const e=mk(tag,a,t);p.appendChild(e);return e;};
+  // host
+  add(svg,'rect',{x:10,y:120,width:120,height:180,rx:10,fill:'rgba(176,131,240,.14)',stroke:'var(--host)'});
+  add(svg,'text',{x:70,y:144,'text-anchor':'middle',fill:'var(--host)','font-size':13},'HOST');
+  add(svg,'rect',{x:26,y:156,width:88,height:50,rx:6,fill:'#161b22',stroke:'var(--host)'});
+  add(svg,'text',{x:70,y:186,'text-anchor':'middle',fill:'#e6edf3','font-size':12},'CPU');
+  add(svg,'rect',{x:26,y:216,width:88,height:66,rx:6,fill:'#161b22',stroke:'var(--host)'});
+  add(svg,'text',{x:70,y:244,'text-anchor':'middle',fill:'#e6edf3','font-size':12},'System RAM');
+  add(svg,'text',{x:70,y:264,'text-anchor':'middle',fill:'#8b97a8','font-size':10},'malloc / pinned');
+  // PCIe
+  const pc=add(svg,'g',{id:'pcie'});
+  add(pc,'rect',{x:134,y:198,width:52,height:22,rx:4,fill:'rgba(176,131,240,.3)',stroke:'var(--host)'});
+  add(pc,'text',{x:160,y:192,'text-anchor':'middle',fill:'var(--host)','font-size':10},'PCIe');
+  add(pc,'text',{x:160,y:236,'text-anchor':'middle',fill:'#8b97a8','font-size':9},'~25 GB/s');
+  add(pc,'text',{x:160,y:248,'text-anchor':'middle',fill:'#8b97a8','font-size':9},'cudaMemcpy');
+  // GPU package
+  const gx=190,gy=20,gw=500,gh=380;
+  add(svg,'rect',{x:gx,y:gy,width:gw,height:gh,rx:14,fill:'#11161e',stroke:'#2a3342','stroke-width':2,id:'gpubox'});
+  add(svg,'text',{x:gx+gw/2,y:gy+18,'text-anchor':'middle',fill:'#8b97a8','font-size':11},'GPU (illustrative layout, not a specific chip)');
+  // HBM stacks
+  const hbm=add(svg,'g',{id:'hbm'});
+  [[gx+10,gy+40],[gx+10,gy+210],[gx+gw-58,gy+40],[gx+gw-58,gy+210]].forEach(([x,y])=>{
+    add(hbm,'rect',{x:x,y:y,width:48,height:150,rx:6,fill:'rgba(224,130,61,.2)',stroke:'var(--hbm)'});
+    add(hbm,'text',{x:x+24,y:y+80,'text-anchor':'middle',fill:'var(--hbm)','font-size':11,transform:'rotate(-90 '+(x+24)+' '+(y+75)+')'},'HBM stack');});
+  // L2
+  const l2y=gy+194;
+  add(svg,'rect',{x:gx+66,y:l2y,width:gw-132,height:22,rx:4,fill:'rgba(201,162,39,.25)',stroke:'var(--l2)',id:'l2'});
+  add(svg,'text',{x:gx+gw/2,y:l2y+15,'text-anchor':'middle',fill:'var(--l2)','font-size':11},'L2 cache — shared by every SM');
+  // SMs: 2 halves x 3 rows x 8
+  const smG=add(svg,'g',{id:'sms'});let id=0;
+  [gy+40,gy+228].forEach(by=>{for(let r=0;r<3;r++)for(let c=0;c<8;c++){
+    const x=gx+70+c*45.5,y=by+r*52;
+    const g=add(smG,'g',{class:'sm',tabindex:0,role:'button','aria-label':'Streaming multiprocessor '+id,'data-id':id});
+    add(g,'rect',{class:'smr',x:x,y:y,width:40,height:46,rx:4,fill:'rgba(91,157,255,.14)',stroke:'var(--reg)'});
+    add(g,'text',{x:x+20,y:y+20,'text-anchor':'middle',fill:'#c3cdd9','font-size':9},'SM');
+    add(g,'text',{x:x+20,y:y+34,'text-anchor':'middle',fill:'#8b97a8','font-size':9},id);
+    id++;}});
+  // zoom panel
+  const zoom=document.getElementById('zoom');
+  function drawZoom(sm,lv){
+    const W=320,Hh=360;let s=`<h3 style="margin:0 0 4px">Inside SM ${sm}</h3><div class="zk">typical recent SM, numbers vary by generation</div>`;
+    s+=`<svg viewBox="0 0 ${W} ${Hh}" width="100%" role="img" aria-label="SM detail: four partitions each with a warp scheduler, register file, 32 lanes and a tensor core, above a shared memory / L1 array of 32 banks">`;
+    s+=`<rect x="1" y="1" width="${W-2}" height="${Hh-2}" rx="10" fill="#0d1117" stroke="${lv==='block'?'var(--accent)':'#2a3342'}" stroke-width="${lv==='block'?3:1}"/>`;
+    for(let p=0;p<4;p++){const x=10+(p%2)*152,y=10+Math.floor(p/2)*140,on=(lv==='warp'||lv==='thread')&&p===0;
+      s+=`<rect x="${x}" y="${y}" width="146" height="132" rx="7" fill="#161b22" stroke="${on?'var(--accent)':'#2a3342'}" stroke-width="${on?2.5:1}"/>`;
+      s+=`<rect x="${x+6}" y="${y+6}" width="134" height="18" rx="3" fill="rgba(118,185,0,.15)" stroke="var(--accent)"/><text x="${x+73}" y="${y+19}" text-anchor="middle" fill="var(--accent)" font-size="8">warp scheduler + dispatch</text>`;
+      s+=`<rect x="${x+6}" y="${y+30}" width="134" height="30" rx="3" fill="rgba(91,157,255,.2)" stroke="var(--reg)"/><text x="${x+73}" y="${y+44}" text-anchor="middle" fill="var(--reg)" font-size="8">register file 16K × 32-bit</text><text x="${x+73}" y="${y+55}" text-anchor="middle" fill="#8b97a8" font-size="8">64 KiB per partition</text>`;
+      for(let l=0;l<32;l++){const lx=x+6+(l%16)*8.4,ly=y+66+Math.floor(l/16)*12;const lon=lv==='thread'&&p===0&&l===5;const won=(lv==='warp'||lv==='thread')&&p===0;
+        s+=`<rect x="${lx}" y="${ly}" width="7.4" height="10" rx="1" fill="${lon?'var(--accent)':won?'rgba(118,185,0,.35)':'rgba(91,157,255,.25)'}"/>`;}
+      s+=`<text x="${x+73}" y="${y+102}" text-anchor="middle" fill="#8b97a8" font-size="8">32 lanes (FP32 / INT / LD-ST)</text>`;
+      s+=`<rect x="${x+6}" y="${y+108}" width="134" height="18" rx="3" fill="rgba(176,131,240,.2)" stroke="var(--host)"/><text x="${x+73}" y="${y+121}" text-anchor="middle" fill="var(--host)" font-size="8">tensor core (MMA tiles)</text>`;}
+    const sy=294;
+    s+=`<rect x="10" y="${sy}" width="300" height="56" rx="6" fill="rgba(47,182,124,.14)" stroke="var(--smem)" stroke-width="${lv==='block'?2.5:1}"/>`;
+    s+=`<text x="160" y="${sy+14}" text-anchor="middle" fill="var(--smem)" font-size="8.5">shared memory / L1 · up to ~228 KiB · 32 banks × 4 B</text>`;
+    for(let b=0;b<32;b++)s+=`<rect x="${14+b*9.2}" y="${sy+22}" width="8" height="26" rx="1" fill="rgba(47,182,124,${b%2?.35:.55})"/>`;
+    s+='</svg>';
+    s+='<p style="font-size:13px;margin:8px 0 0;color:#c3cdd9">A <b>block</b> lives on one SM for its whole life and owns a slice of shared memory. The SM splits it into <b>warps</b> of 32 threads; each scheduler issues one warp instruction per cycle to its 32 lanes. A <b>thread</b>\'s variables live in registers; when registers run out they spill to "local" memory, which is really HBM.</p>';
+    zoom.innerHTML=s;
+  }
+  let curSM=0,curLv='';
+  function select(i){curSM=i;svg.querySelectorAll('.sm').forEach(g=>g.classList.toggle('sel',+g.dataset.id===i&&curLv!=='grid'));drawZoom(i,curLv);}
+  svg.querySelectorAll('.sm').forEach(g=>{
+    g.addEventListener('click',()=>select(+g.dataset.id));
+    g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(+g.dataset.id);}});
+  });
+  const TX={
+    grid:'<b>Grid</b> = every block of one kernel launch, spread over all SMs. Blocks run in any order; the grid reads and writes global memory (HBM) through L2. Click again to clear.',
+    block:'<b>Block</b> = up to 1024 threads scheduled onto one SM (several blocks can share an SM). Its threads can sync with __syncthreads() and share the green shared-memory array.',
+    warp:'<b>Warp</b> = 32 consecutive threads of a block, issued together by one warp scheduler. Divergent branches inside a warp run one after the other.',
+    thread:'<b>Thread</b> = one lane. Its private variables live in the register file (blue); threadIdx, blockIdx and blockDim say which data it owns.'};
+  const thx=document.getElementById('thx');
+  document.querySelectorAll('[data-lv]').forEach(b=>b.addEventListener('click',()=>{
+    curLv=curLv===b.dataset.lv?'':b.dataset.lv;
+    document.querySelectorAll('[data-lv]').forEach(x=>{x.classList.toggle('on',x.dataset.lv===curLv);x.setAttribute('aria-pressed',x.dataset.lv===curLv);});
+    svg.classList.toggle('hl-grid',curLv==='grid');
+    thx.innerHTML=curLv?TX[curLv]:'Pick a level of the thread hierarchy to see where it runs, or click an SM to open it up.';
+    select(curSM);
+  }));
+  select(0);
+  HB.hierarchy('#mh',['host','hbm','l2','smem','reg']);
+
+  // ---------------- table of contents
+  const C=(s)=>s.split(' ');
+  const PARTS=[
+   {t:'Part I · Foundations',d:'Top-level examples 001–017: first kernels to classic parallel patterns.',items:[
+    ['001','001-Vector-Addition','Vector addition','The first kernel: one thread per element, host ↔ device copies, grid and block sizes.','host hbm reg'],
+    ['002','002-Matrix-Addition','Matrix addition','2D grids and blocks: map (row, col) to a thread and a flat index.','hbm reg'],
+    ['003','003-Matrix-Vector-Multiplication','Matrix-vector multiply','One thread per output row; why row-major access patterns matter.','hbm reg'],
+    ['004','004-Reduction-Sum','Reduction (sum)','Threads cooperate: a shared-memory tree adds N numbers.','hbm smem reg'],
+    ['005','005-Tiled-Matrix-Multiply','Tiled matrix multiply','Load tiles of A and B into shared memory once, reuse them many times.','hbm smem reg'],
+    ['006','006-Timing-With-Events','Timing with events','Kernel launches are asynchronous: measure on the GPU with CUDA events.','host hbm'],
+    ['007','007-Streams','Streams','Overlap copies and compute by queueing work in several streams.','host hbm'],
+    ['008','008-Histogram','Histogram & atomics','Many threads hit the same bin: atomics and shared-memory privatization.','hbm smem'],
+    ['009','009-Prefix-Scan','Prefix scan','A running total that looks sequential but runs in parallel.','hbm smem reg'],
+    ['010','010-Convolution-1D','1D convolution','Stencil with constant-memory weights and shared-memory halos.','hbm smem reg'],
+    ['011','011-Unified-Memory','Unified memory','One managed pointer for host and device; the driver migrates pages.','host hbm'],
+    ['012','012-Warp-Shuffle','Warp shuffle','Swap registers inside a warp: reduction without shared memory or barriers.','reg'],
+    ['013','013-Blur-2D','2D blur','3×3 box filter: the 2D stencil with a tile plus halo.','hbm smem'],
+    ['014','014-Matrix-Transpose','Matrix transpose','Pure memory behaviour: coalescing and shared-memory bank conflicts.','hbm smem'],
+    ['015','015-Bitonic-Sort','Bitonic sort','A sorting network: fixed compare pairs, every stage fully parallel.','hbm smem'],
+    ['016','016-Stream-Compaction','Stream compaction','Filter in order: compute each output position with a scan.','hbm smem'],
+    ['017','017-Game-of-Life','Game of Life','2D stencil with double buffering: every cell updates at once.','hbm smem']]},
+   {t:'Part II · Performance Engineering',d:'Curriculum 20–27: measure, then climb the optimisation ladders.',items:[
+    ['20','curriculum/20-profiling-and-roofline','Profiling & roofline','Answer "how fast, what limits it, how far from peak" with evidence.','hbm l2 smem'],
+    ['21','curriculum/21-memory-optimisation','Memory optimisation','Coalescing, vector loads, caching: most inference kernels are memory-bound.','hbm l2 smem'],
+    ['22','curriculum/22-reduction-scan-ladder','Reduction / scan / softmax ladder','Step-by-step rungs from naive to warp-level and fused kernels.','hbm smem reg'],
+    ['23','curriculum/23-gemm-ladder','GEMM ladder','From a 10-line kernel to near-cuBLAS: tiling, register blocking, vector loads.','hbm smem reg'],
+    ['24','curriculum/24-tensor-cores','Tensor cores','WMMA / MMA fragments: matrix tiles multiplied in hardware.','smem reg'],
+    ['25','curriculum/25-cublas-and-cublaslt','cuBLAS & cuBLASLt','Call the libraries right: column-major, precisions, batching, epilogues.','hbm'],
+    ['26','curriculum/26-cutlass-and-cute','CUTLASS & CuTe','Layouts, tiles and swizzles as composable C++ abstractions.','hbm smem reg'],
+    ['27','curriculum/27-nvidia-library-tour','Library tour','When to reach for CUB, Thrust, cuSPARSE, cuFFT, cuRAND, cuDNN and more.','hbm']]},
+   {t:'Part III · LLM Inference',d:'Curriculum 28–34: from kernel DSLs to serving at scale.',items:[
+    ['28','curriculum/28-triton-and-kernel-dsls','Triton & kernel DSLs','Write block-level kernels in Python and compare against CUDA.','hbm smem'],
+    ['29','curriculum/29-attention-and-fused-kernels','Attention & fused kernels','Softmax to FlashAttention to Flash-Decoding.','hbm smem reg'],
+    ['30','curriculum/30-llm-inference-fundamentals','LLM inference fundamentals','Prefill vs decode, KV cache, and why decode is bandwidth-bound.','hbm l2'],
+    ['31','curriculum/31-quantization','Quantization','INT8 / INT4 / FP8 layouts, scales and dequantising on the fly.','hbm reg'],
+    ['32','curriculum/32-inference-engines-and-serving','Engines & serving','Continuous batching, paged KV, prefix caching, speculative decoding.','host hbm'],
+    ['33','curriculum/33-multi-gpu-and-distributed-inference','Multi-GPU inference','Tensor / pipeline parallelism and the collectives that connect GPUs.','host hbm'],
+    ['34','curriculum/34-capstones-and-career-path','Capstones & career path','Four portfolio projects, rubrics, interview questions and a study plan.','hbm smem reg']]},
+   {t:'Part IV · Parallel Algorithms',d:'Curriculum 35–40: redesigning classic algorithms for thousands of threads.',items:[
+    ['35','curriculum/35-parallel-algorithm-design','Parallel algorithm design','Work, span and Brent; reduction, scan, histogram and merge redesigned.','hbm smem reg'],
+    ['36','curriculum/36-sorting-algorithms','Sorting algorithms','Bitonic networks, merge path, LSD radix, sample sort and top-k.','hbm smem reg'],
+    ['37','curriculum/37-graph-algorithms','Graph algorithms','CSR, frontier BFS, direction-optimising BFS, SSSP, CC and PageRank.','hbm l2 reg'],
+    ['38','curriculum/38-sparse-and-dense-linear-algebra','Sparse & dense linear algebra','SpMV formats, blocked LU / Cholesky / QR, CG and batched tiny solves.','hbm l2 smem reg'],
+    ['39','curriculum/39-scientific-and-classic-algorithms','Scientific & classic algorithms','Stencils, FFT, N-body, Monte Carlo, DP wavefronts, Floyd-Warshall.','hbm smem reg'],
+    ['40','curriculum/40-inference-algorithms','Inference algorithms','Online softmax, FlashAttention, paging, batching, speculation, MoE routing.','host hbm smem reg']]},
+   {t:'Part V · Deep-dive visuals',d:'Existing stand-alone interactive pages.',items:[
+    ['V1','curriculum/visual','GPU memory layout pages','15 interactive pages: coalescing, banks, GEMM movement, KV cache, swizzles and more.','hbm l2 smem reg',true],
+    ['V2','visual-guide','CUDA, line by line','The interactive visual guide that walks through CUDA code line by line.','host hbm smem reg',true]]}
+  ];
+  const NM={host:'host',hbm:'HBM',l2:'L2',smem:'smem',reg:'reg'};
+  const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  document.getElementById('toc').innerHTML=PARTS.map((p,pi)=>`<div class="part"><h2>${esc(p.t)}</h2><span>${esc(p.d)}</span></div><div class="toc">`+
+    p.items.map(it=>`<a class="tc" href="${it[1]}/index.html" data-path="${it[1]}"><div class="hd"><span class="no">${it[0]}</span><span class="tt">${esc(it[2])}</span>${it[5]?'':'<span class="badge" hidden></span>'}</div><p>${esc(it[3])}</p><div class="chips">${C(it[4]).map(k=>`<span class="chip ${k}">${NM[k]}</span>`).join('')}</div></a>`).join('')+'</div>').join('');
+  // status badges from results/results.tsv
+  (async()=>{
+    try{
+      const r=await fetch('results/results.tsv');if(!r.ok)return;
+      const rows=(await r.text()).trim().split('\n').slice(1).map(l=>l.split('\t')).filter(x=>x.length>=3);
+      if(!rows.length)return;
+      document.querySelectorAll('.tc[data-path]').forEach(a=>{
+        const b=a.querySelector('.badge');if(!b)return;
+        const pre='./'+a.dataset.path+'/',mine=rows.filter(x=>x[2].startsWith(pre));
+        if(!mine.length)return;
+        const pass=mine.filter(x=>x[0]==='PASS').length;
+        b.textContent=pass+'/'+mine.length+' PASS';
+        b.className='badge '+(pass===mine.length?'ok':pass?'part':'no');
+        b.title=mine.map(x=>x[0]+'  '+x[2].replace('./','')).join('\n');
+        b.hidden=false;
+      });
+    }catch(e){/* served from file:// or no results yet: badges stay hidden */}
+  })();
+})();
+</script>
+</body>
+</html>

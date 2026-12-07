@@ -1,0 +1,3 @@
+rope   max abs err = 1.524e-05
+rope   norm before/after relative diff = 1.438e-08 (rotation preserves length)
+swiglu max abs err = 9.537e-07

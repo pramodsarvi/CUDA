@@ -1,0 +1,3 @@
+route mismatches=0 load mismatches=0  PASS
+per-expert load: 472 215 236 211 228 227 243 216
+dropped (over capacity 320) = 152 of 2048 assignments

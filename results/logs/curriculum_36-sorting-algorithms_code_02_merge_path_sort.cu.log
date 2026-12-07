@@ -1,0 +1,6 @@
+merge-path sort n=1         OK
+merge-path sort n=5         OK
+merge-path sort n=1000      OK
+merge-path sort n=1048576   OK
+merge-path sort n=1060921   OK
+ALL OK

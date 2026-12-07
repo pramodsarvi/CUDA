@@ -1,0 +1,41 @@
+row_ptr [0, 2, 4, 6, 9, 11, 12]
+col_idx [1, 2, 0, 3, 0, 3, 1, 2, 4, 3, 5, 4]
+
+== BFS levels (top-down), edges examined per level
+level 0: frontier=[0] edges examined=2 -> next=[1, 2]
+level 1: frontier=[1, 2] edges examined=4 -> next=[3]
+level 2: frontier=[3] edges examined=3 -> next=[4]
+level 3: frontier=[4] edges examined=2 -> next=[5]
+level 4: frontier=[5] edges examined=1 -> next=[]
+dist [0, 1, 1, 2, 3, 4] total edges examined 12
+
+== Bottom-up at level 1 (frontier {1,2}): who is unvisited and what they scan
+ v=3: looked at 1 neighbours, parent=1
+ v=4: looked at 2 neighbours, parent=None
+ v=5: looked at 1 neighbours, parent=None
+
+== SSSP: Dijkstra vs synchronous Bellman-Ford rounds
+dijkstra [0, 4, 1, 5, 7, 10]
+round 1: dist=[0, 4, 1, 'inf', 'inf', 'inf'] next frontier=[1, 2]
+round 2: dist=[0, 4, 1, 5, 'inf', 'inf'] next frontier=[3]
+round 3: dist=[0, 4, 1, 5, 7, 'inf'] next frontier=[4]
+round 4: dist=[0, 4, 1, 5, 7, 10] next frontier=[5]
+round 5: dist=[0, 4, 1, 5, 7, 10] next frontier=[]
+
+== Connected components: 8 vertices (extra edge 6-7)
+LP round 1: [0, 0, 0, 1, 3, 4, 6, 6]
+LP round 2: [0, 0, 0, 0, 1, 3, 6, 6]
+LP round 3: [0, 0, 0, 0, 0, 1, 6, 6]
+LP round 4: [0, 0, 0, 0, 0, 0, 6, 6]
+LP round 5: [0, 0, 0, 0, 0, 0, 6, 6]
+LP rounds incl. confirming round: 5
+after hook 1: [0, 0, 0, 1, 3, 4, 6, 6]
+ jump 1: [0, 0, 0, 0, 1, 3, 6, 6]
+ jump 2: [0, 0, 0, 0, 0, 0, 6, 6]
+ jump 3: [0, 0, 0, 0, 0, 0, 6, 6]
+hook 2 changes anything? False
+
+== PageRank, 4 vertices, d=0.85
+outdeg [2, 1, 1, 1] in-neighbours [[2], [0], [0, 1, 3], []]
+iter 1: [0.25, 0.14375, 0.56875, 0.0375] sum=1.0000000
+iter 2: [0.5209375, 0.14375, 0.2978125, 0.0375] sum=1.0000000

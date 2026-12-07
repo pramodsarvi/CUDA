@@ -1,0 +1,5 @@
+max |TP - reference| = 2.6645352591003757e-15
+row-split W1 w/o sync is wrong by: 1.2240491012394292
+all-reduce elements per MLP: 320 (independent of F and N)
+
+heads/rank = 4; KV heads 8 < TP 16 -> each KV head replicated on 2 ranks (KV cache memory per GPU does not shrink below 1 KV head)

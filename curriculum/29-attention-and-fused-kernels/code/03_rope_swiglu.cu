@@ -1,13 +1,13 @@
 // 03_rope_swiglu.cu -- rotary embeddings (RoPE, "rotate-half" layout) and a fused SwiGLU activation
 // Build: nvcc -O3 -arch=native -o rope_swiglu 03_rope_swiglu.cu
 // Run:   ./rope_swiglu
-// STATUS: untested here. Expected: errors ~1e-5 (RoPE: float angles up to ~500 rad vs double reference) / ~1e-6 (SwiGLU) and the "norm preserved" check ~1e-6 (rotation keeps length).
+// STATUS: verified on GPU (RTX 4070, CUDA 13.0). Expected: errors ~1e-5 (RoPE: float angles up to ~500 rad vs double reference) / ~1e-6 (SwiGLU) and the "norm preserved" check ~1e-6 (rotation keeps length).
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
 #include <vector>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(e),__FILE__,__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(err_),__FILE__,__LINE__);exit(1);}}while(0)
 
 // RoPE, "rotate-half" (GPT-NeoX / Llama-HF style): element i is paired with element i + D/2.
 //   freq_i = base^(-2i/D),  angle = pos * freq_i

@@ -15,7 +15,7 @@
 #include <cuda_runtime.h>
 #define D 64
 #define BC 128
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__);exit(1);}}while(0)
 
 __global__ void attn_fwd(const float* Q, const float* K, const float* V, float* O, int N) {
     __shared__ float q[D];

@@ -2,7 +2,7 @@
 // Shows exactly which thread owns which element -- the thing WMMA hides.
 // Build: nvcc -O2 -arch=sm_80 -o mma_ptx mma_ptx.cu     (needs sm_80+ for m16n8k16)
 // Run:   ./mma_ptx
-// UNTESTED in authoring environment. Expected output: "PASS max err ~0".
+// verified on GPU (RTX 4070, CUDA 13.0). Expected output: "PASS max err ~0".
 // If it FAILs, re-check the layout formulas against the PTX ISA section on
 // "Matrix fragments for mma.m16n8k16" (the lesson text reproduces them from memory).
 #include <cstdio>

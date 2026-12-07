@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# RUN_ARGS: --bw 256
 """cost_model.py -- back-of-envelope calculator for memory-bound kernels.
 Pure Python, no GPU needed. Run:  python3 cost_model.py --bw 900 --n 16777216
 

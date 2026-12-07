@@ -8,7 +8,7 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__); exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__); exit(1);}}while(0)
 
 // ------------------------------------------------------------ host formats
 struct CSR { int n; std::vector<int> ptr, col; std::vector<double> val; };

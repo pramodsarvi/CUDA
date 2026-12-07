@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>003 · Matrix-Vector Multiplication — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.mv{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.mat{display:grid;grid-template-columns:repeat(10,28px);gap:3px}
+.vec{display:grid;grid-template-columns:28px;gap:3px}
+.mat div,.vec div{height:28px;border-radius:4px;background:var(--panel2);border:1px solid var(--line);font:10px var(--mono);display:flex;align-items:center;justify-content:center;color:var(--mute);transition:.2s}
+.rd{background:var(--hbm-bg)!important;border-color:var(--hbm)!important;color:var(--hbm)!important}
+.l1{background:var(--l2-bg)!important;border-color:var(--l2)!important;color:var(--l2)!important}
+.wr{background:var(--accent-bg)!important;border-color:var(--accent)!important;color:var(--accent)!important}
+.op{font:700 20px var(--mono);color:var(--mute)}
+.regs{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.regs span{font:11px var(--mono);padding:4px 7px;border-radius:6px;background:var(--reg-bg);border:1px solid var(--reg);color:var(--reg)}
+@media(max-width:600px){.mat{grid-template-columns:repeat(10,22px)}.vec{grid-template-columns:22px}.mat div,.vec div{height:22px}}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../002-Matrix-Addition/index.html">◀ 002 Matrix Addition</a>
+  <a class="nav" href="../004-Reduction-Sum/index.html">004 Reduction ▶</a>
+</div></div>
+
+<header class="hero">
+  <div class="kicker">Example 003 · Dot products</div>
+  <h1>Matrix × Vector: one thread per output row</h1>
+  <p class="lede"><code>vectorMatrixMult</code> gives each thread one row of the 10×10 matrix A; it walks the row, multiplies by vector B, and keeps a running <code>sum</code> in a register before writing <code>C[i]</code>.</p>
+  <div class="chips"><span class="chip host">Host RAM + PCIe</span><span class="chip hbm">Global memory</span><span class="chip l2">L1/L2 cache (B reuse)</span><span class="chip reg">Registers (sum)</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+<div class="split"><div class="body">
+<svg viewBox="0 0 620 300" width="100%" role="img" aria-label="Row i of A times vector B gives C[i]; thread i owns row i and accumulates ten products in a register">
+  <text x="10" y="18" fill="#8b97a8" font-size="12">C[i] = Σⱼ A[i·N + j] · B[j]     N = 10, all A = 1.0, all B = 2.0</text>
+  <g id="ideaA"></g>
+  <text x="300" y="160" fill="#8b97a8" font-size="22">×</text>
+  <g id="ideaB"></g>
+  <text x="380" y="160" fill="#8b97a8" font-size="22">=</text>
+  <g id="ideaC"></g>
+  <text x="480" y="60" fill="#5b9dff" font-size="11">thread 3:</text>
+  <text x="480" y="78" fill="#e6edf3" font-size="11">sum = 0</text>
+  <text x="480" y="96" fill="#e6edf3" font-size="11">for j in 0..9:</text>
+  <text x="480" y="114" fill="#e6edf3" font-size="11">  sum += A[30+j]*B[j]</text>
+  <text x="480" y="132" fill="#e6edf3" font-size="11">C[3] = sum = 20</text>
+</svg>
+</div><div class="side">
+<h3>Mapping</h3>
+<p>Launch: <code>blocksize = 256</code>, <code>gridsize = (10+255)/256 = 1</code>. Threads 0–9 own rows; 246 exit at <code>if (i &lt; N)</code>.</p>
+<p>Each thread does <b>N multiply-adds</b> — more work per thread than 001/002, and the result is a <b>reduction</b> along a row kept in a single register.</p>
+<p>Every thread reads <b>all of B</b>. Ten threads ask for the same <code>B[j]</code> at the same moment, which the hardware serves as one broadcast.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+<div id="hier"></div>
+<svg viewBox="0 0 620 200" width="100%" role="img" aria-label="Data flow: A 400 bytes and B 40 bytes in global memory flow to registers; C 40 bytes written back" style="margin-top:12px">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c3cdd9"/></marker></defs>
+  <rect x="10" y="20" width="170" height="160" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+  <text x="22" y="42" fill="#e0823d" font-size="13">Global (HBM)</text>
+  <text x="22" y="70" fill="#e6edf3" font-size="12">d_a 10×10 = 400 B</text>
+  <text x="22" y="94" fill="#e6edf3" font-size="12">d_b 10 = 40 B</text>
+  <text x="22" y="160" fill="#e6edf3" font-size="12">d_c 10 = 40 B</text>
+  <rect x="240" y="60" width="140" height="70" rx="10" fill="rgba(201,162,39,.14)" stroke="#c9a227"/>
+  <text x="252" y="82" fill="#c9a227" font-size="13">L1 / L2</text>
+  <text x="252" y="104" fill="#e6edf3" font-size="11">B[j] hit 9 of 10×</text>
+  <rect x="450" y="40" width="160" height="120" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+  <text x="462" y="62" fill="#5b9dff" font-size="13">Registers / thread</text>
+  <text x="462" y="86" fill="#e6edf3" font-size="11">sum (accumulator)</text>
+  <text x="462" y="106" fill="#e6edf3" font-size="11">A[i*N+j], B[j]</text>
+  <text x="462" y="126" fill="#e6edf3" font-size="11">i, j, N</text>
+  <path d="M180 70H448" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/><text x="190" y="56" fill="#e0823d" font-size="10">A: 4 B × 10 per thread (once)</text>
+  <path d="M180 96H238" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M380 96H448" stroke="#c9a227" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M448 150H182" stroke="#76b900" stroke-width="2" marker-end="url(#ar)"/><text x="260" y="170" fill="#76b900" font-size="10">C[i]: 4 B per thread, once</text>
+</svg>
+</div><div class="side">
+<h3>Shared memory: not used (yet)</h3>
+<p>This kernel goes straight from global memory to registers. Two inefficiencies follow:</p>
+<p>1. <b>A is read with stride N</b> across a warp (thread i reads A[i·N+j]) → poor coalescing.</p>
+<p>2. <b>B is re-read by every thread</b>; only caches save it.</p>
+<div class="tip">With shared memory, a block would cooperatively load a chunk of B once into <code>__shared__ float xs[256]</code> (1 KB), then every thread reads it from on-chip memory. A warp-per-row layout (lanes stride along j, then a shuffle reduce) fixes coalescing of A.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2>
+<div class="body">
+<div id="step"></div>
+<div class="mv">
+  <div><div style="font:11px var(--mono);color:var(--mute)">A (global)</div><div class="mat" id="mA"></div></div>
+  <span class="op">×</span>
+  <div><div style="font:11px var(--mono);color:var(--mute)">B</div><div class="vec" id="vB"></div></div>
+  <span class="op">=</span>
+  <div><div style="font:11px var(--mono);color:var(--mute)">C</div><div class="vec" id="vC"></div></div>
+</div>
+<div class="regs" id="regs" aria-live="polite"></div>
+<div class="legend"><span style="--c:var(--hbm)">read from HBM</span><span style="--c:var(--l2)">same address for all threads (cache broadcast)</span><span style="--c:var(--accent)">written</span><span style="--c:var(--reg)">register sum per thread</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">vectorMatrixMult</span>(<span class="k">const float</span>* A, <span class="k">const float</span>* B, <span class="k">float</span>* C, <span class="k">int</span> N) {
+    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="k">if</span> (i &lt; N) {
+<span class="hl">      <span class="k">float</span> sum = <span class="s">0.0f</span>;                  <span class="c">// register</span></span>
+      <span class="k">for</span> (<span class="k">int</span> j = <span class="s">0</span>; j &lt; N; j++) {
+<span class="hl">         sum += A[i*N+j] * B[j];          <span class="c">// 2 loads, 1 FMA</span></span>
+      }
+<span class="hl">      C[i] = sum;                          <span class="c">// 1 store</span></span>
+    }
+}
+<span class="k">int</span> blocksize = <span class="s">256</span>;
+<span class="k">int</span> gridsize = (N + blocksize - <span class="s">1</span>) / blocksize;
+<span class="f">vectorMatrixMult</span>&lt;&lt;&lt;gridsize, blocksize&gt;&gt;&gt;(d_a, d_b, d_c, N);
+cudaDeviceSynchronize();</pre>
+</div><div class="side">
+<h3>Annotations</h3>
+<p><b>Accumulator in a register</b>: writing to <code>C[i]</code> inside the loop would cost N global stores; one register keeps it to one.</p>
+<p><b>The FMA</b>: <code>sum += a*b</code> compiles to a single fused multiply-add instruction = 2 FLOPs.</p>
+<p><b>Same <code>j</code> for every lane</b> at each iteration → B[j] is a uniform (broadcast) load, while A[i*N+j] is strided by N.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<div class="body">
+<div class="controls"><label for="nS">N = <output id="nO">4096</output></label><input type="range" id="nS" min="4" max="15" value="12" aria-label="log2 of matrix size"></div>
+<div class="grid3">
+  <div class="stat hbm"><div class="k">Min HBM bytes 4(N²+2N)</div><div class="v" id="sB">–</div></div>
+  <div class="stat"><div class="k">FLOPs 2N²</div><div class="v" id="sF">–</div></div>
+  <div class="stat bad"><div class="k">Arithmetic intensity</div><div class="v" id="sI">–</div></div>
+  <div class="stat ok"><div class="k">Time @ 900 GB/s</div><div class="v" id="sT">–</div></div>
+  <div class="stat"><div class="k">Threads doing work</div><div class="v" id="sW">–</div></div>
+  <div class="stat"><div class="k">Bottleneck</div><div class="v" style="font-size:16px">HBM bandwidth</div></div>
+</div>
+<p class="note">Every element of A is used exactly once, so matrix-vector is always memory-bound (~0.5 FLOP/byte). Note also: with one thread per row, only N threads exist — at N=4096 that is just 16 blocks, too few to fill a large GPU.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager"><a class="prev" href="../002-Matrix-Addition/index.html"><small>◀ Previous</small>002 · Matrix Addition</a><a class="next" href="../004-Reduction-Sum/index.html"><small>Next ▶</small>004 · Reduction Sum</a></nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+  const N = 10, NS = 'http://www.w3.org/2000/svg';
+  function el(tag, a, t){ const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; }
+  const gA = document.getElementById('ideaA'), gB = document.getElementById('ideaB'), gC = document.getElementById('ideaC');
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) gA.appendChild(el('rect', {x: 20 + j*26, y: 34 + i*25, width: 23, height: 22, rx: 3, fill: i === 3 ? 'rgba(224,130,61,.5)' : 'rgba(224,130,61,.12)', stroke: '#e0823d'}));
+  gA.appendChild(el('text', {x: 2, y: 34 + 3*25 + 15, fill: '#5b9dff', 'font-size': 11}, 't3'));
+  for (let j = 0; j < N; j++) gB.appendChild(el('rect', {x: 330, y: 34 + j*25, width: 23, height: 22, rx: 3, fill: 'rgba(201,162,39,.3)', stroke: '#c9a227'}));
+  for (let j = 0; j < N; j++) gC.appendChild(el('rect', {x: 420, y: 34 + j*25, width: 23, height: 22, rx: 3, fill: j === 3 ? 'rgba(118,185,0,.5)' : 'rgba(118,185,0,.1)', stroke: '#76b900'}));
+
+  try { HB.hierarchy('#hier', ['host','hbm','l2','reg'], {l2: 'B[j] is requested by every thread → served from cache after first touch', reg: 'sum accumulates N products without touching memory'}); } catch(e){}
+
+  const mA = document.getElementById('mA'), vB = document.getElementById('vB'), vC = document.getElementById('vC'), regs = document.getElementById('regs');
+  const cA = [], cB = [], cC = [], rg = [];
+  for (let e = 0; e < N*N; e++) { const d = document.createElement('div'); d.textContent = '1'; mA.appendChild(d); cA.push(d); }
+  for (let j = 0; j < N; j++) { const b = document.createElement('div'); b.textContent = '2'; vB.appendChild(b); cB.push(b); const c = document.createElement('div'); c.textContent = '·'; vC.appendChild(c); cC.push(c); }
+  for (let t = 0; t < N; t++) { const r = document.createElement('span'); regs.appendChild(r); rg.push(r); }
+  const steps = [{title: 'Launch', text: '1 block of 256 threads; threads 0–9 set <code>sum = 0</code> in a register.'}];
+  for (let j = 0; j < N; j++) steps.push({title: 'Iteration j = ' + j, text: `All 10 threads in warp 0 execute the same load: thread i reads A[i*10+${j}] (column ${j}, addresses 40 B apart in <b style="color:var(--hbm)">global</b>) and B[${j}] (same address for all → one broadcast from cache), then <code>sum += 1·2</code>.`});
+  steps.push({title: 'Store', text: 'Each thread writes its register <code>sum = 20</code> to C[i] — 10 stores, 40 B total.'});
+  HB.stepper('#step', steps, i => {
+    const j = i - 1, done = i === N + 1;
+    for (let e = 0; e < N*N; e++) cA[e].className = (j >= 0 && j < N && e % N === j) ? 'rd' : '';
+    for (let k = 0; k < N; k++) { cB[k].className = k === j ? 'l1' : ''; cC[k].className = done ? 'wr' : ''; cC[k].textContent = done ? '20' : '·'; }
+    const sum = i === 0 ? 0 : Math.min(i, N) * 2;
+    rg.forEach((r, t) => { r.textContent = 't' + t + ': sum=' + sum; });
+  });
+
+  const s = document.getElementById('nS');
+  function fmtB(b){ const u = ['B','KB','MB','GB']; let k = 0; while (b >= 1024 && k < 3) { b /= 1024; k++; } return b.toFixed(b < 10 ? 2 : 0) + ' ' + u[k]; }
+  function fmtT(t){ if (!isFinite(t)) return '–'; return t < 1e-3 ? (t*1e6).toFixed(2) + ' µs' : (t*1e3).toFixed(2) + ' ms'; }
+  function upd(){ const p = Math.max(4, Math.min(15, parseInt(s.value, 10) || 12)), n = Math.pow(2, p);
+    const bytes = 4*(n*n + 2*n), fl = 2*n*n;
+    document.getElementById('nO').textContent = n;
+    document.getElementById('sB').textContent = fmtB(bytes);
+    document.getElementById('sF').textContent = fl.toLocaleString();
+    document.getElementById('sI').textContent = (fl/bytes).toFixed(3) + ' F/B';
+    document.getElementById('sT').textContent = fmtT(bytes/900e9);
+    document.getElementById('sW').textContent = n.toLocaleString() + ' (' + Math.ceil(n/256) + ' blk)'; }
+  s.addEventListener('input', upd); upd();
+  HB.realRun('#run', '003-Matrix-Vector-Multiplication', 1);
+})();
+</script>
+</body>
+</html>

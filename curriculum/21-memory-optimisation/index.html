@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory Optimisation Deep Dive - CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.ladder .box b{display:block;font:600 12px var(--mono);color:var(--accent)}
+.ladder .box span{font-size:12.5px;color:#c3cdd9}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:12px}
+.flow .box{flex:1 1 150px;font-size:13px}
+.flow .arr{align-self:center;color:var(--mute);font:12px var(--mono);text-align:center;min-width:60px}
+.cellgrid{display:grid;gap:2px;margin:10px 0}
+.cell{background:#222b38;border-radius:3px;font:10px var(--mono);color:#9fb0c3;display:flex;align-items:center;justify-content:center;min-height:20px;transition:background .25s}
+.cell.r{background:var(--hbm-bg);outline:1px solid var(--hbm);color:var(--ink)}
+.cell.s{background:var(--smem-bg);outline:1px solid var(--smem);color:var(--ink)}
+.cell.g{background:var(--reg-bg);outline:1px solid var(--reg);color:var(--ink)}
+.cell.w{background:var(--accent-bg);outline:1px solid var(--accent);color:var(--ink)}
+.cell.x{background:var(--bad-bg);outline:1px solid var(--bad);color:var(--ink)}
+svg{max-width:100%;height:auto;display:block}
+.small{font-size:12.5px;color:var(--mute)}
+footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../20-profiling-and-roofline/index.html">&larr; 20 Profiling &amp; roofline</a>
+<a class="nav" href="../22-reduction-scan-ladder/index.html">22 Reduction &amp; scan &rarr;</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Module 21 · Memory optimisation</div>
+<h1>Memory Optimisation Deep Dive</h1>
+<p class="lede">Count the bytes the hardware really moves: coalesce global accesses, vectorise, pad shared memory against bank conflicts, and keep data in registers.</p>
+<div class="chips"><span class="chip hbm">coalescing</span><span class="chip l2">L2 sectors</span><span class="chip smem">32 banks</span><span class="chip reg">registers & spills</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>Almost every inference kernel (softmax, layernorm, KV-cache reads, dequantisation) is <b>memory-bound</b>. The question this module trains is: <i>how many bytes does the hardware actually move, versus how many did I need?</i> A warp's 32 loads are served in 32-byte <b>sectors</b>; neighbouring threads reading neighbouring floats (stride 1) cost 4 sectors, stride 8 or more costs 32 sectors &mdash; 8&times; the traffic for the same useful data.</p>
+<svg viewBox="0 0 720 260" role="img" aria-label="Coalesced versus strided warp access"><text x="0" y="16" fill="#c3cdd9" font-size="12">copy_strided, stride = 1: one warp, 32 threads x 4 B</text><rect x="0" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="22" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="44" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="66" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="88" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="110" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="132" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="154" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="176" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="198" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="220" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="242" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="264" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="286" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="308" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="330" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="352" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="374" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="396" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="418" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="440" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="462" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="484" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="506" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="528" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="550" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="572" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="594" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="616" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="638" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="660" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="682" y="24" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="0" y="74" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="13" y="86" fill="#e6edf3" font-size="9" text-anchor="middle">0</text><rect x="29" y="74" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="42" y="86" fill="#e6edf3" font-size="9" text-anchor="middle">1</text><rect x="58" y="74" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="71" y="86" fill="#e6edf3" font-size="9" text-anchor="middle">2</text><rect x="87" y="74" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="100" y="86" fill="#e6edf3" font-size="9" text-anchor="middle">3</text><line x1="9" y1="38" x2="13" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="31" y1="38" x2="13" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="53" y1="38" x2="13" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="75" y1="38" x2="13" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="97" y1="38" x2="13" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="119" y1="38" x2="13" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="141" y1="38" x2="13" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="163" y1="38" x2="13" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="185" y1="38" x2="42" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="207" y1="38" x2="42" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="229" y1="38" x2="42" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="251" y1="38" x2="42" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="273" y1="38" x2="42" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="295" y1="38" x2="42" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="317" y1="38" x2="42" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="339" y1="38" x2="42" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="361" y1="38" x2="71" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="383" y1="38" x2="71" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="405" y1="38" x2="71" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="427" y1="38" x2="71" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="449" y1="38" x2="71" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="471" y1="38" x2="71" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="493" y1="38" x2="71" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="515" y1="38" x2="71" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="537" y1="38" x2="100" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="559" y1="38" x2="100" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="581" y1="38" x2="100" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="603" y1="38" x2="100" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="625" y1="38" x2="100" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="647" y1="38" x2="100" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="669" y1="38" x2="100" y2="74" stroke="var(--mute)" stroke-width=".6"/><line x1="691" y1="38" x2="100" y2="74" stroke="var(--mute)" stroke-width=".6"/><text x="0" y="108" fill="#8b97a8" font-size="11">4 sector(s) of 32 B = 128 B moved for 128 B used</text><text x="0" y="142" fill="#c3cdd9" font-size="12">copy_strided, stride = 8: every thread lands in its own sector</text><rect x="0" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="22" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="44" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="66" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="88" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="110" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="132" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="154" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="176" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="198" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="220" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="242" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="264" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="286" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="308" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="330" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="352" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="374" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="396" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="418" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="440" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="462" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="484" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="506" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="528" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="550" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="572" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="594" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="616" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="638" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="660" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="682" y="150" width="18" height="14" rx="2" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="0" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="13" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">0</text><rect x="29" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="42" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">1</text><rect x="58" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="71" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">2</text><rect x="87" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="100" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">3</text><rect x="116" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="129" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">4</text><rect x="145" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="158" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">5</text><rect x="174" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="187" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">6</text><rect x="203" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="216" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">7</text><rect x="232" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="245" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">8</text><rect x="261" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="274" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">9</text><rect x="290" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="303" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">10</text><rect x="319" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="332" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">11</text><rect x="348" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="361" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">12</text><rect x="377" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="390" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">13</text><rect x="406" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="419" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">14</text><rect x="435" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="448" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">15</text><rect x="464" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="477" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">16</text><rect x="493" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="506" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">17</text><rect x="522" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="535" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">18</text><rect x="551" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="564" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">19</text><rect x="580" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="593" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">20</text><rect x="609" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="622" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">21</text><rect x="638" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="651" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">22</text><rect x="667" y="200" width="26" height="16" rx="2" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="680" y="212" fill="#e6edf3" font-size="9" text-anchor="middle">23</text><line x1="9" y1="164" x2="13" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="31" y1="164" x2="42" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="53" y1="164" x2="71" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="75" y1="164" x2="100" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="97" y1="164" x2="129" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="119" y1="164" x2="158" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="141" y1="164" x2="187" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="163" y1="164" x2="216" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="185" y1="164" x2="245" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="207" y1="164" x2="274" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="229" y1="164" x2="303" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="251" y1="164" x2="332" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="273" y1="164" x2="361" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="295" y1="164" x2="390" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="317" y1="164" x2="419" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="339" y1="164" x2="448" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="361" y1="164" x2="477" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="383" y1="164" x2="506" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="405" y1="164" x2="535" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="427" y1="164" x2="564" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="449" y1="164" x2="593" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="471" y1="164" x2="622" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="493" y1="164" x2="651" y2="200" stroke="var(--mute)" stroke-width=".6"/><line x1="515" y1="164" x2="680" y2="200" stroke="var(--mute)" stroke-width=".6"/><text x="0" y="234" fill="#8b97a8" font-size="11">32 sector(s) of 32 B = 1024 B moved for 128 B used (first 24 shown)</text></svg>
+<h3 style="margin:14px 0 4px;font-size:15px">The module's program ladder</h3>
+<div class="ladder">
+<div class="box"><b>01_coalescing</b><span>copy_strided / copy_offset: stride and misalignment vs effective bandwidth.</span></div>
+<div class="box"><b>02_vectorized</b><span>copy1 / copy2 / copy4 (float4 = 16 B per thread) + copy4_tail.</span></div>
+<div class="box"><b>03_transpose_bank_conflicts</b><span>t_naive &rarr; t_smem &rarr; t_smem_pad (TILE 32, ROWS 8).</span></div>
+<div class="box"><b>04_cp_async</b><span>sum_classic vs sum_async: cp.async pipelines of TILE=1024 floats.</span></div>
+<div class="box"><b>05_registers_spills</b><span>ilp_kernel with K=32 accumulators; -maxrregcount, dyn_index forcing local memory.</span></div>
+<div class="box"><b>06_constant_readonly</b><span>__constant__ vs __ldg with uniform vs divergent indices (M=64).</span></div>
+<div class="box"><b>07_reduction_ladder</b><span>v0..v4: the ladder from naive to float4 + shuffles near bandwidth limit.</span></div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<p>Key kernel: <code>t_smem_pad</code>. Each 32&times;8 thread block moves one 32&times;32 float tile (4 KB) through shared memory so both the global read and the global write are coalesced.</p>
+<div class="flow">
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM: in (N&times;N)</b><br>row-wise reads: each warp reads 32 consecutive floats = 128 B = 4 sectors</div>
+<div class="arr">4 KB/tile &rarr;</div>
+<div class="box" style="border-color:var(--smem)"><b style="color:var(--smem)">smem tile[32][33]</b><br>4,224 B (32 &times; 33 &times; 4). The extra column shifts each row by one bank so a column read hits 32 different banks.</div>
+<div class="arr">column read &rarr;<br>registers</div>
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM: out</b><br>row-wise writes of the transposed tile, again 128 B per warp</div>
+</div>
+<p class="note" style="margin-top:12px"><b>Bank rule:</b> shared memory has 32 banks, each 4 bytes wide; word address <code>w</code> lives in bank <code>w % 32</code>. In <code>tile[32][32]</code>, element (r, c) is word 32r + c &rarr; bank c, so a column (fixed c) is 32 accesses to one bank = a 32-way conflict, serialised. With 33 columns it is word 33r + c &rarr; bank (r + c) % 32: all distinct.</p>
+<p class="small">t_naive skips shared memory entirely: its reads are coalesced but <code>out[x*N + (y+j)]</code> writes with stride N, so every thread's 4 B write costs a full 32 B sector.</p></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div class="controls"><label><input type="checkbox" id="pad" checked> padded tile[32][33]</label><span class="small">cell colour = bank number; outline = accesses this step</span></div>
+<div class="cellgrid" id="tile" style="grid-template-columns:repeat(32,minmax(0,1fr));max-width:720px"></div>
+<div class="stat bad" style="max-width:320px"><div class="v" id="conf">-</div><div class="k">shared-memory wavefronts for this warp access</div></div><div id="st"></div></div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code">#define TILE 32
+#define ROWS 8   <span class="c">// 32x8 threads handle a 32x32 tile (4 rows/thread)</span>
+
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">t_smem_pad</span>(<span class="k">const</span> <span class="k">float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> N){
+<span class="hl">    <span class="k">__shared__</span> <span class="k">float</span> tile[TILE][TILE+1];       <span class="c">// +1 column shifts banks per row</span></span>
+    <span class="k">int</span> x=blockIdx.x*TILE+threadIdx.x, y=blockIdx.y*TILE+threadIdx.y;
+<span class="hl">    <span class="k">for</span>(<span class="k">int</span> j=0;j&lt;TILE;j+=ROWS) tile[threadIdx.y+j][threadIdx.x]=in[(y+j)*N+x];</span>
+<span class="hl">    <span class="k">__syncthreads</span>();</span>
+    x=blockIdx.y*TILE+threadIdx.x; y=blockIdx.x*TILE+threadIdx.y;   <span class="c">// swapped block coords</span>
+<span class="hl">    <span class="k">for</span>(<span class="k">int</span> j=0;j&lt;TILE;j+=ROWS) out[(y+j)*N+x]=tile[threadIdx.x][threadIdx.y+j];</span>
+}
+
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">t_naive</span>(<span class="k">const</span> <span class="k">float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> N){
+    <span class="k">int</span> x=blockIdx.x*TILE+threadIdx.x, y=blockIdx.y*TILE+threadIdx.y;
+<span class="hl">    <span class="k">for</span>(<span class="k">int</span> j=0;j&lt;TILE;j+=ROWS) out[x*N+(y+j)] = in[(y+j)*N+x];   <span class="c">// write stride N</span></span>
+}</pre></div><div class="side">
+<h3>Reading it</h3>
+<p><b>Load loop</b>: threadIdx.x indexes the fastest dimension of <code>in</code> &rarr; coalesced. Each thread does 4 rows (j = 0, 8, 16, 24).</p>
+<p><b>__syncthreads()</b>: the whole tile must be in shared memory before anyone reads a column written by another warp.</p>
+<p><b>Store loop</b>: block coordinates are swapped, and the transpose happens in the <i>shared-memory index</i> <code>tile[threadIdx.x][...]</code>, so the global write stays coalesced.</p>
+<p class="warn">Remove the <code>+1</code> and the code is still correct, just slower: <code>t_smem</code> in the same file measures exactly that.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="sd">stride = <output id="sdv">1</output></label><input id="sd" type="range" min="1" max="64" step="1" value="1" aria-label="access stride in floats">
+<label for="pb">peak GB/s <output id="pbv">800</output></label><input id="pb" type="range" min="100" max="4000" step="50" value="800" aria-label="peak bandwidth"></div>
+<div class="grid3" style="margin-top:12px"><div class="stat reg"><div class="v" id="r_sec">-</div><div class="k">32 B sectors per warp load</div></div><div class="stat hbm"><div class="v" id="r_moved">-</div><div class="k">bytes moved per 128 B used</div></div><div class="stat ok"><div class="v" id="r_eff">-</div><div class="k">sector efficiency</div></div><div class="stat ok"><div class="v" id="r_bw">-</div><div class="k">effective useful GB/s</div></div><div class="stat hbm"><div class="v" id="r_vec">-</div><div class="k">float4 copy: load instrs per 4 KB</div></div><div class="stat smem"><div class="v" id="r_pad">-</div><div class="k">transpose tile smem bytes (padded)</div></div></div>
+<p class="small" style="margin-top:10px">Model for <code>copy_strided</code>: thread t reads float index t &times; stride. Sectors touched per warp = min(32, ceil(32 &times; 4 &times; stride / 32)). Real GPUs add L2 and DRAM-burst effects; measure with <code>ncu --metrics l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum</code>.</p></div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+
+<nav class="pager" aria-label="Pager"><a class="prev" href="../20-profiling-and-roofline/index.html"><small>Previous</small>20 Profiling &amp; roofline</a><a class="next" href="../22-reduction-scan-ladder/index.html"><small>Next</small>22 Reduction &amp; scan</a></nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+function $(s){return document.querySelector(s);}
+function fmt(x,d){if(!isFinite(x))return "-";d=d===undefined?2:d;var a=Math.abs(x);
+ if(a>=1e12)return (x/1e12).toFixed(d)+" T";if(a>=1e9)return (x/1e9).toFixed(d)+" G";if(a>=1e6)return (x/1e6).toFixed(d)+" M";if(a>=1e3)return (x/1e3).toFixed(d)+" K";return x.toFixed(d);}
+function setT(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+try{ HB.hierarchy("#mh", ['hbm','l2','smem','reg'], {hbm:'in/out matrices: read rows, write rows (coalesced)', l2:'serves 32 B sectors; strided access wastes them', smem:'tile[32][33]: transpose happens here, padded against bank conflicts', reg:'each thread holds 4 values in flight; spills go to local memory (HBM)'}); }catch(e){console.error(e);}
+try{
+
+var tile=$('#tile'), cells=[];
+for(var r=0;r<32;r++)for(var c=0;c<32;c++){var d=document.createElement('div');d.className='cell';d.style.minHeight='14px';tile.appendChild(d);cells.push(d);}
+var cur=0;
+function bankOf(r,c){var w=$('#pad').checked?33:32;return (r*w+c)%32;}
+function draw(i){
+  cur=i; var pad=$('#pad').checked, acc=[], cls='r';
+  if(i===0){for(var c=0;c<32;c++)acc.push([0,c]);cls='s';}
+  else if(i===1){for(var j=0;j<4;j++)for(var c2=0;c2<32;c2++)acc.push([j*8,c2]);cls='s';}
+  else if(i===2){acc=[];}
+  else if(i===3||i===4){for(var r=0;r<32;r++)acc.push([r,0]);cls=(pad||i===4)?'g':'x';}
+  else {for(var r2=0;r2<32;r2++)acc.push([r2,5]);cls='g';}
+  var forcePad=(i===4)?true:(i===3?false:pad);
+  for(var k=0;k<1024;k++){var rr=k>>5,cc=k&31,w=forcePad?33:32,b=(rr*w+cc)%32;
+    cells[k].className='cell';cells[k].style.background='hsl('+(b*11)+',35%,'+(i===2?'30%':'18%')+')';cells[k].textContent='';}
+  var banks={};
+  acc.forEach(function(p){var k=p[0]*32+p[1],w=forcePad?33:32,b=(p[0]*w+p[1])%32;cells[k].className='cell '+cls;cells[k].style.background='';cells[k].textContent=b;banks[b]=(banks[b]||0)+1;});
+  var mx=0;Object.keys(banks).forEach(function(b){mx=Math.max(mx,banks[b]);});
+  if(i===1) mx=1;
+  setT('conf', acc.length? (mx+' (x'+mx+' serialised)') : 'barrier');
+}
+var ST=[
+ {title:'Warp 0 stores row 0',text:'threadIdx.y = 0, j = 0: 32 threads write tile[0][0..31]. Consecutive words &rarr; 32 different banks, one wavefront. The matching global read was 128 B, fully coalesced.'},
+ {title:'All of warp 0 rows',text:'The same warp repeats for j = 8, 16, 24 (ROWS = 8). Other warps (threadIdx.y = 1..7) fill the rows in between. Every row store is conflict-free.'},
+ {title:'__syncthreads()',text:'Barrier: the full 32&times;32 tile (with or without padding) is now in shared memory, colour-coded by bank.'},
+ {title:'Column read, no padding',text:'t_smem reads tile[threadIdx.x][0]: 32 threads, words 0, 32, 64 ... all in bank 0. A 32-way bank conflict: 32 serialised wavefronts.'},
+ {title:'Column read, padded',text:'t_smem_pad: words 0, 33, 66 ... &rarr; banks 0, 1, 2 ... 31. One wavefront. One float of padding per row (128 B per tile) buys up to 32&times; shared bandwidth on this access.'},
+ {title:'Another column',text:'Column 5 with the current checkbox setting. With padding the banks are (r + 5) % 32: still a permutation. Then each thread writes its value to out[] in a coalesced row.'}];
+var ctl=HB.stepper('#st',ST,function(i){draw(i);});
+$('#pad').addEventListener('change',function(){draw(cur);});
+function perf(){
+  var s=parseInt($('#sd').value,10); if(!(s>=1)) s=1;
+  var pk=parseFloat($('#pb').value); if(!(pk>0)) pk=800;
+  var sec=Math.min(32,Math.ceil(32*4*s/32)), moved=sec*32, eff=128/moved;
+  setT('sdv',s); setT('pbv',pk); setT('r_sec',sec); setT('r_moved',moved+' B');
+  setT('r_eff',(eff*100).toFixed(1)+'%'); setT('r_bw',(pk*eff).toFixed(0));
+  setT('r_vec','256 (vs 1024 scalar)'); setT('r_pad','4224 B');
+}
+$('#sd').addEventListener('input',perf); $('#pb').addEventListener('input',perf); perf();
+}catch(e){console.error(e);}
+try{ HB.realRun("#run","curriculum/21-memory-optimisation",2); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 // query_tensorcore.cu -- which tensor-core generation does my GPU have?
 // Build: nvcc -O2 -o query_tensorcore query_tensorcore.cu
 // Run:   ./query_tensorcore
-// UNTESTED in the authoring environment (no GPU there). Uses only cudaGetDeviceProperties.
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). (no GPU there). Uses only cudaGetDeviceProperties.
 // Expected: prints name + compute capability, and a hint table mapping
 // capability -> tensor-core features (volta 7.0, turing 7.5, ampere 8.0/8.6, ada 8.9, hopper 9.0, blackwell 10.x/12.x).
 #include <cstdio>

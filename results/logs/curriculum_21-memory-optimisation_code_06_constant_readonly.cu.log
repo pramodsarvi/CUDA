@@ -1,0 +1,4 @@
+const uniform : 0.643 ms
+const divergent: 27.130 ms
+ldg   uniform : 0.962 ms
+ldg   divergent: 1.192 ms

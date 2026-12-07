@@ -1,4 +1,4 @@
-// step1_naive.cuh -- Steps 1 and 2: naive kernel and the coalesced fix. UNTESTED here.
+// step1_naive.cuh -- Steps 1 and 2: naive kernel and the coalesced fix. verified on GPU (RTX 4070, CUDA 13.0).
 // One thread computes ONE element of C: C[row][col] = sum_k A[row][k] * B[k][col].
 #pragma once
 

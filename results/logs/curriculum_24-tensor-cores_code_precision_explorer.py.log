@@ -1,0 +1,16 @@
+~/CUDA/curriculum/24-tensor-cores/code/precision_explorer.py:20: RuntimeWarning: overflow encountered in cast
+  def to_fp16(x): return np.asarray(x, np.float32).astype(np.float16).astype(np.float32)
+value        fp32         fp16         bf16         tf32         e4m3        
+0.33333333   0.33333334   0.33325195   0.33398438   0.33325195   0.34375     
+3.1415927    3.1415927    3.140625     3.140625     3.140625     3.25        
+1000.1       1000.1       1000         1000         1000         448         
+65519        65519        65504        65536        65504        448         
+1e-05        9.9999997e-06 1.001358e-05 1.001358e-05 9.9986792e-06 0           
+1e-08        9.9999999e-09 0            1.0011718e-08 9.9971658e-09 0           
+70000        70000        inf          70144        70016        448         
+
+Note: 70000 -> fp16 gives inf (max fp16 = 65504), bf16/tf32 keep range. 1e-8 underflows in fp16.
+fp16 inputs: err with fp32 acc = 2.324e-02   err with fp16 acc = 2.216e-01
+bf16 inputs: err with fp32 acc = 2.159e-01   err with fp16 acc = 4.560e-01
+tf32 inputs: err with fp32 acc = 2.324e-02   err with fp16 acc = 2.216e-01
+Lesson: low-precision INPUTS are usually fine; low-precision ACCUMULATION is where error explodes.

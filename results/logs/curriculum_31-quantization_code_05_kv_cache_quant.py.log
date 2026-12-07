@@ -1,0 +1,12 @@
+MHA 32 kv-heads  FP16      seq=4096 batch=1 ->  2.000 GiB (per sequence)
+MHA 32 kv-heads  FP8/INT8  seq=4096 batch=1 ->  1.000 GiB (per sequence)
+MHA 32 kv-heads  INT4      seq=4096 batch=1 ->  0.500 GiB (per sequence)
+GQA  8 kv-heads  FP16      seq=4096 batch=1 ->  0.500 GiB (per sequence)
+GQA  8 kv-heads  FP8/INT8  seq=4096 batch=1 ->  0.250 GiB (per sequence)
+GQA  8 kv-heads  INT4      seq=4096 batch=1 ->  0.125 GiB (per sequence)
+
+INT8: K per-token err 0.0350 | K per-channel err 0.0098
+INT4: K per-token err 0.8045 | K per-channel err 0.1579
+Expected: per-channel K is better when K has outlier channels.
+Caveat: per-channel K needs scales over many tokens, so streaming decode
+must buffer a group of recent tokens in higher precision (see README).

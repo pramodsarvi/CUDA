@@ -1,0 +1,9 @@
+GPU: NVIDIA GeForce RTX 4070 Laptop GPU, SMs=36, N=16777216 (64.0 MiB)
+v0 interleaved+divergent        3.255 ms     20.6 GB/s  result=8389084.0  rel.err=7.40e-08  OK
+v1 interleaved strided-idx      1.922 ms     34.9 GB/s  result=8389084.0  rel.err=7.40e-08  OK
+v2 sequential addressing        1.762 ms     38.1 GB/s  result=8389084.0  rel.err=7.40e-08  OK
+v3 first-add-on-load            0.942 ms     71.3 GB/s  result=8389084.0  rel.err=7.40e-08  OK
+v4 + warp shuffle tail          0.717 ms     93.6 GB/s  result=8389084.0  rel.err=7.40e-08  OK
+v5 grid-stride                  0.682 ms     98.5 GB/s  result=8389084.0  rel.err=7.40e-08  OK
+v6 float4 + shuffle block       0.688 ms     97.5 GB/s  result=8389085.0  rel.err=4.52e-08  OK
+v7 single-pass atomics          0.698 ms     96.1 GB/s  result=8389087.0  rel.err=2.84e-07  OK

@@ -2,7 +2,7 @@
 // Build: nvcc -O3 -arch=sm_80 capstone_b_gemm_vs_cublas.cu -lcublas -o gemm_cmp
 //        (replace sm_80 with your GPU's compute capability, e.g. sm_86, sm_89)
 // Run:   ./gemm_cmp 2048
-// STATUS: untested in the authoring environment. Expected behaviour: the
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Expected behaviour: the
 // "max abs diff" line is small (~1e-3 or less for fp32 at N=2048 because the
 // summation order differs); the % of cuBLAS for this v1 kernel is typically
 // well below 100% (illustrative range only: a register-tiled kernel like this
@@ -18,8 +18,8 @@
 #include <cuda_runtime.h>
 #include <cublas_v2.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  printf("CUDA error %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  printf("CUDA error %s at %s:%d\n", cudaGetErrorString(err_), __FILE__, __LINE__); exit(1);} } while (0)
 #define CB(x) do { cublasStatus_t s = (x); if (s != CUBLAS_STATUS_SUCCESS) { \
   printf("cuBLAS error %d at %s:%d\n", (int)s, __FILE__, __LINE__); exit(1);} } while (0)
 

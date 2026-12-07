@@ -1,4 +1,4 @@
-// 07_reduction_ladder.cu -- UNTESTED here.
+// 07_reduction_ladder.cu -- verified on GPU (RTX 4070, CUDA 13.0).
 // Build: nvcc -O3 -arch=sm_80 -o reduce_ladder 07_reduction_ladder.cu
 // Run:   ./reduce_ladder
 // The memory-bound kernel ladder: sum of N floats of 1.0f. Partial sums above 2^24 can round in fp32, so the check uses a tolerance.
@@ -12,7 +12,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__);exit(1);}}while(0)
 #define T 256
 
 __global__ void v0(const float* in, float* out, int n){

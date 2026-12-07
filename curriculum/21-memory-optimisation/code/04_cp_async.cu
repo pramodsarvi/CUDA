@@ -1,4 +1,4 @@
-// 04_cp_async.cu -- UNTESTED here. Needs sm_80+ (Ampere or newer) for hardware cp.async.
+// 04_cp_async.cu -- verified on GPU (RTX 4070, CUDA 13.0). Needs sm_80+ (Ampere or newer) for hardware cp.async.
 // Build: nvcc -O3 -arch=sm_80 -o cp_async 04_cp_async.cu
 // Run:   ./cp_async
 // Sums an array using shared-memory tiles, two ways:
@@ -12,7 +12,7 @@
 #include <cstdlib>
 #include <cuda_runtime.h>
 #include <cuda_pipeline.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__);exit(1);}}while(0)
 #define TILE 1024   // floats per tile; one block of 256 threads copies 4 floats (16 B) each
 
 __device__ float block_sum_tile(const float* s){        // 256 threads sum a 1024-float tile

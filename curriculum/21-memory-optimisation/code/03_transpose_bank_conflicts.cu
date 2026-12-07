@@ -1,4 +1,4 @@
-// 03_transpose_bank_conflicts.cu -- UNTESTED here.
+// 03_transpose_bank_conflicts.cu -- verified on GPU (RTX 4070, CUDA 13.0).
 // Build: nvcc -O3 -arch=sm_80 -o transpose_bc 03_transpose_bank_conflicts.cu
 // Run:   ./transpose_bc
 // Three matrix transposes of an N x N float matrix:
@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__);exit(1);}}while(0)
 #define TILE 32
 #define ROWS 8   // each block of 32x8 threads handles a 32x32 tile (4 rows/thread)
 

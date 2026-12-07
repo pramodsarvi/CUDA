@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cuBLAS and cuBLASLt: Calling NVIDIA&#x27;s GEMM Libraries - CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.ladder .box b{display:block;font:600 12px var(--mono);color:var(--accent)}
+.ladder .box span{font-size:12.5px;color:#c3cdd9}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:12px}
+.flow .box{flex:1 1 150px;font-size:13px}
+.flow .arr{align-self:center;color:var(--mute);font:12px var(--mono);text-align:center;min-width:60px}
+.cellgrid{display:grid;gap:2px;margin:10px 0}
+.cell{background:#222b38;border-radius:3px;font:10px var(--mono);color:#9fb0c3;display:flex;align-items:center;justify-content:center;min-height:20px;transition:background .25s}
+.cell.r{background:var(--hbm-bg);outline:1px solid var(--hbm);color:var(--ink)}
+.cell.s{background:var(--smem-bg);outline:1px solid var(--smem);color:var(--ink)}
+.cell.g{background:var(--reg-bg);outline:1px solid var(--reg);color:var(--ink)}
+.cell.w{background:var(--accent-bg);outline:1px solid var(--accent);color:var(--ink)}
+.cell.x{background:var(--bad-bg);outline:1px solid var(--bad);color:var(--ink)}
+svg{max-width:100%;height:auto;display:block}
+.small{font-size:12.5px;color:var(--mute)}
+footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../24-tensor-cores/index.html">&larr; 24 Tensor cores</a>
+<a class="nav" href="../26-cutlass-and-cute/index.html">26 CUTLASS &amp; CuTe &rarr;</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Module 25 · cuBLAS &amp; cuBLASLt</div>
+<h1>cuBLAS and cuBLASLt: Calling NVIDIA&#x27;s GEMM Libraries</h1>
+<p class="lede">Call the library correctly: dodge the column-major trap, pick precisions, batch small matmuls, and fuse bias + activation into the GEMM epilogue.</p>
+<div class="chips"><span class="chip hbm">A, B, D + workspace</span><span class="chip smem">library tiles</span><span class="chip reg">fused epilogue</span><span class="chip host">handle & heuristics</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>cuBLAS is the tuned GEMM you should call before writing your own. Its one big trap: it is <b>column-major</b> (a Fortran heritage). The same bytes of a row-major M&times;K matrix, read column-major, <i>are its transpose</i>. So for row-major C = A&middot;B, compute C<sup>T</sup> = B<sup>T</sup>&middot;A<sup>T</sup>: pass <b>B first, A second, and swap M and N</b> &mdash; no data movement at all.</p>
+<svg viewBox="0 0 760 210" role="img" aria-label="Row-major buffer reinterpreted as column-major transpose">
+<text x="10" y="18" fill="#c3cdd9" font-size="12">one buffer in memory: a b c d e f</text>
+<rect x="10" y="28" width="40" height="28" rx="3" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="30" y="47" fill="#e6edf3" font-size="13" text-anchor="middle">a</text><rect x="54" y="28" width="40" height="28" rx="3" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="74" y="47" fill="#e6edf3" font-size="13" text-anchor="middle">b</text><rect x="98" y="28" width="40" height="28" rx="3" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="118" y="47" fill="#e6edf3" font-size="13" text-anchor="middle">c</text><rect x="142" y="28" width="40" height="28" rx="3" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="162" y="47" fill="#e6edf3" font-size="13" text-anchor="middle">d</text><rect x="186" y="28" width="40" height="28" rx="3" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="206" y="47" fill="#e6edf3" font-size="13" text-anchor="middle">e</text><rect x="230" y="28" width="40" height="28" rx="3" fill="var(--hbm-bg)" stroke="var(--hbm)"/><text x="250" y="47" fill="#e6edf3" font-size="13" text-anchor="middle">f</text>
+<text x="10" y="90" fill="#c3cdd9" font-size="12">row-major 2 x 3 (what C++ thinks)</text>
+<rect x="10" y="100" width="36" height="28" rx="3" fill="var(--reg-bg)" stroke="var(--reg)"/><text x="28" y="119" fill="#e6edf3" font-size="13" text-anchor="middle">a</text><rect x="50" y="100" width="36" height="28" rx="3" fill="var(--reg-bg)" stroke="var(--reg)"/><text x="68" y="119" fill="#e6edf3" font-size="13" text-anchor="middle">b</text><rect x="90" y="100" width="36" height="28" rx="3" fill="var(--reg-bg)" stroke="var(--reg)"/><text x="108" y="119" fill="#e6edf3" font-size="13" text-anchor="middle">c</text><rect x="10" y="132" width="36" height="28" rx="3" fill="var(--reg-bg)" stroke="var(--reg)"/><text x="28" y="151" fill="#e6edf3" font-size="13" text-anchor="middle">d</text><rect x="50" y="132" width="36" height="28" rx="3" fill="var(--reg-bg)" stroke="var(--reg)"/><text x="68" y="151" fill="#e6edf3" font-size="13" text-anchor="middle">e</text><rect x="90" y="132" width="36" height="28" rx="3" fill="var(--reg-bg)" stroke="var(--reg)"/><text x="108" y="151" fill="#e6edf3" font-size="13" text-anchor="middle">f</text>
+<text x="300" y="90" fill="#c3cdd9" font-size="12">column-major 3 x 2, ld = 3 (what cuBLAS sees) = transpose</text>
+<rect x="300" y="100" width="36" height="28" rx="3" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="318" y="119" fill="#e6edf3" font-size="13" text-anchor="middle">a</text><rect x="300" y="132" width="36" height="28" rx="3" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="318" y="151" fill="#e6edf3" font-size="13" text-anchor="middle">b</text><rect x="300" y="164" width="36" height="28" rx="3" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="318" y="183" fill="#e6edf3" font-size="13" text-anchor="middle">c</text><rect x="340" y="100" width="36" height="28" rx="3" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="358" y="119" fill="#e6edf3" font-size="13" text-anchor="middle">d</text><rect x="340" y="132" width="36" height="28" rx="3" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="358" y="151" fill="#e6edf3" font-size="13" text-anchor="middle">e</text><rect x="340" y="164" width="36" height="28" rx="3" fill="var(--smem-bg)" stroke="var(--smem)"/><text x="358" y="183" fill="#e6edf3" font-size="13" text-anchor="middle">f</text>
+<text x="420" y="130" fill="#8b97a8" font-size="12">cublasSgemm(h, N, N, m=N, n=M, k=K,</text>
+<text x="420" y="148" fill="#8b97a8" font-size="12">            B, ldb=N, A, lda=K, C, ldc=N)</text>
+</svg>
+<div class="ladder">
+<div class="box"><b>01_sgemm_colmajor</b><span>row-major trick vs OP_T/OP_T; handle = stream + math mode + workspace.</span></div>
+<div class="box"><b>02_gemmex_precisions</b><span>cublasGemmEx: FP32, TF32 (COMPUTE_32F_FAST_TF32), FP16, BF16 vs a reference.</span></div>
+<div class="box"><b>03_batched_gemm</b><span>attention-shaped S = Q&middot;K<sup>T</sup>: BH=256 heads, T=128, D=64; strided-batched vs loop vs pointer-array.</span></div>
+<div class="box"><b>04_cublaslt_epilogue</b><span>cuBLASLt descriptors, EPILOGUE_RELU_BIAS fused vs GEMM + bias_relu kernel.</span></div>
+<div class="box"><b>05_fp8_lt</b><span>E4M3 inputs with per-tensor scales (Ada sm_89 / Hopper sm_90+).</span></div>
+<div class="box"><b>06_heuristics_vs_own_kernel</b><span>cublasLtMatmulAlgoGetHeuristic results vs my_sgemm (TILE 32).</span></div>
+<div class="box"><b>07_cublas_python_check</b><span>check results from Python against NumPy / PyTorch.</span></div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<p>Key call: cuBLASLt with <code>CUBLASLT_EPILOGUE_RELU_BIAS</code> (04). The epilogue runs on the accumulator <i>while it is still in registers</i>, so D makes one trip to memory instead of three.</p>
+<div class="grid2" style="margin-top:10px">
+<div class="box"><b style="color:var(--bad)">Unfused: GEMM, then bias_relu&lt;&lt;&lt;&gt;&gt;&gt;</b>
+<div class="flow"><div class="box" style="border-color:var(--hbm)">HBM: A, B (FP16)</div><div class="arr">&rarr;</div><div class="box" style="border-color:var(--reg)">smem tiles &rarr; tensor cores &rarr; FP32 acc (regs)</div><div class="arr">write D &rarr;</div><div class="box" style="border-color:var(--hbm)">HBM: D (M&middot;N&middot;2 B)</div><div class="arr">read D + bias, write D &rarr;</div><div class="box" style="border-color:var(--hbm)">HBM: D again (+2&middot;M&middot;N&middot;2 B)</div></div></div>
+<div class="box"><b style="color:var(--accent)">Fused: one cublasLtMatmul</b>
+<div class="flow"><div class="box" style="border-color:var(--hbm)">HBM: A, B (FP16), bias[M]</div><div class="arr">&rarr;</div><div class="box" style="border-color:var(--reg)">acc in registers: + bias, max(0, &middot;)</div><div class="arr">write once &rarr;</div><div class="box" style="border-color:var(--hbm)">HBM: D (M&middot;N&middot;2 B)</div></div></div>
+</div>
+<p class="note" style="margin-top:12px">The heuristic is told how much <b>workspace</b> it may use (04 allocates 32 MiB = 33,554,432 B in global memory); some algorithms (split-K) need it for partial sums. Workspace must not be shared by concurrent calls on different streams.</p></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div style="display:flex;gap:18px;flex-wrap:wrap">
+<div><div class="small">memory (6 floats)</div><div class="cellgrid" id="mem" style="grid-template-columns:repeat(6,38px)"></div></div>
+<div><div class="small" id="lbl">view</div><div class="cellgrid" id="view" style="grid-template-columns:repeat(3,38px)"></div></div>
+</div><pre class="code" id="call"></pre><div id="st"></div></div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="c">// 01_sgemm_colmajor.cu -- row-major C = A*B via C^T = B^T * A^T</span>
+<span class="hl"><span class="f">CUBLAS_CHECK</span>(<span class="f">cublasSgemm</span>(h, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K,</span>
+<span class="hl">                         &amp;alpha, dB, N, dA, K, &amp;beta, dC, N));</span>
+
+<span class="c">// 04_cublaslt_epilogue.cu -- fused GEMM + bias + ReLU</span>
+cublasLtMatmulDesc_t op;
+<span class="f">LT_CHECK</span>(<span class="f">cublasLtMatmulDescCreate</span>(&amp;op, CUBLAS_COMPUTE_32F, CUDA_R_32F));
+<span class="hl">cublasLtEpilogue_t epi = CUBLASLT_EPILOGUE_RELU_BIAS;</span>
+<span class="f">LT_CHECK</span>(<span class="f">cublasLtMatmulDescSetAttribute</span>(op, CUBLASLT_MATMUL_DESC_EPILOGUE, &amp;epi, <span class="f">sizeof</span>(epi)));
+<span class="f">LT_CHECK</span>(<span class="f">cublasLtMatmulDescSetAttribute</span>(op, CUBLASLT_MATMUL_DESC_BIAS_POINTER, &amp;bias, <span class="f">sizeof</span>(bias)));
+<span class="f">LT_CHECK</span>(<span class="f">cublasLtMatrixLayoutCreate</span>(&amp;La, CUDA_R_16F, M, K, M));   <span class="c">// column-major, ld = M</span>
+<span class="k">size_t</span> wsBytes = 32ull &lt;&lt; 20;                                      <span class="c">// 32 MiB workspace</span>
+<span class="f">LT_CHECK</span>(<span class="f">cublasLtMatmulPreferenceSetAttribute</span>(pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &amp;wsBytes, <span class="f">sizeof</span>(wsBytes)));
+<span class="hl"><span class="f">LT_CHECK</span>(<span class="f">cublasLtMatmulAlgoGetHeuristic</span>(lt, op, La, Lb, Ld, Ld, pref, 4, res, &amp;found));</span>
+<span class="hl"><span class="f">cublasLtMatmul</span>(lt, op, &amp;alpha, A, La, B, Lb, &amp;beta, D, Ld, D, Ld, &amp;res[0].algo, ws, wsBytes, 0);</span></pre></div><div class="side">
+<h3>Three ideas</h3>
+<p><b>Swap, don't transpose</b>: m=N, n=M, B before A, leading dims N, K, N. Zero copies.</p>
+<p><b>Descriptor model</b>: cuBLASLt separates <i>what</i> (op desc, matrix layouts, epilogue) from <i>how</i> (algo picked by the heuristic within your workspace).</p>
+<p><b>Fusion</b>: bias + ReLU (or GELU) applied before D leaves the SM.</p>
+<p class="tip">Create the handle once and reuse it; cublasCreate is expensive. Set the stream with cublasSetStream.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="tk">tokens M = <output id="tkv">1</output></label><input id="tk" type="range" min="0" max="14" step="1" value="0" aria-label="log2 tokens">
+<span class="small">linear layer N = K = 4096, FP16 in/out, FP32 accumulate</span></div>
+<div class="grid3" style="margin-top:12px"><div class="stat reg"><div class="v" id="c_fl">-</div><div class="k">FLOPs 2MNK</div></div><div class="stat hbm"><div class="v" id="c_b">-</div><div class="k">bytes A + B + D</div></div><div class="stat ok"><div class="v" id="c_ai">-</div><div class="k">arithmetic intensity</div></div><div class="stat hbm"><div class="v" id="c_save">-</div><div class="k">bytes saved by fused epilogue</div></div><div class="stat ok"><div class="v" id="c_reg">-</div><div class="k">regime (ridge ~200 FLOP/B)</div></div><div class="stat smem"><div class="v" id="c_w">-</div><div class="k">weight bytes (K x N)</div></div></div>
+<p class="small" style="margin-top:10px">Decode (M = 1) is a GEMV: AI &asymp; 1 FLOP/B, purely bandwidth-bound; prefill (M in the thousands) is compute-bound. The ridge used here (200 FLOP/B) is an illustrative FP16 tensor-core value, not a specific product. Unfused epilogue costs 2&middot;M&middot;N&middot;2 extra bytes.</p></div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+
+<nav class="pager" aria-label="Pager"><a class="prev" href="../24-tensor-cores/index.html"><small>Previous</small>24 Tensor cores</a><a class="next" href="../26-cutlass-and-cute/index.html"><small>Next</small>26 CUTLASS &amp; CuTe</a></nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+function $(s){return document.querySelector(s);}
+function fmt(x,d){if(!isFinite(x))return "-";d=d===undefined?2:d;var a=Math.abs(x);
+ if(a>=1e12)return (x/1e12).toFixed(d)+" T";if(a>=1e9)return (x/1e9).toFixed(d)+" G";if(a>=1e6)return (x/1e6).toFixed(d)+" M";if(a>=1e3)return (x/1e3).toFixed(d)+" K";return x.toFixed(d);}
+function setT(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+try{ HB.hierarchy("#mh", ['host','hbm','l2','smem','reg'], {host:'handle, descriptors and heuristic query run on the CPU', hbm:'A, B, D, bias and the 32 MiB workspace', smem:'the library kernel stages tiles here (you never see it)', reg:'FP32 accumulators; the epilogue applies bias + ReLU here'}); }catch(e){console.error(e);}
+try{
+
+var mem=[],view=[],L='abcdef';
+for(var k=0;k<6;k++){var d=document.createElement('div');d.className='cell r';d.textContent=L[k];$('#mem').appendChild(d);mem.push(d);}
+for(var k2=0;k2<6;k2++){var e=document.createElement('div');e.className='cell';$('#view').appendChild(e);view.push(e);}
+function draw(i){
+  var cols=(i===0||i===3)?3:2; $('#view').style.gridTemplateColumns='repeat('+cols+',38px)';
+  var txt=['','','','',''];
+  mem.forEach(function(d,k){d.className='cell r';});
+  if(i===0){setT('lbl','row-major A (2 x 3): A[r][c] = buf[r*3+c]');for(var k=0;k<6;k++){view[k].textContent=L[k];view[k].className='cell g';}
+    txt='// C++ / NumPy view: lda = 3 (row length)';}
+  else if(i===1){setT('lbl','column-major (3 x 2), ld = 3: M[r][c] = buf[c*3+r]');
+    for(var r=0;r<3;r++)for(var c=0;c<2;c++){view[r*2+c].textContent=L[c*3+r];view[r*2+c].className='cell s';}
+    txt='// cuBLAS view of the SAME bytes: it is A transposed (3 x 2)';}
+  else if(i===2){setT('lbl','so C^T = B^T * A^T is what cuBLAS can compute directly');
+    for(var r2=0;r2<3;r2++)for(var c2=0;c2<2;c2++){view[r2*2+c2].textContent=L[c2*3+r2];view[r2*2+c2].className='cell w';}
+    txt='// row-major C (M x N) == column-major C^T (N x M, ldc = N)\n// C^T = B^T * A^T   -> first operand B, second A';}
+  else if(i===3){setT('lbl','pass: m = N, n = M, k = K');for(var k3=0;k3<6;k3++){view[k3].textContent=L[k3];view[k3].className='cell g';}
+    txt='cublasSgemm(h, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K,\n            &alpha, dB, N, dA, K, &beta, dC, N);';}
+  else {setT('lbl','alternative: OP_T, OP_T -> C comes back column-major');
+    for(var r4=0;r4<3;r4++)for(var c4=0;c4<2;c4++){view[r4*2+c4].textContent=L[c4*3+r4];view[r4*2+c4].className='cell x';}
+    txt='cublasSgemm(h, CUBLAS_OP_T, CUBLAS_OP_T, M, N, K,\n            &alpha, dA, K, dB, N, &beta, dC, M);\n// result is column-major: compare C[j*M + i] with ref[i*N + j]';}
+  $('#call').textContent=txt;
+}
+var ST=[{title:'Row-major in C++',text:'Your host code stores A row by row: the 6 floats in memory are rows (a b c) and (d e f).'},
+ {title:'cuBLAS reads columns',text:'Column-major with leading dimension 3 reads the same 6 floats column by column: it sees a 3&times;2 matrix, A<sup>T</sup>. No copy happened.'},
+ {title:'Use the identity',text:'(A&middot;B)<sup>T</sup> = B<sup>T</sup>&middot;A<sup>T</sup>. cuBLAS already sees B<sup>T</sup> and A<sup>T</sup>, and the column-major C<sup>T</sup> it writes is exactly row-major C.'},
+ {title:'The call',text:'Swap the operands and M with N. This is what 01_sgemm_colmajor.cu does first; it checks max abs error against a host reference.'},
+ {title:'Or say it with transposes',text:'OP_T on both inputs also works, but then C is column-major and must be indexed as C[j*M+i]. The trick above avoids that.'}];
+HB.stepper('#st',ST,function(i){draw(i);});
+function perf(){
+  var e=parseInt($('#tk').value,10); if(!(e>=0&&e<=14)) e=0;
+  var M=Math.pow(2,e),N=4096,K=4096, fl=2*M*N*K, b=2*(M*K+K*N+M*N), ai=fl/b;
+  setT('tkv',M); setT('c_fl',fmt(fl,2)); setT('c_b',fmt(b,2)+'B'); setT('c_ai',ai.toFixed(1)+' FLOP/B');
+  setT('c_save',fmt(4*M*N,2)+'B'); setT('c_reg',ai<200?'memory-bound':'compute-bound'); setT('c_w',fmt(2*K*N,2)+'B');
+}
+$('#tk').addEventListener('input',perf); perf();
+}catch(e){console.error(e);}
+try{ HB.realRun("#run","curriculum/25-cublas-and-cublaslt",2); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

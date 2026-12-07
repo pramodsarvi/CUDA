@@ -1,0 +1,4 @@
+Device: NVIDIA GeForce RTX 4070 Laptop GPU, 36 SMs, CC 8.9
+Look up FP32 peak and DRAM peak for this exact GPU in NVIDIA's spec sheet;
+this program deliberately does not guess them.
+wrote /tmp/roofline.png; knee at 78.12 flop/byte

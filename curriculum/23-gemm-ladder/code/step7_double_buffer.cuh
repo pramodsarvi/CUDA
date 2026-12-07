@@ -1,4 +1,4 @@
-// step7_double_buffer.cuh -- Step 7: double buffering with cp.async (Ampere sm_80+). UNTESTED here.
+// step7_double_buffer.cuh -- Step 7: double buffering with cp.async (Ampere sm_80+). verified on GPU (RTX 4070, CUDA 13.0).
 // Idea: while the block computes on tile t (buffer t&1) the hardware copies tile t+1 into the other
 // buffer, so global-memory latency hides behind math. cp.async copies global->shared WITHOUT passing
 // through registers, which is why the copy can truly overlap compute.

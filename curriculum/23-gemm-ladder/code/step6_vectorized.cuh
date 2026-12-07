@@ -1,4 +1,4 @@
-// step6_vectorized.cuh -- Step 6: float4 (128-bit) global loads + transposed A tile in smem. UNTESTED.
+// step6_vectorized.cuh -- Step 6: float4 (128-bit) global loads + transposed A tile in smem. verified on GPU (RTX 4070, CUDA 13.0).
 // Changes vs step 5:
 //  (a) Global->smem copies use float4: 1 instruction moves 16 bytes (fewer instructions, wider transactions).
 //  (b) A tile is stored TRANSPOSED in smem (As[k][m]) so that the inner loop reads TM consecutive

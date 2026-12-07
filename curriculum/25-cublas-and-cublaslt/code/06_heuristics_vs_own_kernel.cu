@@ -2,7 +2,7 @@
 // every cuBLASLt heuristic candidate, and vary workspace size.
 // Build: nvcc -O2 -std=c++17 06_heuristics_vs_own_kernel.cu -o 06 -lcublasLt -lcublas
 // Run:   ./06 [size]      (default 2048)
-// STATUS: untested here. Expected ordering (typical, not guaranteed): own tiled kernel is a small
+// STATUS: verified on GPU (RTX 4070, CUDA 13.0). Expected ordering (typical, not guaranteed): own tiled kernel is a small
 // fraction of cuBLAS (often well under 50% on modern GPUs); cuBLAS FP32 ~= best Lt candidate;
 // Lt candidates differ by a few to tens of percent; tiny workspace may remove the best candidate.
 #include "common.h"

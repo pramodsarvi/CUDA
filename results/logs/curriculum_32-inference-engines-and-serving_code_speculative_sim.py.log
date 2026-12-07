@@ -1,0 +1,10 @@
+alpha=0.5 gamma=2: theory=1.750 sim=1.752 speedup(c=0.05)=1.59x
+alpha=0.5 gamma=4: theory=1.938 sim=1.941 speedup(c=0.05)=1.61x
+alpha=0.5 gamma=8: theory=1.996 sim=1.999 speedup(c=0.05)=1.43x
+alpha=0.7 gamma=2: theory=2.190 sim=2.192 speedup(c=0.05)=1.99x
+alpha=0.7 gamma=4: theory=2.773 sim=2.772 speedup(c=0.05)=2.31x
+alpha=0.7 gamma=8: theory=3.199 sim=3.198 speedup(c=0.05)=2.28x
+alpha=0.9 gamma=2: theory=2.710 sim=2.712 speedup(c=0.05)=2.46x
+alpha=0.9 gamma=4: theory=4.095 sim=4.101 speedup(c=0.05)=3.41x
+alpha=0.9 gamma=8: theory=6.126 sim=6.127 speedup(c=0.05)=4.38x
+output freq (should ~ target p): {'a': 0.601, 'b': 0.299, 'c': 0.1}

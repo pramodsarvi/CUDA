@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>009 · Prefix Scan — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.buf{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;margin:6px 0}
+.buf div{height:38px;border-radius:5px;background:var(--panel2);border:1px solid var(--line);font:12px var(--mono);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:.2s}
+.buf div small{font-size:8px;color:var(--mute)}
+.buf div.ld{background:var(--hbm-bg);border-color:var(--hbm)}
+.buf div.src{background:var(--smem-bg);border-color:var(--smem)}
+.buf div.dst{background:var(--reg-bg);border-color:var(--reg);color:var(--reg)}
+.buf div.wr{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+.lab{font:11px var(--mono);color:var(--mute)}
+@media(max-width:600px){.buf{grid-template-columns:repeat(8,1fr)}}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../008-Histogram/index.html">◀ 008 Histogram</a>
+  <a class="nav" href="../010-Convolution-1D/index.html">010 Convolution 1D ▶</a>
+</div></div>
+
+<header class="hero">
+  <div class="kicker">Example 009 · Scan</div>
+  <h1>Prefix Scan: running totals in three passes</h1>
+  <p class="lede">scan.cu computes an inclusive prefix sum of 100,000 ints: <code>blockScan</code> does a Hillis-Steele scan of each 256-element block in shared memory, the CPU scans the 391 block totals, and <code>addOffsets</code> adds each block's offset.</p>
+  <div class="chips"><span class="chip host">Host (scan of block sums)</span><span class="chip hbm">Global memory</span><span class="chip smem">Shared buf[256]</span><span class="chip reg">Registers</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+<div class="split"><div class="body">
+<svg viewBox="0 0 640 310" width="100%" role="img" aria-label="Three passes: scan within each block, scan the block totals, add the previous blocks' total to every element">
+  <defs><marker id="ar0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c3cdd9"/></marker></defs>
+  <text x="10" y="18" fill="#8b97a8" font-size="12">in[i] = (i % 3) + 1 → 1 2 3 1 2 3 …     out[i] = in[0] + … + in[i]</text>
+  <text x="10" y="48" fill="#2fb67c" font-size="12">① blockScan&lt;&lt;&lt;391, 256&gt;&gt;&gt;</text>
+  <g id="p1"></g>
+  <text x="10" y="150" fill="#b083f0" font-size="12">② CPU: sums[b] += sums[b−1]  (391 values, 1.5 KB over PCIe each way)</text>
+  <g id="p2"></g>
+  <text x="10" y="232" fill="#76b900" font-size="12">③ addOffsets&lt;&lt;&lt;391, 256&gt;&gt;&gt;: out[i] += offsets[blockIdx.x − 1]</text>
+  <g id="p3"></g>
+</svg>
+</div><div class="side">
+<h3>Why three passes?</h3>
+<p>Threads can only synchronize <b>within a block</b>. So each block scans its own 256 elements, and records its total in <code>sums[blockIdx.x]</code>.</p>
+<p>Block b's final values need the totals of blocks 0…b−1. With only ⌈100000/256⌉ = <b>391</b> totals, the example scans them on the CPU (a GPU version would recurse).</p>
+<p>Block 390 holds just 160 real elements (100,000 − 390·256); the rest are padded with 0 and never written out.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+<div id="hier"></div>
+<svg viewBox="0 0 640 220" width="100%" role="img" aria-label="Global in 400 KB read into shared buf 1 KB per block, scanned with 8 steps, written to out 400 KB; block sums 1.5 KB go to host and back; addOffsets reads and writes out again" style="margin-top:12px">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c3cdd9"/></marker></defs>
+  <rect x="10" y="20" width="160" height="180" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+  <text x="22" y="42" fill="#e0823d" font-size="13">Global (HBM)</text>
+  <text x="22" y="66" fill="#e6edf3" font-size="11">d_in  400,000 B</text>
+  <text x="22" y="84" fill="#e6edf3" font-size="11">d_out 400,000 B</text>
+  <text x="22" y="102" fill="#e6edf3" font-size="11">d_sums 1,564 B</text>
+  <rect x="240" y="20" width="230" height="100" rx="10" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/>
+  <text x="252" y="42" fill="#2fb67c" font-size="13">Shared: buf[256] int = 1 KB</text>
+  <g id="bk"></g>
+  <text x="252" y="110" fill="#8b97a8" font-size="10">8 steps × (read + write) per thread</text>
+  <rect x="240" y="140" width="230" height="60" rx="10" fill="rgba(176,131,240,.14)" stroke="#b083f0"/>
+  <text x="252" y="162" fill="#b083f0" font-size="12">Host</text>
+  <text x="252" y="182" fill="#e6edf3" font-size="11">sums[391] serial scan</text>
+  <rect x="520" y="30" width="110" height="80" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+  <text x="530" y="52" fill="#5b9dff" font-size="12">Registers</text>
+  <text x="530" y="72" fill="#e6edf3" font-size="10">add (neighbour)</text>
+  <text x="530" y="88" fill="#e6edf3" font-size="10">tid, i, offset</text>
+  <path d="M170 60H238" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/><text x="174" y="54" fill="#e0823d" font-size="9">4 B/thr in</text>
+  <path d="M238 90H172" stroke="#76b900" stroke-width="2" marker-end="url(#ar)"/><text x="176" y="112" fill="#76b900" font-size="9">4 B/thr out</text>
+  <path d="M470 60H518" stroke="#2fb67c" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M172 170H238" stroke="#b083f0" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M238 190H172" stroke="#b083f0" stroke-width="2" marker-end="url(#ar)"/>
+</svg>
+</div><div class="side">
+<h3>Traffic (N = 100,000)</h3>
+<p><b>blockScan</b>: read 400 KB, write 400 KB + 391 sums.</p>
+<p><b>Host round-trip</b>: 1.5 KB D→H and H→D (latency-bound, a few µs each).</p>
+<p><b>addOffsets</b>: read + write 400 KB again — so this design moves ~1.6 MB where an ideal single-pass scan moves 0.8 MB.</p>
+<p><b>Shared memory</b>: each step a thread reads <code>buf[tid − offset]</code> — consecutive lanes hit consecutive words → no bank conflicts.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2>
+<div class="body">
+<p style="color:var(--mute);font-size:13px">Miniature Hillis-Steele: one block of 16 threads (real: 256 threads, offsets 1…128 = 8 steps).</p>
+<div id="step"></div>
+<div class="buf" id="buf" aria-label="shared buffer"></div>
+<div class="legend"><span style="--c:var(--hbm)">loaded from global</span><span style="--c:var(--smem)">read buf[tid−offset]</span><span style="--c:var(--reg)">buf[tid] += add</span><span style="--c:var(--accent)">written to global out[]</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">blockScan</span>(<span class="k">const int</span>* in, <span class="k">int</span>* out, <span class="k">int</span>* sums, <span class="k">int</span> n) {
+<span class="hl">    <span class="k">__shared__</span> <span class="k">int</span> buf[BLOCK];</span>
+    <span class="k">int</span> tid = threadIdx.x;
+    <span class="k">int</span> i = blockIdx.x * BLOCK + tid;
+    buf[tid] = (i &lt; n) ? in[i] : <span class="s">0</span>;
+    <span class="f">__syncthreads</span>();
+    <span class="k">for</span> (<span class="k">int</span> offset = <span class="s">1</span>; offset &lt; BLOCK; offset *= <span class="s">2</span>) {
+<span class="hl">        <span class="k">int</span> add = (tid &gt;= offset) ? buf[tid - offset] : <span class="s">0</span>;</span>
+<span class="hl">        <span class="f">__syncthreads</span>();   <span class="c">// everyone has READ before anyone WRITES</span></span>
+<span class="hl">        buf[tid] += add;</span>
+        <span class="f">__syncthreads</span>();
+    }
+    <span class="k">if</span> (i &lt; n) out[i] = buf[tid];
+<span class="hl">    <span class="k">if</span> (tid == BLOCK - <span class="s">1</span>) sums[blockIdx.x] = buf[tid];</span>
+}
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">addOffsets</span>(<span class="k">int</span>* out, <span class="k">const int</span>* offsets, <span class="k">int</span> n) {
+    <span class="k">int</span> i = blockIdx.x * BLOCK + threadIdx.x;
+<span class="hl">    <span class="k">if</span> (i &lt; n &amp;&amp; blockIdx.x &gt; <span class="s">0</span>) out[i] += offsets[blockIdx.x - <span class="s">1</span>];</span>
+}
+<span class="c">// host: for (b = 1; b &lt; blocks; b++) sums[b] += sums[b - 1];</span></pre>
+</div><div class="side">
+<h3>Annotations</h3>
+<p><b>Read into a register first</b>: <code>add</code> holds the neighbour value so the in-place update cannot race.</p>
+<p><b>Two barriers per step</b>: the first separates all reads from all writes; the second makes the writes visible before the next step's reads.</p>
+<p><b>Block total</b>: after the loop, the last slot holds the sum of the whole block.</p>
+<p><b>addOffsets</b>: after the host scan, <code>offsets[b−1]</code> = total of blocks 0…b−1.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<div class="body">
+<div class="controls"><label for="bS">BLOCK = <output id="bO">256</output></label><input type="range" id="bS" min="5" max="10" value="8" aria-label="block size as power of two"></div>
+<div class="grid3">
+  <div class="stat hbm"><div class="k">Global bytes (both kernels)</div><div class="v">1.6 MB</div></div>
+  <div class="stat"><div class="k">Steps per block (log₂ BLOCK)</div><div class="v" id="sSt">–</div></div>
+  <div class="stat bad"><div class="k">Adds: Hillis-Steele vs serial</div><div class="v" id="sW">–</div></div>
+  <div class="stat"><div class="k">Blocks = sums to scan on CPU</div><div class="v" id="sB">–</div></div>
+  <div class="stat smem"><div class="k">Barriers per block</div><div class="v" id="sBar">–</div></div>
+  <div class="stat ok"><div class="k">Ideal time @ 900 GB/s</div><div class="v">1.8 µs</div></div>
+</div>
+<p class="note">Hillis-Steele is <b>not work-efficient</b>: ~N·log₂B adds instead of N. That's fine here because the scan is memory-bound and shared-memory adds are cheap. At N = 100,000 the run is dominated by launch overhead and the host round-trip, not bandwidth. Work-efficient (Blelloch) and decoupled look-back scans are the next steps.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager"><a class="prev" href="../008-Histogram/index.html"><small>◀ Previous</small>008 · Histogram</a><a class="next" href="../010-Convolution-1D/index.html"><small>Next ▶</small>010 · Convolution 1D</a></nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, a, t){ const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; }
+  // idea: 4 blocks of 4 shown symbolically with real-ish numbers (block totals of real data)
+  const N = 100000, B = 256, NBLK = Math.ceil(N / B);
+  const inp = i => (i % 3) + 1;
+  const tot = []; for (let b = 0; b < NBLK; b++) { let s = 0; for (let i = b*B; i < Math.min(N, (b+1)*B); i++) s += inp(i); tot.push(s); }
+  const pre = []; tot.reduce((a, v, k) => (pre[k] = a + v), 0);
+  const show = [0, 1, 2, 390], p1 = document.getElementById('p1'), p2 = document.getElementById('p2'), p3 = document.getElementById('p3');
+  show.forEach((b, k) => { const x = 20 + k*155;
+    p1.appendChild(el('rect', {x, y: 60, width: 140, height: 60, rx: 6, fill: 'rgba(47,182,124,.12)', stroke: '#2fb67c'}));
+    p1.appendChild(el('text', {x: x + 8, y: 78, fill: '#2fb67c', 'font-size': 11}, 'block ' + b));
+    p1.appendChild(el('text', {x: x + 8, y: 96, fill: '#e6edf3', 'font-size': 10}, 'local scan of ' + (b === 390 ? '160' : '256')));
+    p1.appendChild(el('text', {x: x + 8, y: 112, fill: '#c9a227', 'font-size': 10}, 'sums[' + b + '] = ' + tot[b]));
+    p2.appendChild(el('rect', {x, y: 162, width: 140, height: 40, rx: 6, fill: 'rgba(176,131,240,.12)', stroke: '#b083f0'}));
+    p2.appendChild(el('text', {x: x + 8, y: 186, fill: '#e6edf3', 'font-size': 10}, 'scanned: ' + pre[b]));
+    p3.appendChild(el('rect', {x, y: 244, width: 140, height: 46, rx: 6, fill: 'rgba(118,185,0,.12)', stroke: '#76b900'}));
+    p3.appendChild(el('text', {x: x + 8, y: 264, fill: '#e6edf3', 'font-size': 10}, b === 0 ? 'block 0: no offset' : '+= ' + pre[b - 1]));
+    p3.appendChild(el('text', {x: x + 8, y: 280, fill: '#76b900', 'font-size': 10}, 'last = ' + pre[b]));
+    if (k === 2) p1.appendChild(el('text', {x: x + 146, y: 96, fill: '#8b97a8', 'font-size': 12}, '…')); });
+
+  const bk = document.getElementById('bk');
+  for (let b = 0; b < 32; b++) bk.appendChild(el('rect', {x: 252 + b*6.6, y: 52, width: 5.6, height: 44, fill: 'rgba(47,182,124,' + (b % 2 ? .55 : .3) + ')'}));
+
+  try { HB.hierarchy('#hier', ['host','hbm','smem','reg'], {host: 'scans the 391 block totals (tiny serial step)', smem: 'buf[256] int = 1 KB per block, Hillis-Steele in place', reg: 'add = buf[tid − offset] held between barriers'}); } catch(e){}
+
+  const T = 16, bufEl = document.getElementById('buf'), cells = [];
+  for (let t = 0; t < T; t++) { const d = document.createElement('div'); bufEl.appendChild(d); cells.push(d); }
+  const states = [{v: new Array(T).fill(null), cls: () => ''}], steps = [{title: 'Start', text: 'Block 0, 16 threads. buf[] in shared memory is empty.'}];
+  let v = []; for (let t = 0; t < T; t++) v.push(inp(t));
+  states.push({v: v.slice(), cls: () => 'ld'}); steps.push({title: 'Load', text: '<code>buf[tid] = in[i]</code> from <b style="color:var(--hbm)">global</b>; barrier.'});
+  for (let off = 1; off < T; off *= 2) { const old = v.slice(); for (let t = off; t < T; t++) v[t] = old[t] + old[t - off];
+    const o = off; states.push({v: v.slice(), cls: t => t >= o ? 'dst' : 'src'});
+    steps.push({title: 'offset = ' + off, text: `Threads ${off}…15 read buf[tid−${off}] into register <code>add</code>, barrier, then <code>buf[tid] += add</code>, barrier. Threads 0…${off-1} add 0 (their values are already final).`}); }
+  states.push({v: v.slice(), cls: t => 'wr'}); steps.push({title: 'Write out', text: `<code>out[i] = buf[tid]</code>; thread 15 also writes <code>sums[0] = ${v[T-1]}</code>. Check: 1+2+3+… over 16 inputs = ${v[T-1]}.`});
+  HB.stepper('#step', steps, i => { const s = states[i] || states[0];
+    cells.forEach((c, t) => { const x = s.v[t]; c.innerHTML = '<span>' + (x == null ? '?' : x) + '</span><small>t' + t + '</small>'; c.className = s.cls(t); }); });
+
+  const bS = document.getElementById('bS');
+  function upd(){ const p = Math.max(5, Math.min(10, parseInt(bS.value, 10) || 8)), b = Math.pow(2, p);
+    document.getElementById('bO').textContent = b;
+    document.getElementById('sSt').textContent = p;
+    const blocks = Math.ceil(N / b);
+    let adds = 0; for (let off = 1; off < b; off *= 2) adds += (b - off);
+    document.getElementById('sW').textContent = (blocks * adds / 1e6).toFixed(2) + 'M vs 0.10M';
+    document.getElementById('sB').textContent = blocks.toLocaleString();
+    document.getElementById('sBar').textContent = (1 + 2*p); }
+  bS.addEventListener('input', upd); upd();
+  HB.realRun('#run', '009-Prefix-Scan', 1);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bitonic Sort: 136 Launches of Compare-Exchange · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.cell{display:inline-flex;align-items:center;justify-content:center;width:34px;height:30px;border:1px solid var(--line);border-radius:5px;font:11px var(--mono);background:var(--panel2);transition:.2s}
+.cell.h{background:var(--hbm-bg);border-color:var(--hbm)} .cell.s{background:var(--smem-bg);border-color:var(--smem)}
+.cell.r{background:var(--reg-bg);border-color:var(--reg)} .cell.a{background:var(--accent-bg);border-color:var(--accent)}
+.cell.x{background:var(--bad-bg);border-color:var(--bad)} .cell.d{opacity:.35}
+.row{display:flex;gap:3px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.row .lab{width:92px;font:11px var(--mono);color:var(--mute)}
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../014-Matrix-Transpose/index.html">← 014 Matrix Transpose</a>
+<a class="nav" href="../016-Stream-Compaction/index.html">016 Stream Compaction →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 015 · Sorting networks</div>
+<h1>Bitonic Sort: 136 Launches of Compare-Exchange</h1>
+<p class="lede">Sort 65,536 integers with a data-independent network in which each thread compares d[i] with d[i ^ j], one kernel launch per stage.</p>
+<div class="chips"><span class="chip hbm">global d[]</span><span class="chip l2">L2-resident 256 KB</span><span class="chip reg">compare/swap</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>Bitonic sort is a <b>sorting network</b>: a fixed schedule of compare-exchange operations that doesn't depend on the data — ideal for SIMT hardware, because no thread ever waits on another's decision. For n = 2<sup>m</sup> it runs m(m+1)/2 stages; each stage is one launch of <code>bitonicStep</code> in which thread <i>i</i> compares <code>d[i]</code> with <code>d[i ^ j]</code>.</p>
+<div class="viz"><svg viewBox="0 0 860 260" role="img" aria-label="Bitonic sorting network for 8 elements: 6 stages of compare-exchange, arrows show direction"><defs><marker id="u15" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#76b900"/></marker><marker id="d15" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f06b5b"/></marker></defs><line x1="60" y1="40" x2="840" y2="40" stroke="#2a3342"/><text x="20" y="44" fill="#8b97a8" font-size="11">d[0]</text><line x1="60" y1="66" x2="840" y2="66" stroke="#2a3342"/><text x="20" y="70" fill="#8b97a8" font-size="11">d[1]</text><line x1="60" y1="92" x2="840" y2="92" stroke="#2a3342"/><text x="20" y="96" fill="#8b97a8" font-size="11">d[2]</text><line x1="60" y1="118" x2="840" y2="118" stroke="#2a3342"/><text x="20" y="122" fill="#8b97a8" font-size="11">d[3]</text><line x1="60" y1="144" x2="840" y2="144" stroke="#2a3342"/><text x="20" y="148" fill="#8b97a8" font-size="11">d[4]</text><line x1="60" y1="170" x2="840" y2="170" stroke="#2a3342"/><text x="20" y="174" fill="#8b97a8" font-size="11">d[5]</text><line x1="60" y1="196" x2="840" y2="196" stroke="#2a3342"/><text x="20" y="200" fill="#8b97a8" font-size="11">d[6]</text><line x1="60" y1="222" x2="840" y2="222" stroke="#2a3342"/><text x="20" y="226" fill="#8b97a8" font-size="11">d[7]</text><text x="100" y="22" fill="#c9a227" font-size="11">k=2</text><text x="106" y="250" fill="#8b97a8" font-size="10">j=1</text><line x1="110" y1="40" x2="110" y2="62" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="110" cy="40" r="3" fill="#e6edf3"/><line x1="119" y1="118" x2="119" y2="96" stroke="#f06b5b" stroke-width="2" marker-end="url(#d15)"/><circle cx="119" cy="92" r="3" fill="#e6edf3"/><line x1="128" y1="144" x2="128" y2="166" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="128" cy="144" r="3" fill="#e6edf3"/><line x1="137" y1="222" x2="137" y2="200" stroke="#f06b5b" stroke-width="2" marker-end="url(#d15)"/><circle cx="137" cy="196" r="3" fill="#e6edf3"/><text x="225" y="22" fill="#c9a227" font-size="11">k=4</text><text x="231" y="250" fill="#8b97a8" font-size="10">j=2</text><line x1="235" y1="40" x2="235" y2="88" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="235" cy="40" r="3" fill="#e6edf3"/><line x1="244" y1="66" x2="244" y2="114" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="244" cy="66" r="3" fill="#e6edf3"/><line x1="253" y1="196" x2="253" y2="148" stroke="#f06b5b" stroke-width="2" marker-end="url(#d15)"/><circle cx="253" cy="144" r="3" fill="#e6edf3"/><line x1="262" y1="222" x2="262" y2="174" stroke="#f06b5b" stroke-width="2" marker-end="url(#d15)"/><circle cx="262" cy="170" r="3" fill="#e6edf3"/><text x="356" y="250" fill="#8b97a8" font-size="10">j=1</text><line x1="360" y1="40" x2="360" y2="62" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="360" cy="40" r="3" fill="#e6edf3"/><line x1="369" y1="92" x2="369" y2="114" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="369" cy="92" r="3" fill="#e6edf3"/><line x1="378" y1="170" x2="378" y2="148" stroke="#f06b5b" stroke-width="2" marker-end="url(#d15)"/><circle cx="378" cy="144" r="3" fill="#e6edf3"/><line x1="387" y1="222" x2="387" y2="200" stroke="#f06b5b" stroke-width="2" marker-end="url(#d15)"/><circle cx="387" cy="196" r="3" fill="#e6edf3"/><text x="475" y="22" fill="#c9a227" font-size="11">k=8</text><text x="481" y="250" fill="#8b97a8" font-size="10">j=4</text><line x1="485" y1="40" x2="485" y2="140" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="485" cy="40" r="3" fill="#e6edf3"/><line x1="494" y1="66" x2="494" y2="166" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="494" cy="66" r="3" fill="#e6edf3"/><line x1="503" y1="92" x2="503" y2="192" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="503" cy="92" r="3" fill="#e6edf3"/><line x1="512" y1="118" x2="512" y2="218" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="512" cy="118" r="3" fill="#e6edf3"/><text x="606" y="250" fill="#8b97a8" font-size="10">j=2</text><line x1="610" y1="40" x2="610" y2="88" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="610" cy="40" r="3" fill="#e6edf3"/><line x1="619" y1="66" x2="619" y2="114" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="619" cy="66" r="3" fill="#e6edf3"/><line x1="628" y1="144" x2="628" y2="192" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="628" cy="144" r="3" fill="#e6edf3"/><line x1="637" y1="170" x2="637" y2="218" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="637" cy="170" r="3" fill="#e6edf3"/><text x="731" y="250" fill="#8b97a8" font-size="10">j=1</text><line x1="735" y1="40" x2="735" y2="62" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="735" cy="40" r="3" fill="#e6edf3"/><line x1="744" y1="92" x2="744" y2="114" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="744" cy="92" r="3" fill="#e6edf3"/><line x1="753" y1="144" x2="753" y2="166" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="753" cy="144" r="3" fill="#e6edf3"/><line x1="762" y1="196" x2="762" y2="218" stroke="#76b900" stroke-width="2" marker-end="url(#u15)"/><circle cx="762" cy="196" r="3" fill="#e6edf3"/></svg></div>
+<div class="legend"><span style="--c:var(--accent)">arrow points to where the larger value goes (ascending pair: (i &amp; k) == 0)</span><span style="--c:var(--bad)">descending pair</span></div>
+<p>n = 8 needs 6 stages. The example sorts n = 65,536 = 2<sup>16</sup> ints: 16·17/2 = <b>136 kernel launches</b>, each with 256 blocks × 256 threads.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Every stage round-trips through HBM</h3>
+<p><b style="color:var(--hbm)">Global:</b> <code>d</code> = 65,536 ints = 256 KB. Each stage the acting half of the threads read 2 ints and maybe write 2: ≈ 256 KB read + up to 256 KB written per launch, × 136 launches ≈ <b>35–70 MB</b> of traffic for a 256 KB array.</p>
+<p><b style="color:var(--l2)">L2:</b> 256 KB fits comfortably in L2 on modern GPUs (several MB), so in practice most of that traffic stays in L2 rather than DRAM.</p>
+<p><b style="color:var(--reg)">Registers:</b> <code>i</code>, <code>partner</code>, <code>ascending</code>, the swap temp <code>t</code>.</p>
+<p><b style="color:var(--smem)">Shared memory: not used.</b> The common optimisation: once <code>j &lt; blockDim</code> (j ≤ 128) partners are in the same block, so a block can load its 256 (or 2,048) elements into shared memory, run all the remaining small-j stages with <code>__syncthreads()</code> between them, and write back once — cutting launches from 136 to roughly a few dozen and moving most compare-exchanges to on-chip memory.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<p>n = 16, same index logic as the kernel. Green = compared and already in order, red = swapped this stage.</p>
+<div id="stepper"></div>
+<div class="viz" id="sviz"><div id="v15"></div></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="c">// k = size of the bitonic sequences being merged, j = partner distance</span>
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">bitonicStep</span>(<span class="k">int</span>* d, <span class="k">int</span> j, <span class="k">int</span> k, <span class="k">int</span> n) {
+    <span class="k">unsigned</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+<span class="hl">    <span class="k">unsigned</span> partner = i ^ j;                 <span class="c">// flip bit j</span></span>
+<span class="hl">    <span class="k">if</span> (i &lt; n &amp;&amp; partner &gt; i) {               <span class="c">// lower index acts</span></span>
+<span class="hl">        <span class="k">bool</span> ascending = ((i &amp; k) == 0);</span>
+        <span class="k">if</span> ((d[i] &gt; d[partner]) == ascending) {
+            <span class="k">int</span> t = d[i]; d[i] = d[partner]; d[partner] = t;
+        }
+    }
+}
+
+<span class="k">int</span> block = 256, grid = (n + block - 1) / block;   <span class="c">// 256 blocks</span>
+<span class="hl"><span class="k">for</span> (<span class="k">int</span> k = 2; k &lt;= n; k &lt;&lt;= 1)</span>
+<span class="hl">    <span class="k">for</span> (<span class="k">int</span> j = k &gt;&gt; 1; j &gt; 0; j &gt;&gt;= 1)</span>
+        bitonicStep&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d, j, k, n); <span class="c">// 136 launches</span></pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>i ^ j</b>: since j is a power of two, XOR flips exactly one bit, pairing each index with one partner at distance j. Pairs never overlap, so no races within a launch.</p>
+<p><b>partner &gt; i</b>: only half the threads act; the other half exit immediately (so each launch has 50% idle threads).</p>
+<p><b>i &amp; k</b>: alternates the sort direction in blocks of k, building the up/down halves that form a bitonic sequence for the next k.</p>
+<p><b>Launch boundaries are the barriers</b>: a kernel finishing guarantees every write is visible to the next launch — the only grid-wide sync available without cooperative groups.</p>
+<p><b>Power of two</b>: n must be 2<sup>m</sup>; otherwise pad with INT_MAX.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<div class="controls"><label for="m15">n = 2^m, m = <input type="range" id="m15" min="4" max="26" value="16"></label><output id="mo15">16</output></div>
+<div class="grid3" id="p15"></div>
+<p class="note">Work is O(n log² n) compare-exchanges versus O(n log n) for merge or radix sort, but every stage is perfectly parallel and branch-uniform. For large n a radix sort (e.g. CUB / Thrust) wins; bitonic shines for small, fixed-size sorts done entirely in shared memory or registers.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>015-Bitonic-Sort</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../014-Matrix-Transpose/index.html"><small>← Previous</small>014 Matrix Transpose</a>
+<a class="next" href="../016-Stream-Compaction/index.html"><small>Next →</small>016 Stream Compaction</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+try{ HB.hierarchy('#mh',["hbm", "l2", "reg"],{"hbm": "d[65536] ints = 256 KB, read and written every stage", "l2": "Whole array fits in L2, absorbing most of the 136 passes", "smem": "not used here \u2014 the classic next optimisation"}); }catch(e){console.error(e);}
+try{
+
+const N=16,v=$('#v15');
+let seed=7;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed%100;};
+let arr=Array.from({length:N},rnd);
+const steps=[],st=[];
+steps.push({title:'Input',text:'16 random ints in global memory. The host will launch 4·5/2 = 10 stages.'});st.push({a:arr.slice(),pairs:[]});
+for(let k=2;k<=N;k<<=1)for(let j=k>>1;j>0;j>>=1){
+  const pairs=[];
+  for(let i=0;i<N;i++){const p=i^j;if(p>i){const asc=(i&k)===0;const sw=(arr[i]>arr[p])===asc;if(sw){const t=arr[i];arr[i]=arr[p];arr[p]=t;}pairs.push([i,p,sw,asc]);}}
+  steps.push({title:'Launch k='+k+', j='+j,text:'8 threads act (partner = i ^ '+j+'). Each reads d[i], d[partner] from global memory and writes back if out of order for its direction. '+pairs.filter(p=>p[2]).length+' swaps.'});
+  st.push({a:arr.slice(),pairs,k,j});
+}
+steps.push({title:'Sorted',text:'After the k = 16 merge the array is ascending.'});st.push({a:arr.slice(),pairs:[],done:1});
+function draw(s){
+  const cls=Array(N).fill(''),lab=Array(N).fill('');
+  s.pairs.forEach(([i,p,sw,asc])=>{cls[i]=cls[p]=sw?'x':'a';lab[i]=asc?'↑':'↓';lab[p]='·'+i;});
+  let h='<div class="row"><span class="lab">index</span>'+s.a.map((_,i)=>'<span class="cell d" style="opacity:.7">'+i+'</span>').join('')+'</div>';
+  h+='<div class="row"><span class="lab">d[] (HBM)</span>'+s.a.map((x,i)=>'<span class="cell '+(s.done?'a':cls[i]||'h')+'">'+x+'</span>').join('')+'</div>';
+  h+='<div class="row"><span class="lab">role</span>'+lab.map(x=>'<span class="cell d" style="opacity:.8;border:0">'+x+'</span>').join('')+'</div>';
+  v.innerHTML=h;
+}
+HB.stepper('#stepper',steps,i=>draw(st[i]));
+function perf(){
+  let m=parseInt($('#m15').value,10);if(!(m>=1))m=16;$('#mo15').textContent=m;
+  const n=Math.pow(2,m),stg=m*(m+1)/2,cmp=stg*n/2,bytes=stg*n*4*2;
+  let sm=0;for(let l=1;l<=m;l++)sm+=Math.min(l,8);
+  const fmt=x=>x>=1e9?(x/1e9).toFixed(2)+' G':x>=1e6?(x/1e6).toFixed(2)+' M':x>=1e3?(x/1e3).toFixed(1)+' K':String(x);
+  const t=[['reg','Elements',fmt(n)],['hbm','Kernel launches',stg],['ok','Compare-exchanges',fmt(cmp)],
+   ['hbm','Traffic (read+write, max)',fmt(bytes)+'B'],['smem','Stages with j ≤ 128 (smem-able)',sm],['bad','Launch overhead @~3 µs',(stg*3/1000).toFixed(2)+' ms']];
+  $('#p15').innerHTML=t.map(x=>'<div class="stat '+x[0]+'"><div class="v">'+x[2]+'</div><div class="k">'+x[1]+'</div></div>').join('');
+}
+$('#m15').addEventListener('input',perf);perf();
+
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','015-Bitonic-Sort',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

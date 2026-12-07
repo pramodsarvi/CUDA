@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 36 · Sorting Algorithms — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+  .algos{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  @media(max-width:900px){.algos{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:520px){.algos{grid-template-columns:1fr}}
+  .al{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;border-top:3px solid var(--c,var(--line))}
+  .al h3{margin:0 0 4px;font-size:14px} .al p{margin:0;font-size:12.5px;color:#c3cdd9} .al .m{font:11px var(--mono);color:var(--mute);margin-top:6px}
+  .prog{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .prog div{font:12px var(--mono);padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:#0a0d12}
+  .prog b{color:var(--accent);font-weight:600}
+  .cells{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
+  .cell{width:44px;height:38px;display:flex;align-items:center;justify-content:center;border-radius:6px;font:600 14px var(--mono);border:1px solid var(--line);background:var(--panel2);transition:.25s}
+  .cell.up{background:var(--smem-bg);border-color:var(--smem);color:var(--smem)}
+  .cell.dn{background:var(--hbm-bg);border-color:var(--hbm);color:var(--hbm)}
+  .cell.sw{box-shadow:0 0 0 2px var(--accent) inset}
+  .rowlab{font:11px var(--mono);color:var(--mute);margin-top:8px}
+  .decide{display:flex;flex-wrap:wrap;gap:6px;font:12px var(--mono)}
+  .decide span{padding:4px 8px;border-radius:6px;background:var(--panel2);border:1px solid var(--line)}
+  footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a>
+  <span class="sp"></span>
+  <a class="nav" href="../35-parallel-algorithm-design/index.html">◀ 35 Design</a>
+  <a class="nav" href="../37-graph-algorithms/index.html">37 Graphs ▶</a>
+</div></nav>
+
+<header class="hero">
+  <div class="kicker">Module 36 · Sorting Algorithms</div>
+  <h1>GPU sorting: networks, merge path, radix</h1>
+  <p class="lede">Sorting on a GPU means making every comparison or scatter address independent of its neighbours: fixed networks, binary-searched merge splits, or histogram + scan + stable scatter.</p>
+  <div class="chips"><span class="chip hbm">HBM · ~8n bytes per pass</span><span class="chip smem">Shared mem · tiles &amp; digit histograms</span><span class="chip reg">Registers · keys &amp; ranks</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+  <div class="split"><div class="body">
+    <svg id="net" viewBox="0 0 620 230" width="100%" role="img" aria-labelledby="netT"><title id="netT">Bitonic sorting network for 8 keys: 6 steps of compare-exchange pairs; green arrows ascending, orange descending</title></svg>
+    <div class="legend"><span style="--c:var(--smem)">ascending comparator (min goes up)</span><span style="--c:var(--hbm)">descending comparator</span></div>
+    <div class="algos" style="margin-top:10px">
+      <div class="al" style="--c:var(--mute)"><h3>Odd-even transposition</h3><p>Disjoint neighbour pairs alternate.</p><div class="m">work n²/2 · n phases · stable</div></div>
+      <div class="al" style="--c:var(--smem)"><h3>Bitonic</h3><p>Data-independent merge network; partner i^j, ascending iff (i&amp;k)==0.</p><div class="m">log n(log n+1)/2 steps · not stable</div></div>
+      <div class="al" style="--c:var(--reg)"><h3>Merge + merge path</h3><p>Binary search on the cross-diagonal gives equal output slices.</p><div class="m">n log n · log(n/tile) passes · stable</div></div>
+      <div class="al" style="--c:var(--accent)"><h3>LSD radix</h3><p>Per-tile histogram, digit-major scan, stable scatter.</p><div class="m">n·K/b work · 32/b passes · stable</div></div>
+      <div class="al" style="--c:var(--hbm)"><h3>Sample sort</h3><p>Many splitters → p buckets via binary search.</p><div class="m">~4–5 data passes · multi-GPU</div></div>
+      <div class="al" style="--c:var(--l2)"><h3>Radix select (top-k)</h3><p>Find the k-th value digit by digit, then gather.</p><div class="m">K/b passes + gather · k ≪ n</div></div>
+    </div>
+    <div class="prog" aria-label="Programs in this module">
+      <div><b>01_sorting_networks.cu</b> oddEvenPhase · bitonicStep · bitonicSortShared</div>
+      <div><b>02_merge_path_sort.cu</b> bottom-up merge, merge-path partition</div>
+      <div><b>03_radix_sort.cu</b> histKernel → thrust scan → scatterKernel</div>
+      <div><b>04_sample_sort_topk.cu</b> splitters + radix select</div>
+      <div><b>trace_examples.py</b> verified hand traces</div>
+    </div>
+  </div>
+  <div class="side">
+    <h3>Why sorting is hard here</h3>
+    <p>Quicksort and two-pointer merge decide the next step from the data, one comparison at a time. A GPU needs thousands of independent operations per step, coalesced memory, and no global "done" flag.</p>
+    <h3 style="margin-top:12px">Pick the algorithm</h3>
+    <div class="decide">
+      <span>tiny → bitonic in smem</span><span>top-k → radix select</span><span>int/float keys → radix</span><span>comparator / stable → merge path</span><span>distributed → sample sort</span>
+    </div>
+    <div class="note">Floats as radix keys: if the sign bit is set flip all bits, else flip only the sign bit; the unsigned order then matches float order.</div>
+    <div class="warn">The .cu files in this module were not compiled by the author; only <code>trace_examples.py</code> was run. The Real-run card below shows what your GPU did.</div>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives: one radix pass</h2>
+  <div class="split"><div class="body">
+    <svg viewBox="0 0 620 300" width="100%" role="img" aria-labelledby="rdT">
+      <title id="rdT">Radix pass: keys from HBM, per-tile histogram in shared memory, digit-major histogram scanned in HBM, stable scatter back to HBM</title>
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8b97a8"/></marker></defs>
+      <rect x="10" y="10" width="600" height="56" rx="8" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/>
+      <text x="22" y="30" fill="var(--hbm)" font-size="13">HBM · keys d_a: tile0 [13 6 9 2]  tile1 [14 5 10 1]</text>
+      <text x="22" y="50" fill="#8b97a8" font-size="11">read 4 B/key (hist) + 4 B/key (scatter) + write 4 B/key ≈ 12n B/pass</text>
+      <path d="M120 66 L120 96" stroke="#8b97a8" marker-end="url(#ar)"/>
+      <rect x="10" y="98" width="290" height="70" rx="8" fill="rgba(47,182,124,.14)" stroke="var(--smem)"/>
+      <text x="22" y="118" fill="var(--smem)" font-size="13">Shared · h[R] per block</text>
+      <text x="22" y="136" fill="#c3cdd9" font-size="11">R = 2^BITS = 16 bins × 4 B = 64 B</text>
+      <text x="22" y="154" fill="#c3cdd9" font-size="11">smem atomicAdd on (key&gt;&gt;shift)&amp;(R−1)</text>
+      <rect x="320" y="98" width="290" height="70" rx="8" fill="rgba(47,182,124,.14)" stroke="var(--smem)"/>
+      <text x="332" y="118" fill="var(--smem)" font-size="13">Shared · dig[TILE=256]</text>
+      <text x="332" y="136" fill="#c3cdd9" font-size="11">1 KiB: each thread's digit, so it can</text>
+      <text x="332" y="154" fill="#c3cdd9" font-size="11">count equal digits before it (stable rank)</text>
+      <path d="M120 168 L120 198" stroke="#8b97a8" marker-end="url(#ar)"/>
+      <rect x="10" y="200" width="290" height="88" rx="8" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/>
+      <text x="22" y="220" fill="var(--hbm)" font-size="13">HBM · hist[d·nb + b] digit-major</text>
+      <text x="22" y="240" fill="#c3cdd9" font-size="11">2-bit example: 0 0 | 2 2 | 2 2 | 0 0</text>
+      <text x="22" y="258" fill="#c3cdd9" font-size="11">exclusive scan → 0 0 0 2 4 6 8 8</text>
+      <text x="22" y="276" fill="#8b97a8" font-size="11">R·nb·4 B = 16 KiB for n = 2^20 (nb = 4096)</text>
+      <path d="M300 240 L340 240" stroke="#8b97a8" marker-end="url(#ar)"/>
+      <path d="M460 168 L460 198" stroke="#8b97a8" marker-end="url(#ar)"/>
+      <rect x="320" y="200" width="290" height="88" rx="8" fill="rgba(91,157,255,.14)" stroke="var(--reg)"/>
+      <text x="332" y="220" fill="var(--reg)" font-size="13">Registers · key, d, rank</text>
+      <text x="332" y="240" fill="#c3cdd9" font-size="11">dst = offs[d][tile] + rank</text>
+      <text x="332" y="258" fill="#c3cdd9" font-size="11">→ d_b: 13 9 5 1 6 2 14 10</text>
+      <text x="332" y="276" fill="#8b97a8" font-size="11">swap d_a/d_b, shift += BITS</text>
+    </svg>
+  </div>
+  <div class="side"><div id="mh"></div>
+    <p style="margin-top:10px">Bitonic does the opposite trade: it loads a tile into shared memory and runs <i>all</i> steps with j &lt; tile there. Only steps with j ≥ tile touch HBM. <code>bitonicSortShared</code> sorts up to 1024 keys with one read and one write per key.</p>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Step through: bitonic sort of [5 2 7 1 6 3 8 4]</h2>
+  <div class="body">
+    <div id="st"></div>
+    <div class="rowlab">array after this step (colour = direction of the block this index belongs to; outline = swapped)</div>
+    <div class="cells" id="cells" aria-live="polite"></div>
+    <div class="rowlab">compare-exchange pairs this step</div>
+    <div id="pairs" style="font:12px var(--mono);color:#c3cdd9;min-height:1.6em"></div>
+    <div class="grid2" style="margin-top:16px">
+      <div>
+        <h3 style="margin:0 0 6px;font-size:15px">LSD radix, full trace (4-bit keys, 2 bits per pass)</h3>
+        <div class="controls"><button id="rp0" class="primary">pass shift = 0</button><button id="rp1">pass shift = 2</button></div>
+        <div id="radix" style="font:12px var(--mono)"></div>
+      </div>
+      <div>
+        <h3 style="margin:0 0 6px;font-size:15px">Merge path: split work by binary search</h3>
+        <p style="font-size:13px;color:#c3cdd9">A = 1 3 5 7 9 11, B = 2 4 6 8 10 12, 3 threads × 4 outputs. Thread with diagonal d searches <code>lo=max(0,d−|B|), hi=min(d,|A|)</code>; while lo&lt;hi: <code>A[mid] ≤ B[d−1−mid] ? lo=mid+1 : hi=mid</code>.</p>
+        <div id="mpath" style="font:12px var(--mono)"></div>
+      </div>
+    </div>
+    <p class="tip">Each step is one kernel launch (global version) or one <code>__syncthreads()</code> (shared version). n = 8 needs 3·4/2 = 6 steps and 6 × 4 = 24 compare-exchanges.</p>
+  </div>
+</section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+  <div class="split"><div class="body">
+<pre class="code"><span class="k">constexpr int</span> BITS = <span class="s">4</span>, R = <span class="s">1</span> &lt;&lt; BITS, TILE = <span class="s">256</span>;
+
+<span class="k">__global__ void</span> <span class="f">histKernel</span>(<span class="k">const unsigned</span>* keys, <span class="k">int</span> n, <span class="k">int</span> shift, <span class="k">unsigned</span>* hist) {
+  <span class="k">__shared__ unsigned</span> h[R];
+  <span class="k">if</span> (threadIdx.x &lt; R) h[threadIdx.x] = <span class="s">0</span>;
+  <span class="f">__syncthreads</span>();
+  <span class="k">int</span> i = blockIdx.x * TILE + threadIdx.x;
+<span class="hl">  <span class="k">if</span> (i &lt; n) <span class="f">atomicAdd</span>(&amp;h[(keys[i] &gt;&gt; shift) &amp; (R - <span class="s">1</span>)], <span class="s">1u</span>);  <span class="c">// smem atomics</span></span>
+  <span class="f">__syncthreads</span>();
+<span class="hl">  <span class="k">if</span> (threadIdx.x &lt; R) hist[threadIdx.x * gridDim.x + blockIdx.x] = h[threadIdx.x];  <span class="c">// digit-major</span></span>
+}
+
+<span class="k">__global__ void</span> <span class="f">scatterKernel</span>(<span class="k">const unsigned</span>* in, <span class="k">unsigned</span>* out, <span class="k">int</span> n, <span class="k">int</span> shift, <span class="k">const unsigned</span>* offs) {
+  <span class="k">__shared__ unsigned</span> dig[TILE];
+  ...
+<span class="hl">  <span class="k">for</span> (<span class="k">int</span> j = <span class="s">0</span>; j &lt; t; ++j) rank += (dig[j] == d);   <span class="c">// keeps stability</span></span>
+<span class="hl">  out[offs[d * gridDim.x + blockIdx.x] + rank] = key;</span>
+}
+<span class="c">// host: for shift in 0,4,..,28: hist → thrust::exclusive_scan → scatter → swap</span></pre>
+  </div><div class="side">
+    <h3>Why digit-major?</h3>
+    <p>Laying the histogram out as <code>hist[digit][tile]</code> means one flat exclusive scan gives every (digit, tile) pair its global start: all digit-0 keys of all tiles first, in tile order, then digit 1, and so on. That ordering is exactly what makes the scatter stable.</p>
+    <p>The in-tile rank here is an O(TILE) loop per thread for clarity. Production code uses warp <code>match</code>/<code>ballot</code> + popcount and a local shared-memory sort so the scatter writes coalesce.</p>
+    <div class="warn">Atomics in the scatter would be unstable: equal digits could land in any order and LSD radix would break.</div>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+  <div class="body">
+    <div class="controls">
+      <label for="lm">n = 2^<output id="lmO"></output></label><input id="lm" type="range" min="4" max="30" value="20">
+      <label for="lb">radix bits b = <output id="lbO"></output></label><input id="lb" type="range" min="1" max="8" value="4">
+      <label for="lt">bitonic smem tile = 2^<output id="ltO"></output></label><input id="lt" type="range" min="1" max="12" value="10">
+      <label for="lbw">HBM GB/s <output id="lbwO"></output></label><input id="lbw" type="range" min="100" max="3300" step="50" value="900">
+    </div>
+    <div class="grid3" id="stats"></div>
+    <div class="grid2" style="margin-top:12px">
+      <div class="stat"><div class="k">Formulas used</div>
+        <p style="font:12px var(--mono);margin:6px 0">bitonic steps = m(m+1)/2 (m = log2 n)<br>
+        global steps = steps with j ≥ tile, + one smem phase per stage<br>
+        radix passes = ⌈32/b⌉, traffic ≈ 12n B/pass<br>
+        merge passes = log2(n/tile), ~8n B/pass</p></div>
+      <div class="stat"><div class="k">Pitfalls checklist</div>
+        <ul style="margin:6px 0;padding-left:18px;font-size:13px;color:#c3cdd9">
+          <li>n not a power of 2: pad bitonic with +max</li>
+          <li>direction bit (i &amp; k) and merge-path bounds</li>
+          <li>unstable scatter via atomics breaks LSD radix</li>
+          <li>signed / float keys need a bit flip first</li>
+          <li>sample-sort skew; ping-pong parity after skipped passes</li>
+        </ul></div>
+    </div>
+    <p class="note" style="margin-top:12px">Nominal traffic only (caches ignored). Bitonic steps with j &lt; tile stay in shared memory; only the remaining steps cost a global read + write. Radix traffic uses ~12n bytes per pass (hist read, scatter read + write).</p>
+  </div>
+</section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+  <div class="body"><div class="run" id="run"></div></div>
+</section>
+
+<nav class="pager" aria-label="Module pager">
+  <a class="prev" href="../35-parallel-algorithm-design/index.html"><small>◀ Previous</small>35 · Parallel Algorithm Design</a>
+  <a class="next" href="../37-graph-algorithms/index.html"><small>Next ▶</small>37 · Graph Algorithms</a>
+</nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  const NS='http://www.w3.org/2000/svg';
+  const mk=(tag,attrs,txt)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(txt!=null)e.textContent=txt;return e;};
+  // compute bitonic steps for n=8
+  const init=[5,2,7,1,6,3,8,4],n=8,sched=[];
+  let a=init.slice();
+  for(let k=2;k<=n;k<<=1)for(let j=k>>1;j>0;j>>=1){
+    const pairs=[],sw=[];
+    for(let i=0;i<n;i++){const l=i^j;if(l>i){const asc=(i&k)===0;pairs.push([i,l,asc]);
+      if((asc&&a[i]>a[l])||(!asc&&a[i]<a[l])){const t=a[i];a[i]=a[l];a[l]=t;sw.push(i,l);}}}
+    sched.push({k:k,j:j,pairs:pairs,sw:sw,arr:a.slice()});
+  }
+  // network SVG
+  const net=document.getElementById('net');
+  const yOf=i=>22+i*26, x0=60, dx=(600-x0)/(sched.length+0.5);
+  for(let i=0;i<n;i++){net.appendChild(mk('line',{x1:x0-10,y1:yOf(i),x2:610,y2:yOf(i),stroke:'#2a3342'}));
+    net.appendChild(mk('text',{x:8,y:yOf(i)+4,fill:'#8b97a8','font-size':11},'i='+i+' '+init[i]));}
+  sched.forEach((s,si)=>{
+    const cx=x0+dx*(si+0.5);
+    net.appendChild(mk('text',{x:cx,y:225,'text-anchor':'middle',fill:'#8b97a8','font-size':10},'k'+s.k+' j'+s.j));
+    s.pairs.forEach((p,pi)=>{const xx=cx+(pi%4-1.5)*9,col=p[2]?'var(--smem)':'var(--hbm)';
+      net.appendChild(mk('line',{x1:xx,y1:yOf(p[0]),x2:xx,y2:yOf(p[1]),stroke:col,'stroke-width':2}));
+      net.appendChild(mk('circle',{cx:xx,cy:yOf(p[0]),r:3,fill:col}));net.appendChild(mk('circle',{cx:xx,cy:yOf(p[1]),r:3,fill:col}));});
+  });
+  HB.hierarchy('#mh',['hbm','smem','reg'],{hbm:'keys ping-pong d_a ↔ d_b, ~12n B per radix pass',smem:'h[16] digit bins, dig[256] for stable rank; bitonic tiles',reg:'key, digit, rank, merge-path (i, j) split'});
+  // stepper
+  const steps=[{title:'Start',text:'Unsorted input, one key per thread. log2 8 = 3 stages k = 2, 4, 8; stage k has log2 k steps j = k/2 … 1.',arr:init,s:null}].concat(sched.map((s,i)=>({
+    title:'k='+s.k+' j='+s.j,text:'Thread i compares with partner i^'+s.j+'; ascending iff (i & '+s.k+') == 0. '+(s.sw.length/2)+' of 4 pairs swap.'+(i===2?' Now [1 2 5 7 | 8 6 4 3] is bitonic: ready for k=8.':'')+(i===5?' Sorted.':''),arr:s.arr,s:s})));
+  const cells=document.getElementById('cells'),pairsEl=document.getElementById('pairs');
+  HB.stepper('#st',steps,(i,stp)=>{
+    const s=stp.s;
+    cells.innerHTML=stp.arr.map((v,k)=>{let cls='';if(s){cls=((k&s.k)===0||s.k===n)?'up':'dn';if(s.sw.includes(k))cls+=' sw';}return `<div class="cell ${cls}" aria-label="index ${k} value ${v}">${v}</div>`;}).join('');
+    pairsEl.textContent=s?s.pairs.map(p=>'('+p[0]+','+p[1]+')'+(p[2]?'↑':'↓')).join('  '):'—';
+  });
+  // radix trace
+  const rin=[13,6,9,2,14,5,10,1];
+  function radixPass(arr,shift){const R=4,T=4,nb=2,dg=arr.map(k=>(k>>shift)&3);const hist=new Array(R*nb).fill(0);
+    dg.forEach((d,i)=>hist[d*nb+Math.floor(i/T)]++);const sc=[];let s=0;hist.forEach(v=>{sc.push(s);s+=v;});
+    const out=new Array(arr.length);arr.forEach((k,i)=>{const b=Math.floor(i/T),t=i%T;let r=0;for(let j=b*T;j<i;j++)if(dg[j]===dg[i])r++;out[sc[dg[i]*nb+b]+r]=k;});
+    return {dg:dg,hist:hist,sc:sc,out:out};}
+  const p0=radixPass(rin,0),p1=radixPass(p0.out,2);
+  function showRadix(which){const inp=which?p0.out:rin,p=which?p1:p0;
+    const row=(lab,arr,c)=>`<div class="rowlab">${lab}</div><div class="cells">${arr.map(v=>`<div class="cell ${c}" style="width:38px;height:30px;font-size:12px">${v}</div>`).join('')}</div>`;
+    document.getElementById('radix').innerHTML=row('keys in (2 tiles of 4)',inp,'')+row('digit (key>>'+(which?2:0)+')&3',p.dg,'up')+row('hist[d][tile] digit-major (d0t0 d0t1 d1t0 …)',p.hist,'dn')+row('exclusive scan = offsets',p.sc,'dn')+row('stable scatter → out',p.out,'up sw');
+    document.getElementById('rp0').className=which?'':'primary';document.getElementById('rp1').className=which?'primary':'';}
+  document.getElementById('rp0').addEventListener('click',()=>showRadix(0));document.getElementById('rp1').addEventListener('click',()=>showRadix(1));showRadix(0);
+  // merge path
+  const MA=[1,3,5,7,9,11],MB=[2,4,6,8,10,12];let mp='';
+  for(let th=0;th<3;th++){const d=th*4;let lo=Math.max(0,d-MB.length),hi=Math.min(d,MA.length);
+    while(lo<hi){const mid=(lo+hi)>>1;if(MA[mid]<=MB[d-1-mid])lo=mid+1;else hi=mid;}
+    let i=lo,j=d-lo;const outp=[];while(outp.length<4){if(j>=MB.length||(i<MA.length&&MA[i]<=MB[j]))outp.push(MA[i++]);else outp.push(MB[j++]);}
+    mp+=`<div style="margin:6px 0">thread ${th}: d=${d} → i=${lo}, j=${d-lo} → merges <span style="color:var(--accent)">[${outp.join(' ')}]</span></div>`;}
+  document.getElementById('mpath').innerHTML=mp+'<div style="color:#8b97a8;margin-top:6px">Equal 4-element slices regardless of data: perfect load balance, stable because ties take A first (≤).</div>';
+
+  // perf
+  const $=id=>document.getElementById(id);
+  const mib=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GiB':(b/1048576).toFixed(1)+' MiB';
+  const tm=(b,bw)=>{const us=b/(bw*1e9)*1e6;return us<1000?us.toFixed(1)+' µs':(us/1000).toFixed(2)+' ms';};
+  function calc(){
+    const m=+$('lm').value,b=+$('lb').value,bw=+$('lbw').value;let t=+$('lt').value;if(t>m)t=m;
+    const nn=Math.pow(2,m);
+    $('lmO').textContent=m;$('lbO').textContent=b;$('ltO').textContent=t;$('lbwO').textContent=bw;
+    const bsteps=m*(m+1)/2;
+    // steps with j >= 2^t : stage k=2^s has j=2^(s-1)..1 ; global steps where log2 j >= t
+    let gsteps=0;for(let s=1;s<=m;s++)for(let lj=s-1;lj>=0;lj--)if(lj>=t)gsteps++;
+    const gpass=gsteps+(m>t?(m-t):0)+1; // global steps + one smem phase per stage k > tile + initial tile sort
+    const naive=bsteps*8*nn,tiled=gpass*8*nn;
+    const passes=Math.ceil(32/b),radix=passes*12*nn;
+    const tiles=[['smem','Bitonic steps',bsteps+' ('+(nn/2*bsteps).toExponential(2)+' cmp)'],
+      ['hbm','Bitonic naive traffic',mib(naive)+' · '+tm(naive,bw)],
+      ['smem','Bitonic tiled traffic',mib(tiled)+' · '+tm(tiled,bw)],
+      ['ok','Radix passes 32/b',passes+' (R = '+Math.pow(2,b)+' bins)'],
+      ['hbm','Radix traffic',mib(radix)+' · '+tm(radix,bw)],
+      ['reg','Merge passes',Math.max(0,m-t)+' (log2 n/tile)']];
+    $('stats').innerHTML=tiles.map(x=>`<div class="stat ${x[0]}"><div class="k">${x[1]}</div><div class="v" style="font-size:18px">${x[2]}</div></div>`).join('');
+  }
+  ['lm','lb','lt','lbw'].forEach(id=>$(id).addEventListener('input',calc));calc();
+  HB.realRun('#run','curriculum/36-sorting-algorithms',2);
+})();
+</script>
+</body>
+</html>

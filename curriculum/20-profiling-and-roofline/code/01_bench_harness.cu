@@ -1,4 +1,4 @@
-// 01_bench_harness.cu -- an honest GPU benchmarking harness (UNTESTED here; see README).
+// 01_bench_harness.cu -- an honest GPU benchmarking harness (verified on GPU: RTX 4070, CUDA 13.0; see results/).
 //
 // Build:  nvcc -O3 -std=c++17 -lineinfo 01_bench_harness.cu -o bench
 // Run:    ./bench

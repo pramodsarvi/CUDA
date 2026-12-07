@@ -1,5 +1,5 @@
 // libcudacxx_demo.cu  --  libcu++ : standard-C++-style library usable in __device__ code.
-// UNTESTED in the authoring environment. Ships with the CUDA Toolkit (<cuda/...> and <cuda/std/...>).
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Ships with the CUDA Toolkit (<cuda/...> and <cuda/std/...>).
 //
 // Build:  nvcc -O2 -std=c++17 libcudacxx_demo.cu -o libcudacxx_demo
 // Run:    ./libcudacxx_demo
@@ -12,7 +12,7 @@
 #include <vector>
 #include <cuda/atomic>
 #include <cuda/std/array>
-#include <cuda/std/algorithm>   // cuda::std::max
+// (max written with ?: below: <cuda/std/algorithm> is absent in CUDA 13.0)
 
 __global__ void k(int *counter, int *maxout, int n) {
   int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -23,7 +23,7 @@ __global__ void k(int *counter, int *maxout, int n) {
   c.fetch_add(1, cuda::std::memory_order_relaxed);
 
   cuda::std::array<int, 3> a = {i % 97, (i * 7) % 97, (int)(((long long)i * i) % 97)};   // std::array in device code
-  int m = cuda::std::max(a[0], cuda::std::max(a[1], a[2]));
+  int m01 = a[0] > a[1] ? a[0] : a[1]; int m = m01 > a[2] ? m01 : a[2];
   cuda::atomic_ref<int, cuda::thread_scope_device> mx(*maxout);
   mx.fetch_max(m, cuda::std::memory_order_relaxed);   // fetch_max availability depends on version; see docs
 }

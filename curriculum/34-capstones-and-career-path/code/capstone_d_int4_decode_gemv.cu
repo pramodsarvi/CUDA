@@ -1,7 +1,7 @@
 // Capstone D - Quantized decode kernel: int4 weight-only GEMV  y = W x
 // Build: nvcc -O3 -arch=sm_80 capstone_d_int4_decode_gemv.cu -o int4_gemv
 // Run:   ./int4_gemv
-// STATUS: untested in the authoring environment. Expected: PASS (error vs the
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Expected: PASS (error vs the
 // CPU dequantized reference ~1e-4 relative or smaller; the kernel and the
 // reference use the SAME quantized weights, so only summation order differs).
 // This does NOT measure quantization accuracy loss - see exercise 8.

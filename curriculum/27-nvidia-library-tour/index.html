@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tour of the NVIDIA Library Ecosystem - CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.ladder .box b{display:block;font:600 12px var(--mono);color:var(--accent)}
+.ladder .box span{font-size:12.5px;color:#c3cdd9}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:12px}
+.flow .box{flex:1 1 150px;font-size:13px}
+.flow .arr{align-self:center;color:var(--mute);font:12px var(--mono);text-align:center;min-width:60px}
+.cellgrid{display:grid;gap:2px;margin:10px 0}
+.cell{background:#222b38;border-radius:3px;font:10px var(--mono);color:#9fb0c3;display:flex;align-items:center;justify-content:center;min-height:20px;transition:background .25s}
+.cell.r{background:var(--hbm-bg);outline:1px solid var(--hbm);color:var(--ink)}
+.cell.s{background:var(--smem-bg);outline:1px solid var(--smem);color:var(--ink)}
+.cell.g{background:var(--reg-bg);outline:1px solid var(--reg);color:var(--ink)}
+.cell.w{background:var(--accent-bg);outline:1px solid var(--accent);color:var(--ink)}
+.cell.x{background:var(--bad-bg);outline:1px solid var(--bad);color:var(--ink)}
+svg{max-width:100%;height:auto;display:block}
+.small{font-size:12.5px;color:var(--mute)}
+footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../26-cutlass-and-cute/index.html">&larr; 26 CUTLASS &amp; CuTe</a>
+<a class="nav" href="../28-triton-and-kernel-dsls/index.html">28 Triton &amp; kernel DSLs &rarr;</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Module 27 · Library tour</div>
+<h1>Tour of the NVIDIA Library Ecosystem</h1>
+<p class="lede">Know which tuned library already solves your problem, how its handle / descriptor / workspace calling pattern works, and write kernels only for the gap.</p>
+<div class="chips"><span class="chip host">handles & plans</span><span class="chip hbm">library buffers</span><span class="chip l2">gathers</span><span class="chip smem">CUB block primitives</span><span class="chip reg">per-row sums</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>After 001-017 you can write kernels; this module teaches you <b>when not to</b>. Professional GPU work is mostly picking the right library, calling it correctly (handles, descriptors, workspace queries, the column-major convention) and writing a kernel only for what remains. Each layer below is built on the one beneath it; each has a minimal runnable example in <code>code/</code>.</p><div class="box" style="border-left:4px solid var(--host);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--host)">Applications & frameworks</b><div class="ladder" style="margin-top:6px"><div class="box"><b>PyTorch (cudnn_via_pytorch.py)</b><span>calls cuDNN / cuBLAS for you</span></div><div class="box"><b>RAPIDS cuDF (rapids_cudf_demo.py)</b><span>pandas-like dataframes on GPU</span></div></div></div><div class="box" style="border-left:4px solid var(--hbm);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--hbm)">Domain libraries</b><div class="ladder" style="margin-top:6px"><div class="box"><b>cuDNN</b><span>convolutions, attention, norms</span></div><div class="box"><b>NCCL (nccl_allreduce.cu)</b><span>multi-GPU all-reduce over NVLink/PCIe</span></div><div class="box"><b>nvJPEG / DALI / NPP / nvCOMP</b><span>decode, pipelines, image ops (npp_add_const.cu), compression</span></div></div></div><div class="box" style="border-left:4px solid var(--l2);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--l2)">Math libraries</b><div class="ladder" style="margin-top:6px"><div class="box"><b>cuBLAS / cuBLASLt</b><span>dense GEMM (modules 23-25)</span></div><div class="box"><b>cuFFT (cufft_demo.cu)</b><span>plan, then cufftExec</span></div><div class="box"><b>cuSPARSE (cusparse_spmv.cu)</b><span>CSR SpMV</span></div><div class="box"><b>cuSOLVER (cusolver_lu.cu)</b><span>getrf + getrs LU solve</span></div><div class="box"><b>cuRAND (curand_pi.cu)</b><span>host + device API RNG</span></div><div class="box"><b>cuTENSOR</b><span>tensor contractions</span></div></div></div><div class="box" style="border-left:4px solid var(--smem);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--smem)">Parallel primitives</b><div class="ladder" style="margin-top:6px"><div class="box"><b>Thrust (thrust_cub_demo.cu)</b><span>STL-like: sort, reduce, transform</span></div><div class="box"><b>CUB</b><span>device/block/warp reduce, scan, radix sort</span></div><div class="box"><b>libcu++ (libcudacxx_demo.cu)</b><span>cuda::std::atomic and friends in kernels</span></div></div></div><div class="box" style="border-left:4px solid var(--reg);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--reg)">CUDA runtime & driver</b><div class="ladder" style="margin-top:6px"><div class="box"><b>your kernels</b><span>write one only for the gap the libraries leave</span></div></div></div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<p>Key kernel: cuSPARSE <code>cusparseSpMV</code> on a CSR matrix. Sparse workloads are the purest memory-bound case: each non-zero brings 8 bytes (value + column index) for 2 FLOPs, and the <code>x</code> reads are gathers whose locality depends on the sparsity pattern (L2 decides).</p>
+<div class="flow">
+<div class="box" style="border-color:var(--host)"><b style="color:var(--host)">Host</b><br>build CSR, cudaMemcpy H2D, create handle + descriptors, query buffer size</div>
+<div class="arr">PCIe &rarr;</div>
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM</b><br>rowPtr (rows+1)&times;4 B, colInd nnz&times;4 B, values nnz&times;4 B, x, y, d_buf</div>
+<div class="arr">gather x[col] &rarr;</div>
+<div class="box" style="border-color:var(--l2)"><b style="color:var(--l2)">L2</b><br>x is re-read by many rows: hits here if columns cluster</div>
+<div class="arr">&rarr;</div>
+<div class="box" style="border-color:var(--reg)"><b style="color:var(--reg)">registers</b><br>per-row (or per-warp) dot product, then y[row] written once</div>
+</div>
+<div class="grid2" style="margin-top:12px">
+<div class="note"><b>CUB two-phase call</b> (thrust_cub_demo.cu): <code>cub::DeviceReduce::Sum(nullptr, bytes, ...)</code> only reports scratch size; you allocate in HBM; the second call does the work. CUB never allocates behind your back.</div>
+<div class="note"><b>NCCL</b> (nccl_allreduce.cu): <code>ncclGroupStart</code>, one <code>ncclAllReduce</code> per GPU on its own stream, <code>ncclGroupEnd</code>. A ring all-reduce sends 2(G-1)/G &times; buffer bytes per GPU over NVLink or PCIe.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div style="display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start">
+<div><div class="small">dense view A (4 x 4)</div><div class="cellgrid" id="dA" style="grid-template-columns:repeat(4,34px)"></div></div>
+<div><div class="small">x</div><div class="cellgrid" id="dx" style="grid-template-columns:34px"></div></div>
+<div><div class="small">y = A x</div><div class="cellgrid" id="dy" style="grid-template-columns:44px"></div></div>
+<div style="flex:1;min-width:260px"><div class="small">CSR arrays in global memory</div>
+<div class="small">rowPtr</div><div class="cellgrid" id="rp" style="grid-template-columns:repeat(5,34px)"></div>
+<div class="small">colInd</div><div class="cellgrid" id="ci" style="grid-template-columns:repeat(7,34px)"></div>
+<div class="small">values</div><div class="cellgrid" id="va" style="grid-template-columns:repeat(7,34px)"></div></div>
+</div><div id="st"></div></div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="c">// cusparse_spmv.cu -- y = A x with A in CSR</span>
+<span class="k">int</span>   h_rowptr[] = {0, 2, 3, 5, 7};
+<span class="k">int</span>   h_col[]    = {0, 2, 1, 2, 3, 0, 3};
+<span class="k">float</span> h_val[]    = {1, 2, 3, 4, 5, 6, 7};
+<span class="hl"><span class="f">CS</span>(<span class="f">cusparseCreateCsr</span>(&amp;A, rows, cols, nnz, d_rowptr, d_col, d_val,</span>
+                     CUSPARSE_INDEX_32I, CUSPARSE_INDEX_32I, CUSPARSE_INDEX_BASE_ZERO, CUDA_R_32F));
+<span class="f">CS</span>(<span class="f">cusparseCreateDnVec</span>(&amp;X, cols, d_x, CUDA_R_32F));
+<span class="hl"><span class="f">CS</span>(<span class="f">cusparseSpMV_bufferSize</span>(handle, CUSPARSE_OPERATION_NON_TRANSPOSE, &amp;alpha, A, X, &amp;beta, Y,</span>
+                           CUDA_R_32F, CUSPARSE_SPMV_ALG_DEFAULT, &amp;buf_bytes));
+<span class="f">CK</span>(<span class="f">cudaMalloc</span>(&amp;d_buf, buf_bytes ? buf_bytes : 1));
+<span class="hl"><span class="f">CS</span>(<span class="f">cusparseSpMV</span>(handle, CUSPARSE_OPERATION_NON_TRANSPOSE, &amp;alpha, A, X, &amp;beta, Y,</span>
+                CUDA_R_32F, CUSPARSE_SPMV_ALG_DEFAULT, d_buf));
+
+<span class="c">// thrust_cub_demo.cu -- the CUB two-phase pattern</span>
+<span class="hl"><span class="f">CK</span>(cub::DeviceReduce::<span class="f">Sum</span>(d_tmp, tmp_bytes, d_in, d_out, N));   <span class="c">// call 1: size query</span></span>
+<span class="f">CK</span>(<span class="f">cudaMalloc</span>(&amp;d_tmp, tmp_bytes));
+<span class="hl"><span class="f">CK</span>(cub::DeviceReduce::<span class="f">Sum</span>(d_tmp, tmp_bytes, d_in, d_out, N));   <span class="c">// call 2: real work</span></span></pre></div><div class="side">
+<h3>The library calling pattern</h3>
+<p><b>1. Handle</b>: create once (cusparseCreate, cublasCreate, cufftPlan...). It holds streams and internal state.</p>
+<p><b>2. Descriptors</b>: describe data (CSR matrix, dense vectors, types, index base).</p>
+<p><b>3. Workspace query</b>: <code>_bufferSize</code> / null temp pointer, then you allocate.</p>
+<p><b>4. Execute</b> on a stream; <b>5. destroy</b> descriptors and handle.</p>
+<p class="tip">Expected output: <code>y = [7 6 32 34]</code>. Link with <code>-lcusparse</code>, <code>-lcublas</code>, <code>-lcufft</code>, <code>-lcurand</code>, <code>-lcusolver</code>, <code>-lnccl</code>, <code>-lnppial -lnppc</code> as needed.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="nz">non-zeros per row = <output id="nzv">8</output></label><input id="nz" type="range" min="1" max="256" step="1" value="8" aria-label="non-zeros per row">
+<label for="g">GPUs for all-reduce = <output id="gv">8</output></label><input id="g" type="range" min="1" max="16" step="1" value="8" aria-label="GPU count"></div>
+<div class="grid3" style="margin-top:12px"><div class="stat hbm"><div class="v" id="p_b">-</div><div class="k">SpMV bytes (1M rows, x read once)</div></div><div class="stat reg"><div class="v" id="p_f">-</div><div class="k">SpMV FLOPs (2 per nnz)</div></div><div class="stat hbm"><div class="v" id="p_ai">-</div><div class="k">SpMV AI (FLOP/B)</div></div><div class="stat ok"><div class="v" id="p_t">-</div><div class="k">SpMV floor at 800 GB/s</div></div><div class="stat l2"><div class="v" id="p_ar">-</div><div class="k">NCCL ring bytes sent per GPU (1 GiB buffer)</div></div><div class="stat bad"><div class="v" id="p_eff">-</div><div class="k">vs dense GEMM ideal AI</div></div></div>
+<p class="small" style="margin-top:10px">CSR SpMV bytes &asymp; nnz&middot;(4 + 4) + (rows+1)&middot;4 + cols&middot;4 (x, best case) + rows&middot;4 (y). AI never exceeds 0.25 FLOP/B, so SpMV runs at memory speed whatever library you use: the library's job is to reach that floor. With G = 1 no communication is needed.</p></div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+
+<nav class="pager" aria-label="Pager"><a class="prev" href="../26-cutlass-and-cute/index.html"><small>Previous</small>26 CUTLASS &amp; CuTe</a><a class="next" href="../28-triton-and-kernel-dsls/index.html"><small>Next</small>28 Triton &amp; kernel DSLs</a></nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+function $(s){return document.querySelector(s);}
+function fmt(x,d){if(!isFinite(x))return "-";d=d===undefined?2:d;var a=Math.abs(x);
+ if(a>=1e12)return (x/1e12).toFixed(d)+" T";if(a>=1e9)return (x/1e9).toFixed(d)+" G";if(a>=1e6)return (x/1e6).toFixed(d)+" M";if(a>=1e3)return (x/1e3).toFixed(d)+" K";return x.toFixed(d);}
+function setT(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+try{ HB.hierarchy("#mh", ['host','hbm','l2','smem','reg'], {host:'handles, plans, descriptors; NCCL drives several GPUs from one thread', hbm:'CSR arrays, x, y, workspace / temp storage (you allocate)', l2:'x gathers in SpMV hit here when columns repeat', smem:'CUB BlockReduce / BlockScan TempStorage', reg:'per-row dot products, warp reductions'}); }catch(e){console.error(e);}
+try{
+
+var RP=[0,2,3,5,7],CI=[0,2,1,2,3,0,3],VA=[1,2,3,4,5,6,7],X=[1,2,3,4];
+function grid(id,n){var a=[];for(var k=0;k<n;k++){var d=document.createElement('div');d.className='cell';$(id).appendChild(d);a.push(d);}return a;}
+var dA=grid('#dA',16),dx=grid('#dx',4),dy=grid('#dy',4),rp=grid('#rp',5),ci=grid('#ci',7),va=grid('#va',7);
+var dense=[];for(var r=0;r<4;r++)for(var c=0;c<4;c++)dense.push(0);
+for(var r1=0;r1<4;r1++)for(var p=RP[r1];p<RP[r1+1];p++)dense[r1*4+CI[p]]=VA[p];
+function draw(i){
+  var row=i-1, y=[null,null,null,null];
+  for(var r=0;r<4;r++){ if(r<row||(i===5)){var s=0;for(var p=RP[r];p<RP[r+1];p++)s+=VA[p]*X[CI[p]];y[r]=s;} }
+  if(row>=0&&row<4){var s2=0;for(var p2=RP[row];p2<RP[row+1];p2++)s2+=VA[p2]*X[CI[p2]];y[row]=s2;}
+  dA.forEach(function(d,k){var rr=(k/4)|0;d.textContent=dense[k]||'.';d.className='cell'+(dense[k]?(rr===row?' w':''):'');});
+  rp.forEach(function(d,k){d.textContent=RP[k];d.className='cell'+((k===row||k===row+1)&&row>=0&&row<4?' r':'');});
+  ci.forEach(function(d,k){d.textContent=CI[k];d.className='cell'+(row>=0&&row<4&&k>=RP[row]&&k<RP[row+1]?' r':'');});
+  va.forEach(function(d,k){d.textContent=VA[k];d.className='cell'+(row>=0&&row<4&&k>=RP[row]&&k<RP[row+1]?' r':'');});
+  var used={};if(row>=0&&row<4)for(var p3=RP[row];p3<RP[row+1];p3++)used[CI[p3]]=1;
+  dx.forEach(function(d,k){d.textContent=X[k];d.className='cell'+(used[k]?' g':'');});
+  dy.forEach(function(d,k){d.textContent=y[k]===null?'?':y[k];d.className='cell'+(k===row?' w':(y[k]!==null?' s':''));});
+}
+var ST=[{title:'CSR layout',text:'Only the 7 non-zeros are stored. rowPtr[r]..rowPtr[r+1] is the range of row r inside colInd/values. 4&times;4 dense would be 16 floats; CSR is 5 + 7 + 7 = 19 words here, but for real sparse matrices it is far smaller.'}];
+for(var r2=0;r2<4;r2++){var terms=[];for(var p4=RP[r2];p4<RP[r2+1];p4++)terms.push(VA[p4]+'&middot;x['+CI[p4]+']');
+  ST.push({title:'Row '+r2,text:'Read rowPtr['+r2+'] = '+RP[r2]+' and rowPtr['+(r2+1)+'] = '+RP[r2+1]+' (orange: global reads), then gather x at those column indices (blue): y['+r2+'] = '+terms.join(' + ')+'.'});}
+ST.push({title:'Done',text:'y = [7 6 32 34], exactly what cusparse_spmv.cu expects. In cuSPARSE, rows are spread over threads/warps and x gathers are served by L2 where possible.'});
+HB.stepper('#st',ST,function(i){draw(i);});
+function perf(){
+  var z=parseInt($('#nz').value,10); if(!(z>=1&&z<=256)) z=8;
+  var G=parseInt($('#g').value,10); if(!(G>=1&&G<=16)) G=8;
+  var R=1048576, nnz=R*z, b=nnz*8+(R+1)*4+R*4+R*4, f=2*nnz, ai=f/b, t=b/800e9;
+  setT('nzv',z); setT('gv',G); setT('p_b',fmt(b,2)+'B'); setT('p_f',fmt(f,2)); setT('p_ai',ai.toFixed(3));
+  setT('p_t',(t*1e6).toFixed(0)+' µs'); setT('p_ar', G<2?'0 B':fmt(2*(G-1)/G*Math.pow(2,30),2)+'B');
+  setT('p_eff','~'+fmt(683/ai,0)+'x lower');
+}
+$('#nz').addEventListener('input',perf); $('#g').addEventListener('input',perf); perf();
+}catch(e){console.error(e);}
+try{ HB.realRun("#run","curriculum/27-nvidia-library-tour",2); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

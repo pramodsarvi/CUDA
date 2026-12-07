@@ -1,5 +1,5 @@
 // common.cuh -- shared helpers for the GEMM ladder (error checks, timing, cuBLAS reference).
-// NOT compiled on its own; included by gemm_bench.cu. UNTESTED in the authoring environment.
+// NOT compiled on its own; included by gemm_bench.cu. Verified on GPU (RTX 4070, CUDA 13.0; see results/).
 //
 // Convention used by EVERY kernel in this module:
 //   Row-major matrices.  A is MxK, B is KxN, C is MxN.   C = alpha*A*B + beta*C

@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>008 · Histogram — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.row{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;margin:4px 0}
+.row div{height:32px;border-radius:5px;background:var(--panel2);border:1px solid var(--line);font:11px var(--mono);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:.2s}
+.row div small{font-size:8px;color:var(--mute)}
+.row div.rd{background:var(--hbm-bg);border-color:var(--hbm);color:var(--hbm)}
+.bins{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin:8px 0}
+.bin{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:4px;text-align:center;font:11px var(--mono);transition:.2s}
+.bin .bar{height:46px;display:flex;align-items:flex-end;justify-content:center}
+.bin .bar i{display:block;width:60%;background:var(--smem);border-radius:2px 2px 0 0;transition:.2s}
+.bin.hit{border-color:var(--smem);background:var(--smem-bg)}
+.bin.clash{border-color:var(--bad);background:var(--bad-bg)}
+.bin.glob .bar i{background:var(--hbm)}
+.lab{font:11px var(--mono);color:var(--mute);margin-top:8px}
+@media(max-width:600px){.row{grid-template-columns:repeat(8,1fr)}}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../007-Streams/index.html">◀ 007 Streams</a>
+  <a class="nav" href="../009-Prefix-Scan/index.html">009 Prefix Scan ▶</a>
+</div></div>
+
+<header class="hero">
+  <div class="kicker">Example 008 · Atomics</div>
+  <h1>Histogram: privatize in shared memory, then merge</h1>
+  <p class="lede">Counting 2²⁴ bytes into 256 bins: <code>histGlobal</code> fires 16.7 M atomics at 256 global counters, while <code>histShared</code> lets each block count into a private <code>__shared__ unsigned int local[256]</code> and merges only 256 values per block.</p>
+  <div class="chips"><span class="chip hbm">Global memory</span><span class="chip l2">L2 atomics</span><span class="chip smem">Shared private bins 1 KB</span><span class="chip reg">Registers</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+<div class="split"><div class="body">
+<svg viewBox="0 0 640 300" width="100%" role="img" aria-label="Left: all 65536 threads hammer 256 global bins with atomics. Right: each of 256 blocks counts into its own shared-memory bins, then adds 256 totals into global">
+  <text x="10" y="18" fill="#f06b5b" font-size="12">histGlobal: 16,777,216 global atomics</text>
+  <g id="leftG"></g>
+  <text x="340" y="18" fill="#2fb67c" font-size="12">histShared: private bins per block</text>
+  <g id="rightG"></g>
+</svg>
+</div><div class="side">
+<h3>Why it matters</h3>
+<p>An atomic serializes threads that hit the <b>same address</b>. With only 256 bins and 65,536 threads (grid 256 × block 256), global counters are a traffic jam resolved at L2.</p>
+<p><b>Privatization</b>: each block owns a copy of the bins in shared memory. Shared atomics are much faster (on-chip, only the block's 256 threads compete), and the final merge is just 256 × 256 = <b>65,536</b> global atomics — 256× fewer.</p>
+<p><b>Grid-stride loop</b>: the launch is fixed at 256 blocks; each thread walks <code>i += gridDim.x·blockDim.x</code> = 65,536, so it handles 256 bytes.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+<div id="hier"></div>
+<svg viewBox="0 0 640 220" width="100%" role="img" aria-label="Data: 16 MiB of bytes read once from global; shared local bins 1 KB per block across 32 banks; 256 per block merged into 1 KB global histogram" style="margin-top:12px">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c3cdd9"/></marker></defs>
+  <rect x="10" y="20" width="160" height="180" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+  <text x="22" y="42" fill="#e0823d" font-size="13">Global (HBM)</text>
+  <text x="22" y="66" fill="#e6edf3" font-size="11">data: 2²⁴ bytes</text>
+  <text x="22" y="84" fill="#e6edf3" font-size="11">= 16 MiB, read once</text>
+  <text x="22" y="170" fill="#e6edf3" font-size="11">hist[256] uint</text>
+  <text x="22" y="186" fill="#e6edf3" font-size="11">= 1 KB (lives in L2)</text>
+  <rect x="240" y="20" width="240" height="110" rx="10" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/>
+  <text x="252" y="42" fill="#2fb67c" font-size="13">Shared: local[256] = 1 KB</text>
+  <g id="bk"></g>
+  <text x="252" y="120" fill="#8b97a8" font-size="10">bin b → bank b % 32 (8 bins per bank)</text>
+  <rect x="530" y="40" width="100" height="70" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+  <text x="540" y="62" fill="#5b9dff" font-size="12">Registers</text>
+  <text x="540" y="82" fill="#e6edf3" font-size="10">i, stride,</text>
+  <text x="540" y="98" fill="#e6edf3" font-size="10">data[i] byte</text>
+  <path d="M170 74H238" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/><text x="174" y="66" fill="#e0823d" font-size="9">1 B/thread/iter</text>
+  <path d="M480 74H528" stroke="#5b9dff" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M300 130Q260 180 172 178" stroke="#76b900" stroke-width="2" fill="none" marker-end="url(#ar)"/><text x="270" y="190" fill="#76b900" font-size="10">≤ 256 atomics/block</text>
+</svg>
+</div><div class="side">
+<h3>Byte accounting</h3>
+<p><b>Input</b>: 16 MiB, coalesced: a warp reads 32 consecutive bytes per iteration.</p>
+<p><b>histGlobal</b>: 16.7 M atomic RMWs on a 1 KB array — they never reach DRAM (L2 handles them), but each address sees ~65 K updates in sequence.</p>
+<p><b>histShared</b>: 16.7 M shared atomics + 1 KB zeroing per block + ≤ 65,536 global atomics.</p>
+<div class="note">Bank conflicts: two lanes hitting <b>different bins in the same bank</b> serialize; two lanes hitting the <b>same bin</b> serialize in the atomic unit. Data pattern here, <code>(i·31 + i/7) % 256</code>, spreads lanes over many bins.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2>
+<div class="body">
+<p style="color:var(--mute);font-size:13px">Miniature: 1 block of 8 threads, 8 bins (byte % 8), 16 input values. Each step = one iteration of the grid-stride loop for all 8 threads.</p>
+<div id="step"></div>
+<div class="lab">data[] (global)</div>
+<div class="row" id="data"></div>
+<div class="lab">local[] (shared, this block)</div>
+<div class="bins" id="local"></div>
+<div class="lab">hist[] (global)</div>
+<div class="bins" id="glob"></div>
+<div class="legend"><span style="--c:var(--hbm)">byte read this step</span><span style="--c:var(--smem)">shared atomic</span><span style="--c:var(--bad)">same-bin collision (serialized)</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="k">#define</span> BINS <span class="s">256</span>
+<span class="k">#define</span> BLOCK <span class="s">256</span>
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">histGlobal</span>(<span class="k">const unsigned char</span>* data, <span class="k">unsigned int</span>* hist, <span class="k">int</span> n) {
+    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="k">int</span> stride = gridDim.x * blockDim.x;
+<span class="hl">    <span class="k">for</span> (; i &lt; n; i += stride) <span class="f">atomicAdd</span>(&amp;hist[data[i]], <span class="s">1u</span>);</span>
+}
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">histShared</span>(<span class="k">const unsigned char</span>* data, <span class="k">unsigned int</span>* hist, <span class="k">int</span> n) {
+<span class="hl">    <span class="k">__shared__</span> <span class="k">unsigned int</span> local[BINS];</span>
+    <span class="k">for</span> (<span class="k">int</span> b = threadIdx.x; b &lt; BINS; b += blockDim.x) local[b] = <span class="s">0</span>;
+    <span class="f">__syncthreads</span>();
+    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="k">int</span> stride = gridDim.x * blockDim.x;
+<span class="hl">    <span class="k">for</span> (; i &lt; n; i += stride) <span class="f">atomicAdd</span>(&amp;local[data[i]], <span class="s">1u</span>);</span>
+    <span class="f">__syncthreads</span>();
+    <span class="k">for</span> (<span class="k">int</span> b = threadIdx.x; b &lt; BINS; b += blockDim.x)
+<span class="hl">        <span class="k">if</span> (local[b]) <span class="f">atomicAdd</span>(&amp;hist[b], local[b]);</span>
+}
+<span class="k">int</span> grid = <span class="s">256</span>;
+<span class="f">histShared</span>&lt;&lt;&lt;grid, BLOCK&gt;&gt;&gt;(d, dh, N);</pre>
+</div><div class="side">
+<h3>Annotations</h3>
+<p><b>Zero the bins</b> cooperatively — with BLOCK = BINS each thread clears exactly one.</p>
+<p><b>Barrier 1</b>: no one counts before all bins are 0.</p>
+<p><b>Shared atomicAdd</b>: native shared-memory atomics on all modern GPUs.</p>
+<p><b>Barrier 2</b>: all counting done before merging.</p>
+<p><b>Merge</b>: thread b adds bin b; <code>if (local[b])</code> skips empty bins.</p>
+<p>Both versions are verified against a CPU histogram <code>ref[]</code>.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<div class="body">
+<div class="controls"><label for="gS">grid (blocks): <output id="gO">256</output></label><input type="range" id="gS" min="0" max="10" value="8" aria-label="grid size as power of two"></div>
+<div class="grid3">
+  <div class="stat hbm"><div class="k">Input bytes</div><div class="v">16 MiB</div></div>
+  <div class="stat bad"><div class="k">Global atomics (histGlobal)</div><div class="v">16,777,216</div></div>
+  <div class="stat ok"><div class="k">Global atomics (histShared, ≤)</div><div class="v" id="gA">–</div></div>
+  <div class="stat"><div class="k">Bytes per thread (loop iters)</div><div class="v" id="gI">–</div></div>
+  <div class="stat smem"><div class="k">Updates per global bin</div><div class="v" id="gU">–</div></div>
+  <div class="stat"><div class="k">Ideal time @ 900 GB/s</div><div class="v">18.6 µs</div></div>
+</div>
+<p class="note">Bottleneck: atomic throughput on hot addresses, not DRAM. More blocks → more merge atomics and more zeroing; fewer blocks → each thread loops longer and the GPU may not be full. 256 blocks of 256 is a reasonable middle.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager"><a class="prev" href="../007-Streams/index.html"><small>◀ Previous</small>007 · Streams</a><a class="next" href="../009-Prefix-Scan/index.html"><small>Next ▶</small>009 · Prefix Scan</a></nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, a, t){ const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; }
+  const L = document.getElementById('leftG'), R = document.getElementById('rightG');
+  for (let t = 0; t < 24; t++) { const x = 20 + (t % 12) * 24, y = 36 + Math.floor(t / 12) * 22;
+    L.appendChild(el('rect', {x, y, width: 18, height: 16, rx: 3, fill: '#5b9dff', 'fill-opacity': .6}));
+    const bx = 30 + (t*7 % 8) * 36; L.appendChild(el('line', {x1: x + 9, y1: y + 16, x2: bx + 14, y2: 230, stroke: '#f06b5b', 'stroke-opacity': .5})); }
+  L.appendChild(el('text', {x: 20, y: 98, fill: '#8b97a8', 'font-size': 10}, '65,536 threads …'));
+  for (let b = 0; b < 8; b++) L.appendChild(el('rect', {x: 30 + b*36, y: 230, width: 28, height: 26, rx: 3, fill: 'rgba(224,130,61,.4)', stroke: '#e0823d'}));
+  L.appendChild(el('text', {x: 30, y: 274, fill: '#e0823d', 'font-size': 10}, 'global hist[256] — hot spots'));
+  for (let blk = 0; blk < 3; blk++) { const ox = 345 + blk*95;
+    R.appendChild(el('rect', {x: ox, y: 32, width: 85, height: 120, rx: 6, fill: 'rgba(91,157,255,.06)', stroke: '#5b9dff'}));
+    R.appendChild(el('text', {x: ox + 6, y: 48, fill: '#5b9dff', 'font-size': 10}, 'block ' + (blk === 2 ? '255' : blk)));
+    for (let t = 0; t < 6; t++) R.appendChild(el('rect', {x: ox + 6 + t*13, y: 56, width: 10, height: 12, rx: 2, fill: '#5b9dff', 'fill-opacity': .6}));
+    for (let b = 0; b < 8; b++) R.appendChild(el('rect', {x: ox + 6 + b*9.5, y: 100, width: 8, height: 30, rx: 1, fill: 'rgba(47,182,124,.5)', stroke: '#2fb67c'}));
+    R.appendChild(el('text', {x: ox + 6, y: 146, fill: '#2fb67c', 'font-size': 9}, 'local[256]'));
+    R.appendChild(el('path', {d: `M${ox + 42} 152 V228`, stroke: '#76b900', 'stroke-width': 2})); }
+  R.appendChild(el('text', {x: 520, y: 100, fill: '#8b97a8', 'font-size': 14}, '…'));
+  for (let b = 0; b < 8; b++) R.appendChild(el('rect', {x: 360 + b*32, y: 230, width: 26, height: 26, rx: 3, fill: 'rgba(224,130,61,.4)', stroke: '#e0823d'}));
+  R.appendChild(el('text', {x: 360, y: 274, fill: '#76b900', 'font-size': 10}, '256 blocks × ≤256 merges = 65,536'));
+
+  const bk = document.getElementById('bk');
+  for (let b = 0; b < 32; b++) bk.appendChild(el('rect', {x: 252 + b*7, y: 52, width: 6, height: 54, fill: 'rgba(47,182,124,' + (b % 2 ? .55 : .3) + ')'}));
+
+  try { HB.hierarchy('#hier', ['hbm','l2','smem','reg'], {smem: 'local[256] uint = 1 KB per block — private bins', l2: 'global atomicAdd on hist[] is performed in L2', hbm: '16 MiB of input bytes streamed once'}); } catch(e){}
+
+  // stepper miniature
+  const NT = 8, NB = 8, D = [];
+  for (let i = 0; i < 16; i++) D.push(((i*31 + Math.floor(i/7)) % 256));
+  const dataEl = document.getElementById('data'), dC = [];
+  D.forEach((v, i) => { const d = document.createElement('div'); d.innerHTML = v + '<small>bin ' + (v % NB) + '</small>'; dataEl.appendChild(d); dC.push(d); });
+  function mkBins(host, glob){ const arr = []; for (let b = 0; b < NB; b++) { const d = document.createElement('div'); d.className = 'bin' + (glob ? ' glob' : ''); d.innerHTML = '<div class="bar"><i style="height:0"></i></div><span>0</span><div style="color:var(--mute);font-size:9px">bin ' + b + '</div>'; host.appendChild(d); arr.push(d); } return arr; }
+  const lb = mkBins(document.getElementById('local'), false), gb = mkBins(document.getElementById('glob'), true);
+  function setBin(d, v){ d.querySelector('i').style.height = Math.min(100, v * 25) + '%'; d.querySelector('span').textContent = v; }
+  const steps = [
+    {title: 'Zero', text: 'Each thread clears local[threadIdx.x] in <b style="color:var(--smem)">shared memory</b>; <code>__syncthreads()</code>.'},
+    {title: 'Iteration 0 (i = tid)', text: 'Threads 0–7 read data[0…7] from <b style="color:var(--hbm)">global</b> (coalesced) and <code>atomicAdd(&amp;local[bin], 1)</code>. Red bins were hit by more than one thread → those atomics serialize.'},
+    {title: 'Iteration 1 (i = tid + 8)', text: 'stride = gridDim.x·blockDim.x = 8 here (65,536 in the real launch): threads read data[8…15].'},
+    {title: 'Merge', text: '<code>__syncthreads()</code>, then thread b does <code>atomicAdd(&amp;hist[b], local[b])</code> — one global atomic per non-empty bin instead of one per byte.'}
+  ];
+  HB.stepper('#step', steps, i => {
+    const counts = new Array(NB).fill(0), hit = new Array(NB).fill(0);
+    dC.forEach(c => c.className = '');
+    const upto = i === 0 ? 0 : Math.min(i, 2);
+    for (let it = 0; it < upto; it++) for (let t = 0; t < NT; t++) { const v = D[it*NT + t] % NB; counts[v]++; if (it === upto - 1 && i <= 2) { hit[v]++; dC[it*NT + t].className = 'rd'; } }
+    lb.forEach((d, b) => { setBin(d, counts[b]); d.className = 'bin' + (hit[b] > 1 ? ' clash' : hit[b] ? ' hit' : ''); });
+    gb.forEach((d, b) => { setBin(d, i === 3 ? counts[b] : 0); d.className = 'bin glob' + (i === 3 && counts[b] ? ' hit' : ''); });
+  });
+
+  const gS = document.getElementById('gS'), N = 1 << 24;
+  function upd(){ const p = Math.max(0, Math.min(10, parseInt(gS.value, 10) || 0)), g = Math.pow(2, p);
+    document.getElementById('gO').textContent = g;
+    document.getElementById('gA').textContent = (g * 256).toLocaleString();
+    document.getElementById('gI').textContent = Math.ceil(N / (g * 256)).toLocaleString();
+    document.getElementById('gU').textContent = g.toLocaleString() + ' (vs 65,536)'; }
+  gS.addEventListener('input', upd); upd();
+  HB.realRun('#run', '008-Histogram', 1);
+})();
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 // nccl_allreduce.cu  --  NCCL all-reduce across all GPUs visible in ONE process (simplest setup).
-// UNTESTED in the authoring environment; needs >= 1 GPU (works with 1 but is trivial; use 2+).
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/).; needs >= 1 GPU (works with 1 but is trivial; use 2+).
 //
 // Build:  nvcc -O2 nccl_allreduce.cu -o nccl_allreduce -lnccl
 // Run:    ./nccl_allreduce
@@ -16,7 +16,7 @@
 #include <cuda_runtime.h>
 #include <nccl.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { printf("CUDA %s line %d\n", cudaGetErrorString(e), __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { printf("CUDA %s line %d\n", cudaGetErrorString(err_), __LINE__); exit(1);} } while (0)
 #define NK(x) do { ncclResult_t r = (x); if (r != ncclSuccess) { printf("NCCL %s line %d\n", ncclGetErrorString(r), __LINE__); exit(1);} } while (0)
 
 int main() {

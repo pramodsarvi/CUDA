@@ -1,0 +1,4 @@
+odd-even transposition       n=4096     OK
+bitonic (global steps)       n=65536    OK
+bitonic (shared, 1 block)    n=1024     OK
+ALL OK

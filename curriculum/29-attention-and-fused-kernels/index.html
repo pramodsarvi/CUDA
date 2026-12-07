@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 29 · Attention and Fused Kernels — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+svg{max-width:100%;height:auto;display:block}
+.flow{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin:12px 0}
+.flow div{background:var(--panel2);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:8px;padding:7px 8px;font-size:12px;color:#c3cdd9}
+.flow b{display:block;font:600 11.5px var(--mono);color:var(--ink);word-break:break-all}
+@media(max-width:900px){.flow{grid-template-columns:repeat(2,1fr)}}
+table.st{border-collapse:collapse;font:12.5px var(--mono);width:100%;margin-top:8px}
+table.st td,table.st th{border:1px solid var(--line);padding:4px 8px;text-align:right}
+table.st th{color:var(--mute);font-weight:600}
+table.st tr.cur td{background:var(--accent-bg)}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../28-triton-and-kernel-dsls/index.html">◀ 28 Triton</a>
+  <a class="nav" href="../30-llm-inference-fundamentals/index.html">30 LLM inference ▶</a>
+</div></header>
+
+<section class="hero">
+  <div class="kicker">Module 29 · Attention</div>
+  <h1>Attention without the N×N matrix</h1>
+  <p class="lede">Tile K and V through shared memory, keep each query's running max, denominator and output in registers, and the N×N score matrix never has to exist in HBM.</p>
+  <div class="chips"><span class="chip hbm">HBM: Q, K, V, O (and KV cache)</span><span class="chip smem">shared: K/V tiles 16 KiB</span><span class="chip reg">registers: q[64], o[64], m, l</span></div>
+</section>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+  <p>The module builds every fused piece of a transformer layer, then attention three ways: naive (materialise S), FlashAttention-style forward, and split-KV flash decode.</p>
+  <div class="flow">
+    <div style="--c:var(--reg)"><b>01_softmax.cu</b>softmax_3pass → softmax_online_warp (2 passes → 1R+1W)</div>
+    <div style="--c:var(--reg)"><b>02_rmsnorm.cu</b>rmsnorm / layernorm; x/√(mean x²+ε)·w</div>
+    <div style="--c:var(--reg)"><b>03_rope_swiglu.cu</b>rope_inplace (θ=pos·base^(-2i/D)), swiglu</div>
+    <div style="--c:var(--bad)"><b>04_attention_naive.cu</b>scores → row_softmax → pv, S is N×N in HBM</div>
+    <div style="--c:var(--smem)"><b>05_flash_attention_fwd.cu</b>flash_fwd: D=64, BR=64, BC=32, no N×N</div>
+    <div style="--c:var(--hbm)"><b>06_flash_decode.cu</b>decode_partial + decode_merge (split-KV)</div>
+    <div style="--c:var(--accent)"><b>07_online_softmax_and_kv.py</b>NumPy proof of merge rule + KV sizes</div>
+  </div>
+  <svg viewBox="0 0 760 250" role="img" aria-labelledby="ti"><title id="ti">Naive attention writes and reads an N by N score matrix in HBM; flash attention streams K V tiles through shared memory instead</title>
+    <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b97a8"/></marker></defs>
+    <text x="10" y="18" fill="#f06b5b" font-size="13" font-weight="700">Naive: 3 kernels, S round-trips HBM</text>
+    <rect x="10" y="30" width="70" height="40" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="45" y="55" text-anchor="middle" fill="#e6edf3" font-size="12">Q,K</text>
+    <path d="M80,50 H110" stroke="#8b97a8" marker-end="url(#a)"/>
+    <rect x="110" y="30" width="80" height="40" rx="6" fill="#1c2330" stroke="#2a3342"/><text x="150" y="55" text-anchor="middle" fill="#e6edf3" font-size="11">scores</text>
+    <path d="M190,50 H220" stroke="#8b97a8" marker-end="url(#a)"/>
+    <rect x="220" y="25" width="90" height="90" fill="rgba(240,107,91,.2)" stroke="#f06b5b"/><text x="265" y="65" text-anchor="middle" fill="#f06b5b" font-size="12">S  N×N</text><text x="265" y="82" text-anchor="middle" fill="#8b97a8" font-size="10">in HBM</text>
+    <path d="M310,50 H340" stroke="#8b97a8" marker-end="url(#a)"/>
+    <rect x="340" y="30" width="90" height="40" rx="6" fill="#1c2330" stroke="#2a3342"/><text x="385" y="55" text-anchor="middle" fill="#e6edf3" font-size="11">row_softmax</text>
+    <path d="M430,50 H460" stroke="#8b97a8" marker-end="url(#a)"/>
+    <rect x="460" y="30" width="60" height="40" rx="6" fill="#1c2330" stroke="#2a3342"/><text x="490" y="55" text-anchor="middle" fill="#e6edf3" font-size="11">pv</text>
+    <path d="M520,50 H550" stroke="#8b97a8" marker-end="url(#a)"/>
+    <rect x="550" y="30" width="60" height="40" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="580" y="55" text-anchor="middle" fill="#e6edf3" font-size="12">O</text>
+    <text x="620" y="45" fill="#8b97a8" font-size="11">N=4096 fp16:</text><text x="620" y="62" fill="#f06b5b" font-size="11">S = 33.6 MB</text><text x="620" y="79" fill="#8b97a8" font-size="11">per head</text>
+    <text x="10" y="148" fill="#76b900" font-size="13" font-weight="700">Flash: 1 kernel, S lives only as a 1×BC slice in registers</text>
+    <rect x="10" y="160" width="70" height="40" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="45" y="185" text-anchor="middle" fill="#e6edf3" font-size="12">Q,K,V</text>
+    <path d="M80,180 H120" stroke="#8b97a8" marker-end="url(#a)"/>
+    <rect x="120" y="158" width="380" height="80" rx="10" fill="rgba(47,182,124,.10)" stroke="#2fb67c"/>
+    <text x="130" y="176" fill="#2fb67c" font-size="11.5">flash_fwd: for each K/V tile (BC=32 keys)</text>
+    <text x="130" y="196" fill="#e6edf3" font-size="11">s = q·Kᵀ·scale → m' = max(m, tmax) → c = e^(m−m')</text>
+    <text x="130" y="214" fill="#e6edf3" font-size="11">l = l·c + Σe^(s−m') ;  o = o·c + P·V</text>
+    <text x="130" y="231" fill="#8b97a8" font-size="11">after last tile: O = o / l   (save lse = m + log l)</text>
+    <path d="M500,198 H550" stroke="#8b97a8" marker-end="url(#a)"/>
+    <rect x="550" y="178" width="60" height="40" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="580" y="203" text-anchor="middle" fill="#e6edf3" font-size="12">O</text>
+    <text x="620" y="192" fill="#8b97a8" font-size="11">extra memory:</text><text x="620" y="209" fill="#76b900" font-size="11">O(N), not O(N²)</text>
+  </svg>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+  <p><code>flash_fwd</code> as written in <code>05_flash_attention_fwd.cu</code> (fp32 teaching version, one thread per query row, 64 threads per block):</p>
+  <svg viewBox="0 0 620 290" role="img" aria-labelledby="t2"><title id="t2">Flash forward data path with byte counts for HBM, shared memory and registers</title>
+    <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b97a8"/></marker></defs>
+    <rect x="10" y="10" width="170" height="270" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+    <text x="22" y="32" fill="#e0823d" font-size="13" font-weight="700">HBM</text>
+    <text x="22" y="60" fill="#e6edf3" font-size="12">Q [N×64] fp32</text><text x="22" y="76" fill="#8b97a8" font-size="11">256 B per row, read once</text>
+    <text x="22" y="110" fill="#e6edf3" font-size="12">K, V [N×64]</text><text x="22" y="126" fill="#8b97a8" font-size="11">re-read once per Q block</text><text x="22" y="142" fill="#8b97a8" font-size="11">(N/64 blocks)</text>
+    <text x="22" y="240" fill="#e6edf3" font-size="12">O [N×64] fp32</text><text x="22" y="256" fill="#8b97a8" font-size="11">written once: o / l</text>
+    <rect x="230" y="90" width="170" height="110" rx="10" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/>
+    <text x="242" y="112" fill="#2fb67c" font-size="13" font-weight="700">Shared memory</text>
+    <text x="242" y="136" fill="#e6edf3" font-size="11.5">Ks[32][64] = 8 KiB</text>
+    <text x="242" y="156" fill="#e6edf3" font-size="11.5">Vs[32][64] = 8 KiB</text>
+    <text x="242" y="180" fill="#8b97a8" font-size="11">all 64 threads load, then</text><text x="242" y="194" fill="#8b97a8" font-size="11">read same addr (broadcast)</text>
+    <rect x="440" y="10" width="170" height="270" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+    <text x="452" y="32" fill="#5b9dff" font-size="13" font-weight="700">Registers / thread</text>
+    <text x="452" y="60" fill="#e6edf3" font-size="11.5">q[64]  256 B</text>
+    <text x="452" y="80" fill="#e6edf3" font-size="11.5">o[64]  256 B</text>
+    <text x="452" y="100" fill="#e6edf3" font-size="11.5">s[32]  128 B</text>
+    <text x="452" y="120" fill="#e6edf3" font-size="11.5">m, l   8 B</text>
+    <text x="452" y="150" fill="#8b97a8" font-size="11">~160 regs → watch</text><text x="452" y="166" fill="#8b97a8" font-size="11">--resource-usage spills</text>
+    <path d="M180,68 H440" stroke="#5b9dff" marker-end="url(#b)"/><text x="260" y="62" fill="#5b9dff" font-size="11">Q row → q[] (once)</text>
+    <path d="M180,125 H230" stroke="#2fb67c" marker-end="url(#b)"/><text x="186" y="160" fill="#2fb67c" font-size="10.5">16 KiB/tile</text>
+    <path d="M400,145 H440" stroke="#2fb67c" marker-end="url(#b)"/>
+    <path d="M440,248 H180" stroke="#76b900" marker-end="url(#b)"/><text x="240" y="242" fill="#76b900" font-size="11">o[c]/l → O (once)</text>
+  </svg>
+  <p class="note">Decode is different: one query row, the KV cache is the whole read. <code>decode_partial</code> splits the keys into chunks so many blocks stream KV from HBM in parallel; <code>decode_merge</code> combines partial (m, l, o) with L = Σ l·e^(m−M).</p>
+</div><div class="side">
+  <div id="mh"></div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through: online softmax for one query row</h2><div class="body">
+  <p>Eight scores arrive in four tiles of two (a tiny BC). Watch the running max <i>m</i>, denominator <i>l</i>, and the correction factor <i>c</i> rescale old work. Values: V is a scalar per key here for readability.</p>
+  <svg viewBox="0 0 640 120" role="img" aria-labelledby="t3"><title id="t3">Eight scores in four tiles with the current tile highlighted</title><g id="tiles"></g></svg>
+  <div id="st"></div>
+  <table class="st" aria-label="running state"><thead><tr><th>after tile</th><th>tile max</th><th>m</th><th>c = e^(m_old−m)</th><th>l</th><th>o (unnormalised)</th><th>o / l</th></tr></thead><tbody id="tb"></tbody></table>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="c">// 05_flash_attention_fwd.cu (excerpt)</span>
+<span class="k">constexpr int</span> D  = <span class="s">64</span>;   <span class="c">// head dim (q[] and o[] stay in registers)</span>
+<span class="k">constexpr int</span> BR = <span class="s">64</span>;   <span class="c">// query rows per block (= threads)</span>
+<span class="k">constexpr int</span> BC = <span class="s">32</span>;   <span class="c">// keys per K/V tile</span>
+<span class="k">__global__ void</span> <span class="f">flash_fwd</span>(...) {
+<span class="hl">    <span class="k">__shared__ float</span> Ks[BC][D];  <span class="k">__shared__ float</span> Vs[BC][D];</span>
+    <span class="k">float</span> m = -INFINITY, l = <span class="s">0.f</span>;
+<span class="hl">    <span class="k">int</span> kv_end = causal ? min(N, (<span class="k">int</span>)(blockIdx.x + <span class="s">1</span>) * BR) : N;</span>
+    <span class="k">for</span> (<span class="k">int</span> j0 = <span class="s">0</span>; j0 &lt; kv_end; j0 += BC) {
+        <span class="c">/* cooperative K/V tile load, zero-pad past N */</span>
+        __syncthreads();
+        <span class="c">/* s[r] = q·Ks[r]*scale, masked → -inf; tmax */</span>
+<span class="hl">        <span class="k">if</span> (tmax != -INFINITY) {           <span class="c">// avoid -inf - -inf = NaN</span></span>
+            <span class="k">float</span> mn = fmaxf(m, tmax);
+<span class="hl">            <span class="k">float</span> corr = (m == -INFINITY) ? <span class="s">0.f</span> : expf(m - mn);</span>
+            l *= corr;  <span class="k">for</span> (c) o[c] *= corr;
+            <span class="k">for</span> (r) { <span class="k">float</span> p = expf(s[r] - mn); l += p;
+                      <span class="k">for</span> (c) o[c] += p * Vs[r][c]; }
+            m = mn;
+        }
+        __syncthreads();   <span class="c">// before next tile overwrites Ks/Vs</span>
+    }
+<span class="hl">    O[row*D+c] = o[c] / l;     <span class="c">// normalise once</span></span>
+}</pre>
+</div><div class="side">
+  <h3>Why each highlighted line matters</h3>
+  <p><b>16 KiB of shared memory</b> per block (2×32×64×4 B) — small enough for several blocks per SM.</p>
+  <p><b>Block-uniform <code>kv_end</code></b>: causal blocks skip tiles right of the diagonal, and the bound is the same for every thread so <code>__syncthreads()</code> stays legal.</p>
+  <p><b>Fully-masked tile guard</b>: without it, a row whose whole tile is masked computes <code>-inf − -inf = NaN</code>.</p>
+  <p><b>Deferred normalisation</b>: divide by <i>l</i> once at the end (FA2's trick to cut non-matmul FLOPs).</p>
+  <p class="warn">Teaching version: no tensor cores. FlashAttention-2/3, cuDNN and CUTLASS map QKᵀ and PV onto MMA with a Q tile per warp group; FA3 adds TMA, warp specialisation, ping-pong and FP8 on Hopper.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+  <div class="controls">
+    <label>seq N <input type="range" id="n" min="8" max="17" value="12" aria-label="sequence length power of two"><output id="no"></output></label>
+    <label>head dim d <select id="d" aria-label="head dim"><option>64</option><option selected>128</option></select></label>
+    <label>layers <input type="range" id="L" min="1" max="80" value="32" aria-label="layers"><output id="Lo"></output></label>
+    <label>KV heads <select id="hkv" aria-label="KV heads"><option value="32">32 (MHA)</option><option value="8" selected>8 (GQA)</option><option value="1">1 (MQA)</option></select></label>
+    <label>BW TB/s <input type="range" id="bw" min="5" max="80" value="33" aria-label="bandwidth tenths of TB/s"><output id="bwo"></output></label>
+  </div>
+  <div class="grid3">
+    <div class="stat bad"><div class="v" id="a1"></div><div class="k">naive S per head (fp16 N²)</div></div>
+    <div class="stat ok"><div class="v" id="a2"></div><div class="k">flash extra memory per head (m, l per row)</div></div>
+    <div class="stat reg"><div class="v" id="a3"></div><div class="k">attention FLOPs per head, fwd (4N²d)</div></div>
+    <div class="stat hbm"><div class="v" id="a4"></div><div class="k">KV cache per token (fp16, all layers)</div></div>
+    <div class="stat hbm"><div class="v" id="a5"></div><div class="k">KV cache for this N (one sequence)</div></div>
+    <div class="stat smem"><div class="v" id="a6"></div><div class="k">decode attention floor: KV bytes / BW</div></div>
+  </div>
+  <p class="tip">Decode: one query against N keys is ≈1 FLOP/B (fp16); with GQA group g = 32/H<sub>kv</sub> query heads share each K/V read, so ≈ g FLOP/B. Still far below the ~300 FLOP/B ridge — decode attention is bandwidth-bound, which is why split-KV just tries to get every SM streaming.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager">
+  <a class="prev" href="../28-triton-and-kernel-dsls/index.html"><small>◀ Previous</small>28 · Triton and kernel DSLs</a>
+  <a class="next" href="../30-llm-inference-fundamentals/index.html"><small>Next ▶</small>30 · LLM inference fundamentals</a>
+</nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  function el(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+  function $(id){return document.getElementById(id);}
+  HB.hierarchy('#mh',['hbm','smem','reg'],{hbm:'Q, K, V, O; in decode the KV cache dominates',smem:'Ks[32][64] + Vs[32][64] fp32 = 16 KiB per block',reg:'q[64], o[64], s[32], m, l per thread (one query row)'});
+
+  // online softmax stepper with real numbers
+  var S=[1.0,0.5, 3.0,2.0, 0.2,4.0, 1.5,-1.0], V=[1,2,3,4,5,6,7,8];
+  var g=$('tiles'), R=[];
+  for(var i=0;i<8;i++){var x=10+i*78+Math.floor(i/2)*6;
+    R.push(el('rect',{x:x,y:20,width:70,height:50,rx:6,fill:'#1c2330',stroke:'#2a3342'},g));
+    var t=el('text',{x:x+35,y:42,'text-anchor':'middle','font-size':13,fill:'#e6edf3'},g);t.textContent='s='+S[i];
+    var u=el('text',{x:x+35,y:60,'text-anchor':'middle','font-size':11,fill:'#8b97a8'},g);u.textContent='v='+V[i];
+    if(i%2===0){var w=el('text',{x:x+4,y:92,'font-size':11,fill:'#2fb67c'},g);w.textContent='tile '+(i/2);}}
+  var rows=[],m=-Infinity,l=0,o=0;
+  for(var tI=0;tI<4;tI++){var a=S[2*tI],b=S[2*tI+1],tm=Math.max(a,b),mn=Math.max(m,tm),c=(m===-Infinity)?0:Math.exp(m-mn);
+    l=l*c+Math.exp(a-mn)+Math.exp(b-mn);o=o*c+Math.exp(a-mn)*V[2*tI]+Math.exp(b-mn)*V[2*tI+1];m=mn;
+    rows.push([tI,tm,m,c,l,o,o/l]);}
+  // reference
+  var M=Math.max.apply(null,S),den=0,num=0;S.forEach(function(s,i){den+=Math.exp(s-M);num+=Math.exp(s-M)*V[i];});
+  var steps=[{title:'Init',text:'m = −∞, l = 0, o = 0 in registers. No score matrix is allocated.'}];
+  rows.forEach(function(r){steps.push({title:'Tile '+r[0],text:'tile max '+r[1]+' → new m = '+r[2]+'. Old l and o are multiplied by c = e^(m_old − m) = '+r[3].toFixed(4)+(r[0]===0?' (first tile: c is 0 because m was −∞).':(r[3]<1?' — the max grew, so earlier exponentials shrink.':' — max unchanged, nothing to rescale.'))});});
+  steps.push({title:'Normalise',text:'O = o / l = '+(rows[3][6]).toFixed(5)+'. Full (two-pass) softmax·V gives '+(num/den).toFixed(5)+' — identical, with one pass over K/V.'});
+  HB.stepper('#st',steps,function(i){
+    R.forEach(function(r,j){var tile=Math.floor(j/2)+1;r.setAttribute('fill',i>=1&&i<=4&&tile===i?'rgba(47,182,124,.55)':(tile<i||i===5?'rgba(47,182,124,.15)':'#1c2330'));});
+    var h='';rows.forEach(function(r,j){if(j<i)h+='<tr class="'+(j===i-1?'cur':'')+'"><td>'+r[0]+'</td><td>'+r[1]+'</td><td>'+r[2]+'</td><td>'+r[3].toFixed(4)+'</td><td>'+r[4].toFixed(4)+'</td><td>'+r[5].toFixed(4)+'</td><td>'+r[6].toFixed(4)+'</td></tr>';});
+    $('tb').innerHTML=h||'<tr><td colspan="7" style="text-align:center;color:var(--mute)">m = −∞, l = 0, o = 0</td></tr>';
+  });
+
+  function fmt(b){return b>=1e9?(b/1e9).toFixed(2)+' GB':b>=1e6?(b/1e6).toFixed(1)+' MB':b>=1e3?(b/1e3).toFixed(1)+' KB':b.toFixed(0)+' B';}
+  function kib(b){return b>=1048576?(b/1048576).toFixed(2)+' MiB':(b/1024).toFixed(0)+' KiB';}
+  function calc(){
+    var N=1<<+$('n').value,d=+$('d').value,L=+$('L').value,h=+$('hkv').value,bw=+$('bw').value/10;
+    $('no').textContent=N;$('Lo').textContent=L;$('bwo').textContent=bw.toFixed(1);
+    $('a1').textContent=fmt(N*N*2);$('a2').textContent=fmt(N*8);
+    var f=4*N*N*d;$('a3').textContent=(f/1e9).toFixed(f<1e10?2:0)+' GF';
+    var per=2*L*h*d*2;$('a4').textContent=kib(per);$('a5').textContent=fmt(per*N);
+    var t=per*N/(bw*1e12);$('a6').textContent=(t*1e3).toFixed(t<1e-3?3:2)+' ms';
+  }
+  ['n','d','L','hkv','bw'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
+  HB.realRun('#run','curriculum/29-attention-and-fused-kernels',2);
+})();
+</script>
+</body>
+</html>

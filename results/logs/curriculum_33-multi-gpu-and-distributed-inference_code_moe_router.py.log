@@ -1,0 +1,17 @@
+tokens per expert: [538, 505, 618, 481, 465, 540, 339, 531, 609, 531, 441, 498, 525, 473, 529, 569]
+imbalance (max/mean) = 1.21   (1.00 = perfect)
+
+all-to-all send matrix (rows=src GPU, cols=dst GPU), token-copies:
+ [[502 486 527 533]
+ [547 442 534 525]
+ [544 475 512 517]
+ [549 472 506 521]]
+fraction crossing GPUs: 0.76  (uniform routing would give 0.75)
+dispatch bytes total = 1.59 MB; combine is the same again
+capacity factor 1.00: cap/expert=512, dropped token-copies=382 (4.7%)
+capacity factor 1.25: cap/expert=640, dropped token-copies=0 (0.0%)
+capacity factor 2.00: cap/expert=1024, dropped token-copies=0 (0.0%)
+
+Inference engines usually avoid dropping (dropless / grouped GEMM) and instead pay in imbalance:
+step time is set by the SLOWEST GPU, i.e. the most loaded one.
+per-GPU received load: [2142, 1875, 2079, 2096] -> slowdown vs balanced ~ 1.05x

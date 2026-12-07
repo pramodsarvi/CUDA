@@ -1,0 +1,73 @@
+/* CUDA Visual Handbook — shared styles. Plain CSS, no build step. */
+:root{
+  --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --ink:#e6edf3; --mute:#8b97a8; --line:#2a3342;
+  --accent:#76b900; --accent-bg:rgba(118,185,0,.12);
+  --hbm:#e0823d; --hbm-bg:rgba(224,130,61,.14);       /* global memory / HBM / GDDR */
+  --l2:#c9a227; --l2-bg:rgba(201,162,39,.14);          /* L2 cache */
+  --smem:#2fb67c; --smem-bg:rgba(47,182,124,.14);       /* shared memory / L1 */
+  --reg:#5b9dff; --reg-bg:rgba(91,157,255,.14);         /* registers */
+  --host:#b083f0; --host-bg:rgba(176,131,240,.14);      /* CPU / host RAM / PCIe */
+  --bad:#f06b5b; --bad-bg:rgba(240,107,91,.14);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+a{color:var(--accent)} a:hover{text-decoration:underline}
+.top{position:sticky;top:0;z-index:5;background:rgba(13,17,23,.92);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+.top .in{max-width:1200px;margin:0 auto;padding:10px 24px;display:flex;gap:16px;align-items:center;font-size:13px}
+.top .brand{font-weight:700;color:var(--ink);text-decoration:none;letter-spacing:.02em}
+.top .brand i{display:inline-block;width:10px;height:10px;background:var(--accent);border-radius:2px;margin-right:7px;font-style:normal}
+.top .sp{flex:1} .top a.nav{color:var(--mute);text-decoration:none} .top a.nav:hover{color:var(--ink)}
+.hero{max-width:1200px;margin:0 auto;padding:34px 24px 10px}
+.hero .kicker{font:600 12px var(--mono);color:var(--accent);letter-spacing:.12em;text-transform:uppercase}
+.hero h1{margin:6px 0 8px;font-size:34px;line-height:1.15;letter-spacing:-.01em}
+.hero p.lede{margin:0;color:#c3cdd9;max-width:820px;font-size:17px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 0}
+.chip{font:600 11px var(--mono);padding:3px 9px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}
+.chip.hbm{color:var(--hbm);border-color:var(--hbm)} .chip.smem{color:var(--smem);border-color:var(--smem)}
+.chip.reg{color:var(--reg);border-color:var(--reg)} .chip.l2{color:var(--l2);border-color:var(--l2)} .chip.host{color:var(--host);border-color:var(--host)}
+main{max-width:1200px;margin:0 auto;padding:6px 24px 60px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin:18px 0;overflow:hidden}
+.card>h2{margin:0;padding:12px 18px;font:600 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute);border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
+.card>h2 .n{color:var(--accent)}
+.body{padding:16px 18px}
+.split{display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,2fr)}
+.split>.side{padding:16px 18px;border-left:1px solid var(--line);background:var(--panel2)}
+@media(max-width:880px){.split{grid-template-columns:1fr}.split>.side{border-left:0;border-top:1px solid var(--line)}}
+.side h3{margin:0 0 6px;font-size:15px}
+.side p,.body p{margin:6px 0;color:#c3cdd9}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+@media(max-width:760px){.grid3,.grid2{grid-template-columns:1fr}}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.stat .v{font:700 22px var(--mono)} .stat .k{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.stat.hbm .v{color:var(--hbm)} .stat.smem .v{color:var(--smem)} .stat.reg .v{color:var(--reg)} .stat.ok .v{color:var(--accent)} .stat.bad .v{color:var(--bad)}
+.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.controls label{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:center}
+button,select{font:inherit;font-size:13px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--mute)} button.primary{background:var(--accent);color:#0b0f14;border-color:var(--accent);font-weight:600}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type=range]{accent-color:var(--accent);min-width:140px}
+output{font:600 13px var(--mono);min-width:2.5em;display:inline-block;color:var(--ink)}
+pre.code{margin:0;background:#0a0d12;border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto;font:12.5px/1.55 var(--mono);color:#cdd6e2}
+pre.code .hl{background:rgba(118,185,0,.18);display:inline-block;width:100%;border-left:3px solid var(--accent);margin-left:-14px;padding-left:11px}
+pre.code .c{color:#6b7787} pre.code .k{color:#ff7b72} pre.code .s{color:#a5d6ff} pre.code .f{color:#d2a8ff}
+code{font:12.5px var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:8px 0}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--c)}
+.note,.warn,.tip{border-radius:10px;padding:10px 14px;margin:12px 0;font-size:14px;border-left:3px solid}
+.note{background:var(--reg-bg);border-color:var(--reg)} .warn{background:var(--bad-bg);border-color:var(--bad)} .tip{background:var(--accent-bg);border-color:var(--accent)}
+svg text{font-family:var(--mono)}
+.run{font:12px var(--mono);background:#0a0d12;border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:#9fb0c3;white-space:pre-wrap;max-height:260px;overflow:auto}
+.run .pass{color:var(--accent);font-weight:700}
+.pager{display:flex;justify-content:space-between;gap:12px;margin:26px 0 0}
+.pager a{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;text-decoration:none;color:var(--ink)}
+.pager a small{display:block;color:var(--mute);font:11px var(--mono);text-transform:uppercase;letter-spacing:.08em}
+.pager a.next{text-align:right}
+/* memory-hierarchy widget (hb.js) */
+.mh{display:flex;flex-direction:column;gap:6px}
+.mh .lvl{display:grid;grid-template-columns:130px 1fr 120px;gap:10px;align-items:center;padding:8px 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);transition:.25s}
+.mh .lvl .nm{font:600 13px var(--mono)} .mh .lvl .ds{font-size:12.5px;color:var(--mute)} .mh .lvl .bw{font:12px var(--mono);text-align:right;color:var(--mute)}
+.mh .lvl.on{box-shadow:0 0 0 2px var(--c) inset;background:var(--cb)} .mh .lvl.on .nm{color:var(--c)}
+.mh .lvl.dim{opacity:.38}

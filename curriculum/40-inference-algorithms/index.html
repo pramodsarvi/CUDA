@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 40 · Inference Algorithms — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+  .prog{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .prog div{font:12px var(--mono);padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:#0a0d12}
+  .prog b{color:var(--accent);font-weight:600}
+  table.t{width:100%;border-collapse:collapse;font-size:12.5px}
+  table.t td,table.t th{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+  table.t th{color:var(--mute);font:600 11px var(--mono);text-transform:uppercase}
+  table.t td:nth-child(2){font:11.5px var(--mono);color:#c3cdd9}
+  .arr{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
+  .arr div{min-width:56px;height:40px;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:6px;font:600 13px var(--mono);border:1px solid var(--line);background:var(--panel2);transition:.25s}
+  .arr div small{font:9px var(--mono);color:var(--mute)}
+  .arr div.on{background:var(--hbm-bg);border-color:var(--hbm);color:var(--hbm)}
+  .arr div.done{opacity:.45}
+  .regs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+  .rowlab{font:11px var(--mono);color:var(--mute);margin-top:8px}
+  .blk{display:flex;gap:4px;flex-wrap:wrap}
+  .blk div{width:64px;padding:4px;border-radius:6px;border:1px solid var(--line);background:var(--panel2);font:11px var(--mono);text-align:center}
+  .blk div.a{border-color:var(--smem);color:var(--smem)} .blk div.b{border-color:var(--reg);color:var(--reg)} .blk div.s{border-color:var(--l2);color:var(--l2)}
+  footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a>
+  <span class="sp"></span>
+  <a class="nav" href="../39-scientific-and-classic-algorithms/index.html">◀ 39 Scientific</a>
+  <a class="nav" href="../../index.html">Contents ▶</a>
+</div></nav>
+
+<header class="hero">
+  <div class="kicker">Module 40 · Inference Algorithms</div>
+  <h1>The algorithms behind LLM serving</h1>
+  <p class="lede">Online softmax makes attention streamable, FlashAttention never stores the N×N matrix, and paging, batching, speculation and routing keep the GPU busy at scale.</p>
+  <div class="chips"><span class="chip hbm">HBM · K/V streamed once, KV cache blocks</span><span class="chip smem">Shared · q row, score tile p[128]</span><span class="chip reg">Registers · running m, l, o</span><span class="chip host">Host · scheduler, block tables</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+  <div class="split"><div class="body">
+    <svg viewBox="0 0 620 270" width="100%" role="img" aria-labelledby="faT">
+      <title id="faT">FlashAttention: one query row streams K and V tiles of 128 keys; only a 128-score tile ever exists; running max, sum and output are rescaled per tile</title>
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8b97a8"/></marker></defs>
+      <text x="10" y="18" fill="#8b97a8" font-size="12">Naive: S = QKᵀ is N×N in HBM (N=300 → 352 KiB fp32 per head; N=32k → 4 GiB)</text>
+      <rect x="10" y="30" width="90" height="90" fill="rgba(240,107,91,.14)" stroke="var(--bad)" stroke-dasharray="4 3"/>
+      <text x="55" y="80" text-anchor="middle" fill="var(--bad)" font-size="11">N×N</text>
+      <path d="M20 40 L90 110 M90 40 L20 110" stroke="var(--bad)" opacity=".5"/>
+      <text x="120" y="48" fill="var(--smem)" font-size="12">q row (64 floats, smem)</text>
+      <rect x="120" y="54" width="150" height="14" fill="rgba(47,182,124,.3)" stroke="var(--smem)"/>
+      <g id="ktiles"></g>
+      <text x="120" y="240" fill="#8b97a8" font-size="11">K/V tile j0 = 0, 128, 256 … (BC = 128 keys × D = 64)</text>
+      <rect x="440" y="40" width="170" height="150" rx="8" fill="rgba(91,157,255,.12)" stroke="var(--reg)"/>
+      <text x="452" y="62" fill="var(--reg)" font-size="12">per tile, in registers</text>
+      <text x="452" y="84" fill="#c3cdd9" font-size="11">m' = max(m, max s)</text>
+      <text x="452" y="104" fill="#c3cdd9" font-size="11">α = e^(m − m')</text>
+      <text x="452" y="124" fill="#c3cdd9" font-size="11">l = α·l + Σ p</text>
+      <text x="452" y="144" fill="#c3cdd9" font-size="11">o = α·o + p·V</text>
+      <text x="452" y="170" fill="var(--accent)" font-size="12">out = o / l</text>
+      <path d="M400 120 L436 120" stroke="#8b97a8" marker-end="url(#ar)"/>
+    </svg>
+    <div class="prog" aria-label="Programs in this module">
+      <div><b>online_softmax.cu</b> (m, d) pairs merged by a block tree</div>
+      <div><b>flash_attention.cu</b> attn_fwd: block per query row, BC = 128</div>
+      <div><b>sampling.cu</b> temperature, top-k / top-p, inverse CDF</div>
+      <div><b>moe_gating.cu</b> softmax → top-k → renormalise, capacity</div>
+      <div><b>inference_algos.py</b> paging, radix cache, scheduler, speculation, beam</div>
+    </div>
+  </div>
+  <div class="side">
+    <h3>Ten designs, one line each</h3>
+    <table class="t">
+      <tr><th>Algorithm</th><th>Key structure</th></tr>
+      <tr><td>Online softmax</td><td>d = d·e^(m_old−m_new) + e^(x−m_new)</td></tr>
+      <tr><td>FlashAttention</td><td>stream K/V tiles, rescale (m, l, o)</td></tr>
+      <tr><td>PagedAttention</td><td>blk = pos/bs, off = pos%bs; CoW</td></tr>
+      <tr><td>Radix prefix cache</td><td>token trie, split edge on partial match</td></tr>
+      <tr><td>Continuous batching</td><td>retire → admit if KV fits → step</td></tr>
+      <tr><td>Speculative decoding</td><td>accept min(1, p/q); residual max(0, p−q)</td></tr>
+      <tr><td>Sampling</td><td>l/T, top-K + normaliser, no full sort</td></tr>
+      <tr><td>Beam search</td><td>top-W over W×V, fork KV</td></tr>
+      <tr><td>KV eviction</td><td>LRU leaves with ref = 0; window + sinks</td></tr>
+      <tr><td>MoE routing</td><td>L_aux = E·Σ f_e P_e; cap = cf·T·k/E</td></tr>
+    </table>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+  <div class="split"><div class="body">
+    <svg viewBox="0 0 620 250" width="100%" role="img" aria-labelledby="dmT">
+      <title id="dmT">attn_fwd data movement: Q, K, V in HBM; q and score tile in shared memory; m, l, o in registers; output written once</title>
+      <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8b97a8"/></marker></defs>
+      <rect x="10" y="10" width="600" height="58" rx="8" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/>
+      <text x="22" y="30" fill="var(--hbm)" font-size="13">HBM · Q, K, V, O: N×64 fp32 each (N = 300 → 75 KiB per tensor)</text>
+      <text x="22" y="50" fill="#c3cdd9" font-size="11">per block (query row): Q row 256 B in · K tile 32 KiB + V tile 32 KiB per 128 keys · O row 256 B out</text>
+      <path d="M90 68 L90 98" stroke="#8b97a8" marker-end="url(#ar2)"/><text x="98" y="88" fill="#8b97a8" font-size="10">256 B</text>
+      <path d="M330 68 L330 98" stroke="#8b97a8" marker-end="url(#ar2)"/><text x="338" y="88" fill="#8b97a8" font-size="10">K, V tiles (L2 shares them across rows)</text>
+      <rect x="10" y="100" width="600" height="66" rx="8" fill="rgba(47,182,124,.14)" stroke="var(--smem)"/>
+      <text x="22" y="120" fill="var(--smem)" font-size="13">Shared · q[64] 256 B · red[128] 512 B · p[128] 512 B  =  1.25 KiB per block</text>
+      <text x="22" y="140" fill="#c3cdd9" font-size="11">red[] = tree reduction for tile max and Σp (log2 128 = 7 levels each)</text>
+      <text x="22" y="156" fill="#c3cdd9" font-size="11">p[] = this tile's 128 probabilities, read by threads t &lt; 64 for o += p·V</text>
+      <path d="M330 166 L330 190" stroke="#8b97a8" marker-end="url(#ar2)"/>
+      <rect x="10" y="192" width="600" height="48" rx="8" fill="rgba(91,157,255,.14)" stroke="var(--reg)"/>
+      <text x="22" y="212" fill="var(--reg)" font-size="13">Registers · m, l (replicated), o (thread t &lt; D owns column t), s, pj</text>
+      <text x="22" y="230" fill="#8b97a8" font-size="11">never materialised: the N×N score matrix (only BC = 128 scores exist at a time)</text>
+    </svg>
+  </div>
+  <div class="side"><div id="mh"></div>
+    <div class="note" style="margin-top:10px">KV cache per token = 2 × layers × kv_heads × head_dim × bytes. Example 32 / 8 / 128 / fp16 = <b>128 KiB</b>; a 16-token page = 2 MiB across all layers.</div>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Step through: online softmax inside attention</h2>
+  <div class="body">
+    <div id="st"></div>
+    <div class="rowlab">scores s = q·k (one key per step; a real tile does 128 at once)</div>
+    <div class="arr" id="sB"></div>
+    <div class="rowlab">values v</div>
+    <div class="arr" id="vB"></div>
+    <div class="regs" id="regs"></div>
+    <div class="rowlab">PagedAttention block table (bs = 4, sequence length 10)</div>
+    <div class="blk" id="pg"></div>
+    <p style="font-size:13px;color:#c3cdd9">Because the (m, l, o) merge is associative, blocks can be visited in any order and live anywhere in the KV pool: position 9 → block 9/4 = 2, offset 9 % 4 = 1. A fork shares blocks 0–2 (ref count 2) and copy-on-write gives the child block 3.</p>
+  </div>
+</section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+  <div class="split"><div class="body">
+<pre class="code"><span class="k">for</span> (<span class="k">int</span> j0 = <span class="s">0</span>; j0 &lt; N; j0 += BC) {
+    <span class="k">int</span> j = j0 + t;
+    <span class="k">float</span> s = -INFINITY;
+<span class="hl">    <span class="k">if</span> (j &lt; N) { s = <span class="s">0.f</span>; <span class="k">for</span> (<span class="k">int</span> c = <span class="s">0</span>; c &lt; D; ++c) s += q[c] * K[j * D + c]; }</span>
+    red[t] = s; <span class="f">__syncthreads</span>();
+    <span class="k">for</span> (<span class="k">int</span> st = BC / <span class="s">2</span>; st &gt; <span class="s">0</span>; st &gt;&gt;= <span class="s">1</span>) { <span class="k">if</span> (t &lt; st) red[t] = <span class="f">fmaxf</span>(red[t], red[t + st]); <span class="f">__syncthreads</span>(); }
+    <span class="k">float</span> tile_max = red[<span class="s">0</span>]; <span class="f">__syncthreads</span>();
+    <span class="k">float</span> m_new = <span class="f">fmaxf</span>(m, tile_max);
+<span class="hl">    <span class="k">float</span> alpha = (m == -INFINITY) ? <span class="s">0.f</span> : <span class="f">expf</span>(m - m_new);   <span class="c">// rescale old state</span></span>
+    <span class="k">float</span> pj = (j &lt; N) ? <span class="f">expf</span>(s - m_new) : <span class="s">0.f</span>;
+    p[t] = pj; red[t] = pj; <span class="f">__syncthreads</span>();
+    <span class="k">for</span> (<span class="k">int</span> st = BC / <span class="s">2</span>; st &gt; <span class="s">0</span>; st &gt;&gt;= <span class="s">1</span>) { <span class="k">if</span> (t &lt; st) red[t] += red[t + st]; <span class="f">__syncthreads</span>(); }
+<span class="hl">    l = l * alpha + red[<span class="s">0</span>]; m = m_new; <span class="f">__syncthreads</span>();</span>
+    <span class="k">if</span> (t &lt; D) {
+        <span class="k">float</span> acc = <span class="s">0.f</span>;
+        <span class="k">int</span> cnt = <span class="f">min</span>(BC, N - j0);
+        <span class="k">for</span> (<span class="k">int</span> u = <span class="s">0</span>; u &lt; cnt; ++u) acc += p[u] * V[(j0 + u) * D + t];
+<span class="hl">        o = o * alpha + acc;</span>
+    }
+    <span class="f">__syncthreads</span>();
+}
+<span class="k">if</span> (t &lt; D) O[row * D + t] = o / l;</pre>
+  </div><div class="side">
+    <h3>Read it like this</h3>
+    <p><b>Phase A:</b> thread t scores key j0+t (uncoalesced over K rows, for teaching simplicity).</p>
+    <p><b>alpha:</b> when the running max grows, everything accumulated so far (l and o) is multiplied by e^(m−m'). The guard avoids e^(−∞ − (−∞)) = NaN on the first tile.</p>
+    <p><b>Phase C:</b> threads t &lt; 64 each own one output column and read V coalesced across t.</p>
+    <p>N = 300 in <code>main</code> is deliberately not a multiple of 128, so the tail masking (<code>j &lt; N</code>, <code>cnt</code>) is exercised.</p>
+    <div class="tip">Real FlashAttention also tiles queries (many rows per block) and uses tensor cores for QKᵀ and PV; the online-softmax algebra is identical.</div>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+  <div class="body">
+    <div class="controls">
+      <label for="ly">layers <output id="lyO"></output></label><input id="ly" type="range" min="1" max="128" value="32">
+      <label for="kh">KV heads <output id="khO"></output></label><input id="kh" type="range" min="1" max="64" value="8">
+      <label for="hd">head dim <output id="hdO"></output></label><input id="hd" type="range" min="32" max="256" step="32" value="128">
+      <label for="by">bytes/elem <output id="byO"></output></label><input id="by" type="range" min="1" max="4" value="2">
+      <label for="sq">context = 2^<output id="sqO"></output></label><input id="sq" type="range" min="8" max="17" value="12">
+      <label for="al">accept α <output id="alO"></output></label><input id="al" type="range" min="0" max="99" value="70">
+      <label for="gm">draft γ <output id="gmO"></output></label><input id="gm" type="range" min="1" max="12" value="4">
+    </div>
+    <div class="grid3" id="stats"></div>
+    <p class="note" style="margin-top:12px">Expected tokens per target pass with speculative decoding (idealised) = (1 − α^(γ+1)) / (1 − α); α = 0.7, γ = 4 → 2.77. The attention-matrix tile shows what FlashAttention avoids storing per head.</p>
+  </div>
+</section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+  <div class="body"><div class="run" id="run"></div></div>
+</section>
+
+<nav class="pager" aria-label="Module pager">
+  <a class="prev" href="../39-scientific-and-classic-algorithms/index.html"><small>◀ Previous</small>39 · Scientific and Classic Algorithms</a>
+  <a class="next" href="../../index.html"><small>Next ▶</small>Back to the handbook contents</a>
+</nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  const NS='http://www.w3.org/2000/svg';
+  const mk=(tag,attrs,txt)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(txt!=null)e.textContent=txt;return e;};
+  const kt=document.getElementById('ktiles');
+  ['K','V'].forEach((nm,ri)=>{for(let i=0;i<3;i++){const x=120+i*92,y=82+ri*76;
+    kt.appendChild(mk('rect',{x:x,y:y,width:84,height:64,rx:4,fill:i===1?'rgba(224,130,61,.35)':'rgba(224,130,61,.12)',stroke:'var(--hbm)'}));
+    kt.appendChild(mk('text',{x:x+42,y:y+36,'text-anchor':'middle',fill:'var(--hbm)','font-size':11},nm+' tile '+i));}});
+  HB.hierarchy('#mh',['hbm','l2','smem','reg','host'],{host:'scheduler, block tables, radix-tree prefix cache',hbm:'Q/K/V/O and the paged KV cache pool',l2:'K/V tiles shared by blocks of neighbouring query rows',smem:'q[64], red[128], p[128] = 1.25 KiB per block',reg:'running m, l and output column o'});
+  // stepper: scores [1,3,2,0], v=[10,20,30,40]
+  const S=[1,3,2,0],V=[10,20,30,40];
+  let m=-Infinity,l=0,o=0;
+  const f=x=>x===-Infinity?'−∞':(+x.toFixed(4)).toString();
+  const steps=[{title:'Init',text:'m = −∞, l = 0, o = 0. The full row is never available at once: keys arrive tile by tile.',k:-1,m:m,l:l,o:o}];
+  S.forEach((s,k)=>{
+    const mn=Math.max(m,s),a=m===-Infinity?0:Math.exp(m-mn),p=Math.exp(s-mn);
+    l=l*a+p;o=o*a+p*V[k];m=mn;
+    steps.push({title:'Key '+k+' (s = '+s+')',text:'m′ = '+f(mn)+', α = e^(m−m′) = '+f(a)+', p = e^(s−m′) = '+f(p)+'. l = α·l + p = '+f(l)+', o = α·o + p·v = '+f(o)+'.'+(a>0&&a<1?' The max grew, so old l and o were scaled down.':''),k:k,m:m,l:l,o:o});
+  });
+  steps.push({title:'Finish',text:'out = o / l = '+f(o)+' / '+f(l)+' = '+(o/l).toFixed(2)+', identical to the 3-pass softmax(s)·v (22.14).',k:4,m:m,l:l,o:o,fin:true});
+  const cells=(arr,cls,lab)=>arr.map((v,i)=>`<div class="${cls(i)}">${v}<small>${lab(i)}</small></div>`).join('');
+  HB.stepper('#st',steps,(i,s)=>{
+    document.getElementById('sB').innerHTML=cells(S,k=>k===s.k?'on':k<s.k?'done':'',k=>'s'+k);
+    document.getElementById('vB').innerHTML=cells(V,k=>k===s.k?'on':k<s.k?'done':'',k=>'v'+k);
+    document.getElementById('regs').innerHTML=[['reg','m (running max)',f(s.m)],['reg','l (running Σ)',f(s.l)],[s.fin?'ok':'reg',s.fin?'out = o / l':'o (unnormalised)',s.fin?(s.o/s.l).toFixed(2):f(s.o)]]
+      .map(x=>`<div class="stat ${x[0]}"><div class="k">${x[1]}</div><div class="v">${x[2]}</div></div>`).join('');
+  });
+  // paged table
+  const bs=4,len=10,pg=document.getElementById('pg');let ph='';
+  for(let b=0;b<Math.ceil(len/bs);b++){const used=Math.min(bs,len-b*bs);ph+=`<div class="a">logical ${b}<br>→ phys ${b}<br>${used}/${bs} used</div>`;}
+  ph+='<div class="b">child fork<br>0,1,(2→3)<br>CoW</div><div class="s">waste<br>'+(Math.ceil(len/bs)*bs-len)+' slots<br>&lt; bs</div>';
+  pg.innerHTML=ph;
+  // perf
+  const $=id=>document.getElementById(id);
+  const fB=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GiB':b>=1048576?(b/1048576).toFixed(1)+' MiB':(b/1024).toFixed(1)+' KiB';
+  function calc(){
+    const L=+$('ly').value,H=+$('kh').value,D=+$('hd').value,B=+$('by').value,N=Math.pow(2,+$('sq').value),a=Math.min(.99,(+$('al').value)/100),g=+$('gm').value;
+    $('lyO').textContent=L;$('khO').textContent=H;$('hdO').textContent=D;$('byO').textContent=B;$('sqO').textContent=N;$('alO').textContent=a.toFixed(2);$('gmO').textContent=g;
+    const tok=2*L*H*D*B,seq=tok*N,page=tok*16,S2=N*N*4,flashSm=1280;
+    const tpp=a===0?1:(1-Math.pow(a,g+1))/(1-a);
+    const tiles=[['hbm','KV per token',fB(tok)],['hbm','KV per sequence',fB(seq)],['l2','16-token page',fB(page)],
+      ['bad','N×N scores / head (fp32)',fB(S2)],['smem','Flash smem / block',fB(flashSm)],['ok','Tokens per target pass',tpp.toFixed(2)]];
+    $('stats').innerHTML=tiles.map(x=>`<div class="stat ${x[0]}"><div class="k">${x[1]}</div><div class="v" style="font-size:19px">${x[2]}</div></div>`).join('');
+  }
+  ['ly','kh','hd','by','sq','al','gm'].forEach(id=>$(id).addEventListener('input',calc));calc();
+  HB.realRun('#run','curriculum/40-inference-algorithms',2);
+})();
+</script>
+</body>
+</html>

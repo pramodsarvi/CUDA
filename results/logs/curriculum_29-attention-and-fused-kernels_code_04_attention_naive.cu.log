@@ -1,0 +1,2 @@
+naive attention N=1024 D=64: max abs err = 4.470e-08
+S matrix size: 4.2 MB (grows as N^2); Q+K+V+O only 1.0 MB

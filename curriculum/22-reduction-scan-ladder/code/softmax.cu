@@ -1,5 +1,5 @@
 // softmax.cu -- row-wise softmax ladder: 3-pass block, online block, warp-per-row
-// UNTESTED HERE (no GPU/compiler available when written).
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/).
 //
 // Build:  nvcc -O3 -std=c++17 -arch=native softmax.cu -o softmax
 // Run:    ./softmax            (R=8192 rows, C=1024 columns by default)

@@ -1,0 +1,18 @@
+USDT:2026-12-08 02:23:29 208165:208165 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-08 02:23:29 208165:208165 SyncActivityProfilerHandler.cpp:46] profiler_stop
+cuDNN available: True version: 92600
+max abs diff vs im2col-GEMM: 3.0517578125e-05
+benchmark=False: 0.145 ms/iter (this machine, this run)
+benchmark=True : 0.130 ms/iter (this machine, this run)
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+_5x_cudnn_ampere_scudnn_winograd_128x128_ldg1_ldg4_r...         0.00%       0.000us         0.00%       0.000us       0.000us      50.052us        95.02%      50.052us      50.052us             1  
+void cudnn::winograd::generateWinogradTilesKernel<0,...         0.00%       0.000us         0.00%       0.000us       0.000us       2.624us         4.98%       2.624us       2.624us             1  
+                                    cudaPeekAtLastError         0.12%      17.965us        87.66%      13.564ms       6.782ms       0.000us         0.00%       0.000us       0.000us             2  
+                                Activity Buffer Request        87.54%      13.546ms        87.54%      13.546ms      13.546ms       0.000us         0.00%       0.000us       0.000us             1  
+                                       cudaLaunchKernel         3.74%     579.247us         3.74%     579.247us     289.623us       0.000us         0.00%       0.000us       0.000us             2  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 15.474ms
+Self CUDA time total: 52.676us
+

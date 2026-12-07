@@ -1,0 +1,6 @@
+  4/4  w=25  Correctness & tests (reference check, edge cases)
+  2/4  w=25  Performance vs a stated baseline (roofline / % of cuBLAS)
+  3/4  w=20  Profiling evidence (Nsight Compute / Systems screenshots or notes)
+  3/4  w=15  Engineering quality (build, structure, comments, error checks)
+  2/4  w=15  Write-up (hypothesis -> change -> measurement -> conclusion)
+Weighted score: 71.2%  ->  Solid intermediate

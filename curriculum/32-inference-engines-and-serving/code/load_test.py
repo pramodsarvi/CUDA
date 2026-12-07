@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# RUN_SKIP: needs a live OpenAI-compatible server (--url, --model)
 """Open-loop load generator for an OpenAI-compatible streaming endpoint (stdlib only).
 Run:  python3 load_test.py --url http://localhost:8000/v1/completions --model MODEL \
         --rate 4 --duration 30 --prompt-tokens 512 --max-tokens 128

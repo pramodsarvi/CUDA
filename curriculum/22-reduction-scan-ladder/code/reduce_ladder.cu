@@ -1,5 +1,5 @@
 // reduce_ladder.cu -- the reduction optimisation ladder, v0 .. v7
-// UNTESTED HERE (written without access to a GPU/compiler). Read errors
+// verified on GPU (RTX 4070, CUDA 13.0) HERE (written without access to a GPU/compiler). Read errors
 // carefully; fix typos if nvcc complains. Reasoning for expected behaviour
 // is in README.md.
 //

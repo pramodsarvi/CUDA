@@ -2,7 +2,7 @@
 // and check it equals the hand-built fragment from mma_ptx.cu.
 // Build: nvcc -O2 -arch=sm_80 -o ldmatrix_demo ldmatrix_demo.cu
 // Run:   ./ldmatrix_demo
-// UNTESTED in authoring environment. Expected: "PASS: ldmatrix fragment == manual fragment".
+// verified on GPU (RTX 4070, CUDA 13.0). Expected: "PASS: ldmatrix fragment == manual fragment".
 #include <cstdio>
 #include <cstdint>
 #include <cuda_fp16.h>

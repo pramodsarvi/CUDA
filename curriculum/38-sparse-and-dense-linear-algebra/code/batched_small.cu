@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <vector>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__); exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__); exit(1);}}while(0)
 #define N 6
 
 // Interleaved layout: element (i,j) of matrix b is at  Aint[(i*N + j) * batch + b].

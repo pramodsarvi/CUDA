@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 30 · LLM Inference Fundamentals — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+svg{max-width:100%;height:auto;display:block}
+.files{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.files div{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:8px;padding:8px 10px;font-size:12.5px;color:#c3cdd9}
+.files b{display:block;font:600 12px var(--mono);color:var(--ink)}
+@media(max-width:760px){.files{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../29-attention-and-fused-kernels/index.html">◀ 29 Attention</a>
+  <a class="nav" href="../31-quantization/index.html">31 Quantization ▶</a>
+</div></header>
+
+<section class="hero">
+  <div class="kicker">Module 30 · LLM inference</div>
+  <h1>Prefill is compute, decode is bytes</h1>
+  <p class="lede">Every generated token re-reads every weight and the whole KV cache from HBM, so batch-1 decode speed is roughly memory bandwidth divided by model bytes — and batching is how you buy it back.</p>
+  <div class="chips"><span class="chip hbm">HBM: weights + KV cache</span><span class="chip l2">L2</span><span class="chip smem">shared: attention tiles</span><span class="chip reg">registers: GEMV accumulators</span><span class="chip host">host: tokenizer, scheduler</span></div>
+</section>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+  <svg viewBox="0 0 760 260" role="img" aria-labelledby="t1"><title id="t1">Timeline of one request: a single wide prefill step followed by many thin decode steps, each reading all weights</title>
+    <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b97a8"/></marker></defs>
+    <text x="10" y="18" fill="#8b97a8" font-size="12">time →   (Llama-3-8B, fp16, 3.35 TB/s HBM, batch 1)</text>
+    <rect x="10" y="30" width="150" height="110" rx="8" fill="rgba(91,157,255,.22)" stroke="#5b9dff"/>
+    <text x="85" y="62" text-anchor="middle" fill="#5b9dff" font-size="13" font-weight="700">PREFILL</text>
+    <text x="85" y="82" text-anchor="middle" fill="#e6edf3" font-size="11">2 × N × prompt FLOPs</text>
+    <text x="85" y="98" text-anchor="middle" fill="#e6edf3" font-size="11">big GEMMs</text>
+    <text x="85" y="114" text-anchor="middle" fill="#8b97a8" font-size="11">compute-bound</text>
+    <text x="85" y="130" text-anchor="middle" fill="#8b97a8" font-size="11">sets TTFT</text>
+    <g id="dec"></g>
+    <text x="170" y="155" fill="#e0823d" font-size="11.5">DECODE: 1 token / step; each step reads 16.1 GB weights + KV → ≥ 4.8 ms → ≤ ~208 tok/s; sets ITL</text>
+    <rect x="10" y="175" width="740" height="70" rx="8" fill="rgba(224,130,61,.08)" stroke="#2a3342"/>
+    <text x="20" y="195" fill="#e0823d" font-size="12" font-weight="700">KV cache in HBM grows by 128 KiB per token (2 × 32 layers × 8 KV heads × 128 × 2 B)</text>
+    <rect id="kvbar" x="20" y="208" width="10" height="24" fill="#e0823d" fill-opacity=".55"/>
+    <text id="kvt" x="30" y="225" fill="#e6edf3" font-size="11"></text>
+  </svg>
+  <div class="files">
+    <div style="--c:var(--accent)"><b>kv_cache_calculator.py</b>KV bytes/token for MHA / GQA models; fit check.</div>
+    <div style="--c:var(--hbm)"><b>decode_gemv_bandwidth.cu</b><code>gemv_fp16</code>: one warp per row, __half2 loads; GB/s vs a D2D copy.</div>
+    <div style="--c:var(--reg)"><b>roofline_decode.py</b>AI ≈ batch; ridge ≈ 300 FLOP/B; where decode turns compute-bound.</div>
+    <div style="--c:var(--smem)"><b>continuous_batching_sim.py</b>Static vs continuous batching: idle slots, head-of-line blocking.</div>
+    <div style="--c:var(--l2)"><b>paged_kv_allocator.py</b>PagedAttention-style block table + free list.</div>
+    <div style="--c:var(--host)"><b>capacity_planner.py</b>Weights + KV × concurrency → GPUs for a target load and SLO.</div>
+  </div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+  <p>One decode step for a batch of B sequences: weights are read once and shared by the batch; KV is per-sequence.</p>
+  <svg viewBox="0 0 620 300" role="img" aria-labelledby="t2"><title id="t2">Decode step data movement from host to HBM weights and KV cache to shared memory and registers</title>
+    <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b97a8"/></marker></defs>
+    <rect x="10" y="10" width="120" height="70" rx="8" fill="rgba(176,131,240,.14)" stroke="#b083f0"/>
+    <text x="22" y="32" fill="#b083f0" font-size="12.5" font-weight="700">Host</text><text x="22" y="52" fill="#e6edf3" font-size="11">token ids in,</text><text x="22" y="68" fill="#e6edf3" font-size="11">B × 4 B / step</text>
+    <path d="M130,45 H170" stroke="#b083f0" marker-end="url(#b)"/><text x="134" y="38" fill="#b083f0" font-size="10">PCIe</text>
+    <rect x="170" y="10" width="200" height="280" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+    <text x="182" y="32" fill="#e0823d" font-size="13" font-weight="700">HBM (80 GB)</text>
+    <rect x="182" y="44" width="176" height="110" rx="6" fill="rgba(224,130,61,.25)" stroke="#e0823d"/>
+    <text x="192" y="66" fill="#e6edf3" font-size="12">Weights 16.1 GB</text><text x="192" y="84" fill="#8b97a8" font-size="11">read ONCE per step,</text><text x="192" y="100" fill="#8b97a8" font-size="11">shared by all B</text><text x="192" y="138" fill="#8b97a8" font-size="11">W [M×K] fp16 per layer</text>
+    <rect x="182" y="164" width="176" height="110" rx="6" fill="rgba(224,130,61,.12)" stroke="#e0823d" stroke-dasharray="4 3"/>
+    <text x="192" y="186" fill="#e6edf3" font-size="12">KV cache</text><text x="192" y="204" fill="#8b97a8" font-size="11">128 KiB/token/seq</text><text x="192" y="220" fill="#8b97a8" font-size="11">paged blocks of 16 tok</text><text x="192" y="236" fill="#8b97a8" font-size="11">B × S × 128 KiB read</text><text x="192" y="252" fill="#8b97a8" font-size="11">+128 KiB written/seq</text>
+    <rect x="410" y="164" width="200" height="80" rx="8" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/>
+    <text x="420" y="186" fill="#2fb67c" font-size="12.5" font-weight="700">Shared memory</text><text x="420" y="206" fill="#e6edf3" font-size="11">K/V tiles in attention</text><text x="420" y="222" fill="#8b97a8" font-size="11">(module 29 kernels)</text>
+    <rect x="410" y="44" width="200" height="100" rx="8" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+    <text x="420" y="66" fill="#5b9dff" font-size="12.5" font-weight="700">Registers</text><text x="420" y="86" fill="#e6edf3" font-size="11">gemv_fp16: fp32 acc/lane</text><text x="420" y="102" fill="#e6edf3" font-size="11">__half2 = 4 B per load</text><text x="420" y="118" fill="#8b97a8" font-size="11">__shfl_down_sync reduce</text><text x="420" y="134" fill="#8b97a8" font-size="11">no smem needed</text>
+    <path d="M358,95 H410" stroke="#e0823d" marker-end="url(#b)"/><text x="362" y="88" fill="#e0823d" font-size="10">2·M·K B</text>
+    <path d="M358,210 H410" stroke="#e0823d" marker-end="url(#b)"/>
+  </svg>
+  <p class="note">gemv_fp16 does 2·M·K FLOPs on 2·M·K bytes: <b>1 FLOP/B</b>. An H100-class part needs ~300 FLOP/B to be compute-bound, so the tensor cores idle and time ≈ bytes / bandwidth.</p>
+</div><div class="side"><div id="mh"></div></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through: paged KV + continuous batching</h2><div class="body">
+  <p>Three requests, a pool of 12 KV blocks (4 tokens per block for display; vLLM uses 16). Batch membership changes every step; blocks are allocated on demand and freed on finish.</p>
+  <svg viewBox="0 0 700 200" role="img" aria-labelledby="t3"><title id="t3">KV block pool with blocks colored by owning request</title><g id="pool"></g></svg>
+  <div id="st"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="c">// decode_gemv_bandwidth.cu — y = W x, batch 1</span>
+<span class="c">// One warp per output row. Each lane strides with __half2 (4-byte) loads.</span>
+<span class="k">__global__ void</span> <span class="f">gemv_fp16</span>(<span class="k">const</span> __half2* __restrict__ W, <span class="k">const</span> __half2* __restrict__ x,
+                          <span class="k">float</span>* __restrict__ y, <span class="k">int</span> M, <span class="k">int</span> K2 <span class="c">/* K/2 */</span>) {
+<span class="hl">  <span class="k">int</span> warp = (blockIdx.x * blockDim.x + threadIdx.x) &gt;&gt; <span class="s">5</span>;</span>
+  <span class="k">int</span> lane = threadIdx.x &amp; <span class="s">31</span>;
+  <span class="k">if</span> (warp &gt;= M) <span class="k">return</span>;
+  <span class="k">const</span> __half2* row = W + (size_t)warp * K2;
+  <span class="k">float</span> acc = <span class="s">0.f</span>;
+<span class="hl">  <span class="k">for</span> (<span class="k">int</span> i = lane; i &lt; K2; i += <span class="s">32</span>) {   <span class="c">// coalesced: 32 lanes × 4 B</span></span>
+    float2 w = __half22float2(row[i]);
+    float2 v = __half22float2(x[i]);
+    acc += w.x * v.x + w.y * v.y;
+  }
+<span class="hl">  <span class="k">for</span> (<span class="k">int</span> off = <span class="s">16</span>; off &gt; <span class="s">0</span>; off &gt;&gt;= <span class="s">1</span>) acc += __shfl_down_sync(<span class="s">0xffffffffu</span>, acc, off);</span>
+  <span class="k">if</span> (lane == <span class="s">0</span>) y[warp] = acc;
+}
+<span class="c">// Defaults M = K = 4096 → 32 MiB of fp16 weights per call.</span>
+<span class="c">// Prints achieved GB/s for cudaMemcpy D2D (ceiling) and for the GEMV.</span></pre>
+</div><div class="side">
+  <h3>Reading it as an inference engineer</h3>
+  <p><b>One warp per row</b>: each warp streams 8 KiB of a 4096-wide row; FP32 accumulation, shuffle reduction — no shared memory at all.</p>
+  <p><b>Measure against a copy</b>: a device-to-device memcpy is a practical bandwidth ceiling. A good GEMV reaches a large fraction of it.</p>
+  <p><b>Batching</b>: with B vectors the same weight bytes serve B outputs — AI ≈ B FLOP/B. That is the whole economic argument for continuous batching.</p>
+  <p class="warn">Hardware numbers on this page are spec-sheet-class illustrations (H100-class: 3.35 TB/s, ~990 TFLOP/s dense FP16). Watch GB vs GiB and "with sparsity" FLOP figures.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition: decode roofline calculator</h2><div class="body">
+  <div class="controls">
+    <label>model <select id="mdl" aria-label="model"><option value="0">Llama-2-7B (MHA)</option><option value="1" selected>Llama-3-8B (GQA 8)</option><option value="2">Llama-3-70B (GQA 8)</option></select></label>
+    <label>bytes/param <select id="bpp" aria-label="bytes per parameter"><option value="2" selected>FP16 2</option><option value="1">FP8/INT8 1</option><option value="0.5">4-bit 0.5</option></select></label>
+    <label>batch B <input type="range" id="B" min="1" max="256" value="1" aria-label="batch"><output id="Bo"></output></label>
+    <label>context S <input type="range" id="S" min="128" max="32768" step="128" value="2048" aria-label="context length"><output id="So"></output></label>
+    <label>HBM TB/s <input type="range" id="bw" min="5" max="80" value="33" aria-label="bandwidth tenths TB/s"><output id="bwo"></output></label>
+  </div>
+  <div class="grid3">
+    <div class="stat hbm"><div class="v" id="r1"></div><div class="k">weights</div></div>
+    <div class="stat hbm"><div class="v" id="r2"></div><div class="k">KV cache, B × S (fp16)</div></div>
+    <div class="stat" id="fitbox"><div class="v" id="r3"></div><div class="k">fits one 80 GB GPU?</div></div>
+    <div class="stat reg"><div class="v" id="r4"></div><div class="k">decode step time (max of bytes, FLOPs)</div></div>
+    <div class="stat ok"><div class="v" id="r5"></div><div class="k">aggregate tokens/s</div></div>
+    <div class="stat smem"><div class="v" id="r6"></div><div class="k">per-sequence tok/s (1/ITL)</div></div>
+  </div>
+  <p class="tip">Step ≈ max((W + B·S·kv)/BW, B·2N/peak) with peak = 990 TFLOP/s. Slide B up: aggregate throughput climbs almost linearly while per-sequence speed barely moves — until KV bytes dominate or the step goes compute-bound.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager">
+  <a class="prev" href="../29-attention-and-fused-kernels/index.html"><small>◀ Previous</small>29 · Attention and fused kernels</a>
+  <a class="next" href="../31-quantization/index.html"><small>Next ▶</small>31 · Quantization</a>
+</nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  function el(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+  function $(id){return document.getElementById(id);}
+  HB.hierarchy('#mh',['host','hbm','l2','smem','reg'],{hbm:'weights (read every step) + KV cache (grows per token)',smem:'attention K/V tiles; plain GEMV needs none',reg:'fp32 accumulators, warp-shuffle reductions',host:'tokenizer, scheduler, sampling loop'});
+
+  // decode strip
+  var d=$('dec');
+  for(var i=0;i<20;i++){el('rect',{x:170+i*29,y:60,width:24,height:60,rx:4,fill:'rgba(224,130,61,.3)',stroke:'#e0823d'},d);}
+  var t=el('text',{x:170,y:52,'font-size':11,fill:'#8b97a8'},d);t.textContent='tok1 tok2 tok3 …   each bar = one full weight sweep';
+  var bar=$('kvbar'),kvt=$('kvt'),k=0;
+  function anim(){k=(k+1)%120;var tok=512+k*32;bar.setAttribute('width',Math.min(700,20+k*5.6));kvt.textContent=tok+' tokens → '+(tok*128/1024).toFixed(0)+' MiB';}
+  anim();var timer=setInterval(anim,120);
+  if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches){clearInterval(timer);}
+
+  // paged KV stepper
+  var P=$('pool'),cells=[],cols={A:'#5b9dff',B:'#2fb67c',C:'#b083f0'};
+  for(var b=0;b<12;b++){var x=10+(b%6)*112,y=20+Math.floor(b/6)*70;
+    cells.push({r:el('rect',{x:x,y:y,width:100,height:56,rx:7,fill:'#1c2330',stroke:'#2a3342'},P),t:el('text',{x:x+50,y:y+33,'text-anchor':'middle','font-size':12,fill:'#8b97a8'},P)});}
+  var info=el('text',{x:10,y:180,'font-size':12,fill:'#c3cdd9'},P);
+  // states: owner per block + fill
+  var S=[
+    {o:{},msg:'free list = 12 blocks',title:'Empty pool',text:'No request reserves max_len up front — that reservation is exactly the waste PagedAttention removes.'},
+    {o:{0:['A',4],1:['A',4],2:['A',2]},msg:'A prefill: 10-token prompt → 3 blocks',title:'Prefill A',text:'Request A arrives with a 10-token prompt. Prefill writes 10 K/V rows: blocks 0,1 full, block 2 half-full. Block table A = [0,1,2].'},
+    {o:{0:['A',4],1:['A',4],2:['A',3],3:['B',4],4:['B',2]},msg:'step: A decodes 1, B prefills 6',title:'B joins mid-flight',text:'Continuous batching: B is admitted the very next iteration instead of waiting for a static batch to finish. A appends one token into its partly-filled block.'},
+    {o:{0:['A',4],1:['A',4],2:['A',4],3:['B',4],4:['B',3],5:['C',4],6:['C',4],7:['C',1]},msg:'A,B decode; C prefills 9',title:'C joins',text:'Three sequences in one batch: one weight sweep now produces tokens for A and B, plus C\'s prefill chunk.'},
+    {o:{0:['A',4],1:['A',4],2:['A',4],8:['A',1],3:['B',4],4:['B',4],5:['C',4],6:['C',4],7:['C',2]},msg:'A grows into block 8 (non-contiguous!)',title:'Non-contiguous growth',text:'A needs a 4th block; the allocator pops block 8 from the free list. The block table makes it look contiguous to the attention kernel.'},
+    {o:{0:['C',4],1:['C',3],3:['B',4],4:['B',4],5:['C',4],6:['C',4],7:['C',4]},msg:'A finished → blocks 0,1,2,8 freed and reused',title:'Finish and reuse',text:'A emits EOS; its 4 blocks return to the free list and C immediately takes two. Waste is at most one partly-filled block per request.'}
+  ];
+  HB.stepper('#st',S,function(i){var s=S[i];
+    cells.forEach(function(c,j){var o=s.o[j];
+      c.r.setAttribute('fill',o?cols[o[0]]:'#1c2330');c.r.setAttribute('fill-opacity',o?(0.15+0.15*o[1]):1);
+      c.t.textContent=o?('blk '+j+' · '+o[0]+' '+o[1]+'/4'):('blk '+j+' free');c.t.setAttribute('fill',o?'#e6edf3':'#8b97a8');});
+    info.textContent=s.msg;});
+
+  // calculator
+  var M=[{n:6.7e9,kv:524288},{n:8.0e9,kv:131072},{n:70.6e9,kv:327680}];
+  function fb(b){return b>=1e9?(b/1e9).toFixed(1)+' GB':(b/1e6).toFixed(0)+' MB';}
+  function calc(){
+    var m=M[+$('mdl').value],bpp=+$('bpp').value,B=+$('B').value,S=+$('S').value,bw=+$('bw').value/10*1e12,peak=990e12;
+    $('Bo').textContent=B;$('So').textContent=S;$('bwo').textContent=(bw/1e12).toFixed(1);
+    var W=m.n*bpp,KV=B*S*m.kv,tm=(W+KV)/bw,tc=B*2*m.n/peak,t=Math.max(tm,tc);
+    $('r1').textContent=fb(W);$('r2').textContent=fb(KV);
+    var fit=W+KV<=80e9*0.9;$('r3').textContent=fit?'yes':'no';$('fitbox').className='stat '+(fit?'ok':'bad');
+    $('r4').textContent=(t*1e3).toFixed(2)+' ms '+(tc>tm?'(compute)':'(memory)');
+    $('r5').textContent=Math.round(B/t).toLocaleString();$('r6').textContent=(1/t).toFixed(0);
+  }
+  ['mdl','bpp','B','S','bw'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
+  HB.realRun('#run','curriculum/30-llm-inference-fundamentals',2);
+})();
+</script>
+</body>
+</html>

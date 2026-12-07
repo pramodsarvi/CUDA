@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 34 · Capstones and Career Path — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+svg{max-width:100%;height:auto;display:block}
+.caps{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
+.caps div{background:var(--panel2);border:1px solid var(--line);border-top:3px solid var(--c);border-radius:10px;padding:10px 12px;font-size:12.5px;color:#c3cdd9}
+.caps b{display:block;font:600 13px var(--mono);color:var(--ink);margin-bottom:4px}
+.caps code{font-size:11px}
+@media(max-width:900px){.caps{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.caps{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../33-multi-gpu-and-distributed-inference/index.html">◀ 33 Multi-GPU</a>
+  <a class="nav" href="../35-parallel-algorithm-design/index.html">35 Parallel algorithms ▶</a>
+</div></header>
+
+<section class="hero">
+  <div class="kicker">Module 34 · Capstones and career path</div>
+  <h1>Measure, then explain</h1>
+  <p class="lede">Four capstones — a mini inference engine, your own GEMM against cuBLAS, a fused decode-attention kernel, and an INT4 decode GEMV — each judged by correctness, a roofline-backed performance claim, and profiler evidence.</p>
+  <div class="chips"><span class="chip hbm">HBM</span><span class="chip l2">L2</span><span class="chip smem">shared: GEMM tiles 4 KiB</span><span class="chip reg">registers: 4×4 acc</span><span class="chip host">host: engine loop</span></div>
+</section>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+  <svg viewBox="0 0 760 210" role="img" aria-labelledby="t1"><title id="t1">The capstone loop: hypothesis, change one thing, measure, profile, explain against the roofline, repeat</title>
+    <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b97a8"/></marker></defs>
+    <g id="loop"></g>
+  </svg>
+  <div class="caps">
+    <div style="--c:var(--host)"><b>A · Mini engine</b><code>capstone_a_mini_engine.py</code><br>BlockPool + Request, prefill / decode_one, paged KV gather, continuous batching in <code>serve(n_blocks=12, max_batch=3)</code>; check vs <code>full_forward</code>.</div>
+    <div style="--c:var(--smem)"><b>B · GEMM vs cuBLAS</b><code>capstone_b_gemm_vs_cublas.cu</code><br><code>sgemm_v1</code>: BM=BN=64, BK=8, 256 threads × 4×4 outputs. Climb the ladder; report % of cuBLAS.</div>
+    <div style="--c:var(--reg)"><b>C · Fused attention</b><code>capstone_c_fused_attention.cu</code><br><code>decode_attn</code>: D=128, 4 warps; online softmax over the KV cache, partials merged across warps.</div>
+    <div style="--c:var(--hbm)"><b>D · INT4 decode GEMV</b><code>capstone_d_int4_decode_gemv.cu</code><br><code>gemv_int4</code>: G=128 groups, fp32 scales → 0.531 B/weight, ≤ ~3.8× vs FP16.</div>
+  </div>
+  <p class="tip">Plus <code>rubric_scorer.py</code>: correctness 25 · performance 25 · profiling 20 · engineering 15 · write-up 15. ≥ 70% = "Solid intermediate" (the module's own heuristic).</p>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+  <p>Capstone B's starting kernel <code>sgemm_v1</code> (fp32), per block of 256 threads and per BK = 8 step:</p>
+  <svg viewBox="0 0 620 290" role="img" aria-labelledby="t2"><title id="t2">sgemm_v1 data flow: A and B tiles from HBM to shared memory As and Bs, fragments to registers, 4 by 4 accumulator, C written once</title>
+    <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b97a8"/></marker></defs>
+    <rect x="10" y="10" width="170" height="270" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+    <text x="22" y="32" fill="#e0823d" font-size="13" font-weight="700">HBM</text>
+    <text x="22" y="60" fill="#e6edf3" font-size="12">A [M×K] fp32</text><text x="22" y="76" fill="#8b97a8" font-size="11">64×8 slice = 2 KiB</text>
+    <text x="22" y="110" fill="#e6edf3" font-size="12">B [K×N] fp32</text><text x="22" y="126" fill="#8b97a8" font-size="11">8×64 slice = 2 KiB</text>
+    <text x="22" y="226" fill="#e6edf3" font-size="12">C [M×N]</text><text x="22" y="242" fill="#8b97a8" font-size="11">64×64 = 16 KiB, once</text>
+    <rect x="215" y="40" width="60" height="150" rx="8" fill="rgba(201,162,39,.14)" stroke="#c9a227"/><text x="245" y="115" text-anchor="middle" fill="#c9a227" font-size="12" transform="rotate(-90 245 115)">L2 reuse</text>
+    <rect x="310" y="20" width="140" height="150" rx="10" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/>
+    <text x="322" y="42" fill="#2fb67c" font-size="13" font-weight="700">Shared</text>
+    <text x="322" y="66" fill="#e6edf3" font-size="11.5">As[8][64] 2 KiB</text><text x="322" y="82" fill="#8b97a8" font-size="10.5">(A stored transposed)</text>
+    <text x="322" y="106" fill="#e6edf3" font-size="11.5">Bs[8][64] 2 KiB</text>
+    <text x="322" y="132" fill="#8b97a8" font-size="10.5">2 loads per thread,</text><text x="322" y="146" fill="#8b97a8" font-size="10.5">__syncthreads ×2</text>
+    <rect x="480" y="20" width="130" height="200" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+    <text x="492" y="42" fill="#5b9dff" font-size="13" font-weight="700">Registers</text>
+    <text x="492" y="66" fill="#e6edf3" font-size="11.5">ra[4], rb[4]</text><text x="492" y="86" fill="#e6edf3" font-size="11.5">acc[4][4] = 16</text>
+    <text x="492" y="116" fill="#8b97a8" font-size="10.5">per kk: 8 smem</text><text x="492" y="130" fill="#8b97a8" font-size="10.5">reads → 16 FMAs</text>
+    <text x="492" y="160" fill="#8b97a8" font-size="10.5">2 FMA per smem</text><text x="492" y="174" fill="#8b97a8" font-size="10.5">load (vs 0.5 naive)</text>
+    <path d="M180,70 H215" stroke="#8b97a8" marker-end="url(#b)"/><path d="M180,120 H215" stroke="#8b97a8" marker-end="url(#b)"/>
+    <path d="M275,95 H310" stroke="#8b97a8" marker-end="url(#b)"/><path d="M450,95 H480" stroke="#8b97a8" marker-end="url(#b)"/>
+    <path d="M545,220 V235 H180" stroke="#76b900" marker-end="url(#b)"/>
+    <text x="210" y="262" fill="#8b97a8" font-size="11">per BK step: 4 KiB in, 2·64·64·8 = 65 536 FLOP → 16 FLOP/B from HBM</text>
+  </svg>
+</div><div class="side"><div id="mh"></div>
+  <p class="note">Capstones C and D live at the other end of the roofline: decode attention and INT4 GEMV read every byte once (≈ 1 FLOP/B), so their score is "% of peak HBM bandwidth", not FLOP/s.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through: the GEMM ladder</h2><div class="body">
+  <p>The rungs Capstone B asks you to climb. Each rung attacks a specific bottleneck at a specific memory level; reuse = FMAs per value loaded.</p>
+  <svg viewBox="0 0 700 200" role="img" aria-labelledby="t3"><title id="t3">Seven rungs of the GEMM optimisation ladder with the current rung highlighted</title><g id="lad"></g></svg>
+  <div id="st"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="c">// capstone_b_gemm_vs_cublas.cu — the starting rung</span>
+<span class="k">constexpr int</span> BM = <span class="s">64</span>, BN = <span class="s">64</span>, BK = <span class="s">8</span>;   <span class="c">// 256 threads, each 4x4 outputs</span>
+<span class="k">__global__ void</span> <span class="f">sgemm_v1</span>(<span class="k">int</span> M, <span class="k">int</span> N, <span class="k">int</span> K, <span class="k">const float</span>* A, <span class="k">const float</span>* B, <span class="k">float</span>* C) {
+<span class="hl">  <span class="k">__shared__ float</span> As[BK][BM];  <span class="c">// A tile stored transposed: reads contiguous</span></span>
+  <span class="k">__shared__ float</span> Bs[BK][BN];
+  <span class="k">int</span> tid = threadIdx.x;
+  <span class="k">int</span> ty = tid / <span class="s">16</span>, tx = tid % <span class="s">16</span>;       <span class="c">// 16x16 threads -> 64x64 / 4x4</span>
+  <span class="k">float</span> acc[<span class="s">4</span>][<span class="s">4</span>] = {};
+  <span class="k">for</span> (<span class="k">int</span> k0 = <span class="s">0</span>; k0 &lt; K; k0 += BK) {
+    <span class="k">for</span> (<span class="k">int</span> i = <span class="s">0</span>; i &lt; <span class="s">2</span>; ++i) {         <span class="c">// 512 elements / 256 threads</span>
+      <span class="k">int</span> idx = tid + i * <span class="s">256</span>;
+      As[idx % BK][idx / BK] = Ab[(size_t)(idx / BK) * K + k0 + idx % BK];
+      Bs[idx / BN][idx % BN] = Bb[(size_t)(k0 + idx / BN) * N + idx % BN];
+    }
+    __syncthreads();
+    <span class="k">for</span> (<span class="k">int</span> kk = <span class="s">0</span>; kk &lt; BK; ++kk) {
+      <span class="k">float</span> ra[<span class="s">4</span>], rb[<span class="s">4</span>];
+<span class="hl">      <span class="k">for</span> (i) { ra[i] = As[kk][ty*<span class="s">4</span>+i]; rb[i] = Bs[kk][tx*<span class="s">4</span>+i]; }</span>
+<span class="hl">      <span class="k">for</span> (i) <span class="k">for</span> (j) acc[i][j] += ra[i] * rb[j];   <span class="c">// 16 FMAs / 8 loads</span></span>
+    }
+    __syncthreads();
+  }
+  <span class="c">/* write acc[4][4] to C */</span>
+}</pre>
+</div><div class="side">
+  <h3>Making the comparison fair</h3>
+  <p><b>cuBLAS is column-major.</b> For row-major C = A·B call <code>sgemm(N, N, n, m, k, B, n, A, k, C, n)</code> — swap A/B and m/n.</p>
+  <p><b>Same math mode.</b> TF32 tensor cores can make cuBLAS "FP32" several times faster; pin the math mode or report it.</p>
+  <p><b>Warm up, many iterations, report the GPU.</b> % of cuBLAS = t<sub>cuBLAS</sub> / t<sub>mine</sub> × 100.</p>
+  <p><b>Tail effect.</b> A partial last wave of blocks leaves SMs idle — try sizes that are and aren't multiples of 64 × SM count.</p>
+  <p class="warn">The kernel assumes M, N multiples of 64 and K of 8; adding bounds checks is part of the correctness score.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+  <h3 style="margin:0 0 8px;font-size:15px">GEMM roofline for your capstone</h3>
+  <div class="controls">
+    <label>M=N=K <input type="range" id="n" min="128" max="8192" step="128" value="4096" aria-label="matrix size"><output id="no"></output></label>
+    <label>your time ms <input type="range" id="tm" min="1" max="500" value="40" aria-label="your kernel time in tenths of ms"><output id="tmo"></output></label>
+    <label>cuBLAS ms <input type="range" id="tc" min="1" max="500" value="12" aria-label="cuBLAS time in tenths of ms"><output id="tco"></output></label>
+  </div>
+  <div class="grid3">
+    <div class="stat reg"><div class="v" id="g1"></div><div class="k">FLOPs = 2MNK</div></div>
+    <div class="stat ok"><div class="v" id="g2"></div><div class="k">your GFLOP/s</div></div>
+    <div class="stat smem"><div class="v" id="g3"></div><div class="k">% of cuBLAS</div></div>
+  </div>
+  <h3 style="margin:16px 0 8px;font-size:15px">Rubric scorer (same weights as <code>rubric_scorer.py</code>)</h3>
+  <div class="controls" id="rub"></div>
+  <div class="grid3">
+    <div class="stat ok"><div class="v" id="r1"></div><div class="k">weighted score</div></div>
+    <div class="stat"><div class="v" id="r2" style="font-size:17px"></div><div class="k">level</div></div>
+    <div class="stat hbm"><div class="v" id="r3"></div><div class="k">INT4 g128 bytes/weight (fp32 scales)</div></div>
+  </div>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager">
+  <a class="prev" href="../33-multi-gpu-and-distributed-inference/index.html"><small>◀ Previous</small>33 · Multi-GPU and distributed inference</a>
+  <a class="next" href="../35-parallel-algorithm-design/index.html"><small>Next ▶</small>35 · Parallel algorithm design</a>
+</nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  function el(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+  function txt(p,x,y,s,a){var t=el('text',Object.assign({x:x,y:y,'font-size':12,fill:'#e6edf3'},a||{}),p);t.textContent=s;return t;}
+  function $(id){return document.getElementById(id);}
+  HB.hierarchy('#mh',['host','hbm','l2','smem','reg'],{smem:'As[8][64] + Bs[8][64] = 4 KiB per block',reg:'acc[4][4] + ra[4] + rb[4] per thread',host:'Capstone A: Python engine loop, block tables'});
+
+  // loop diagram
+  var L=$('loop'),nodes=[['Hypothesis','“memory-bound at 40%”','#5b9dff'],['Change one thing','float4 loads','#2fb67c'],['Measure','warm-up, N reps','#c9a227'],['Profile','Nsight Systems → Compute','#e0823d'],['Explain','vs roofline & baseline','#b083f0']];
+  nodes.forEach(function(n,i){var x=10+i*152;el('rect',{x:x,y:40,width:132,height:80,rx:10,fill:'#1c2330',stroke:n[2]},L);
+    txt(L,x+66,72,n[0],{'text-anchor':'middle','font-weight':700,fill:n[2]});txt(L,x+66,96,n[1],{'text-anchor':'middle','font-size':10.5,fill:'#c3cdd9'});
+    if(i<4)el('path',{d:'M'+(x+132)+',80 H'+(x+152),stroke:'#8b97a8','marker-end':'url(#a)'},L);});
+  el('path',{d:'M694,120 V160 H76 V120',fill:'none',stroke:'#8b97a8','stroke-dasharray':'4 3','marker-end':'url(#a)'},L);
+  txt(L,380,180,'repeat — every claim in the write-up needs a number and a profiler screenshot',{'text-anchor':'middle','font-size':11,fill:'#8b97a8'});
+  txt(L,10,22,'Schedule: profile/roofline → GEMM ladder → cuBLAS/CUTLASS/tensor cores → attention → quantization → engine → portfolio',{'font-size':11,fill:'#8b97a8'});
+
+  // ladder stepper
+  var rungs=[['naive','HBM','0.5 FMA/load','one thread, one C element; every A,B value re-read from global'],
+    ['smem tiling','smem','~BM/2','tiles staged in shared memory; each global value reused across the tile'],
+    ['register blocking','reg','2 FMA/smem load','sgemm_v1: each thread computes 4×4; ra/rb reused 4× from registers'],
+    ['float4 loads','HBM','same reuse, fewer instr','128-bit vectorised global/shared loads cut instruction count'],
+    ['double buffer / cp.async','smem','hide latency','load tile k+1 while computing tile k; async copies bypass registers'],
+    ['warp tiles','reg','~BM·BN/(BM+BN)','bigger 128×128 block tiles split into warp tiles; better smem reuse, fewer bank conflicts'],
+    ['tensor cores','reg','MMA','WMMA/mma.sync or cuBLASLt/CUTLASS; TF32/FP16 — compare honestly']];
+  var colr={HBM:'#e0823d',smem:'#2fb67c',reg:'#5b9dff'},LD=$('lad'),R=[];
+  rungs.forEach(function(r,i){var x=10+i*98;var h=30+i*20;
+    R.push(el('rect',{x:x,y:170-h,width:90,height:h,rx:6,fill:colr[r[1]],'fill-opacity':.15,stroke:colr[r[1]]},LD));
+    txt(LD,x+45,190,r[0].split(' ')[0],{'text-anchor':'middle','font-size':10.5,fill:'#c3cdd9'});});
+  var steps=rungs.map(function(r,i){return {title:(i+1)+'. '+r[0],text:r[3]+'. Level attacked: <b>'+r[1]+'</b>; reuse: '+r[2]+'.'};});
+  HB.stepper('#st',steps,function(i){R.forEach(function(r,j){r.setAttribute('fill-opacity',j===i?.6:(j<i?.3:.1));r.setAttribute('stroke-width',j===i?3:1);});});
+
+  function calc(){
+    var n=+$('n').value,tm=+$('tm').value/10,tc=+$('tc').value/10;
+    $('no').textContent=n;$('tmo').textContent=tm.toFixed(1);$('tco').textContent=tc.toFixed(1);
+    var f=2*n*n*n;$('g1').textContent=(f/1e9).toFixed(1)+' GF';$('g2').textContent=Math.round(f/(tm*1e-3)/1e9).toLocaleString();
+    $('g3').textContent=(tc/tm*100).toFixed(0)+'%';
+  }
+  ['n','tm','tc'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
+
+  var CR=[['Correctness',25],['Performance',25],['Profiling',20],['Engineering',15],['Write-up',15]],dflt=[4,2,3,3,2];
+  var rub=$('rub');CR.forEach(function(c,i){var lab=document.createElement('label');
+    lab.innerHTML=c[0]+' ('+c[1]+') <input type="range" min="0" max="4" value="'+dflt[i]+'" id="rc'+i+'" aria-label="'+c[0]+' score 0 to 4"><output id="rco'+i+'"></output>';rub.appendChild(lab);});
+  function score(){var tot=0,sw=0;CR.forEach(function(c,i){var v=+$('rc'+i).value;$('rco'+i).textContent=v+'/4';tot+=v/4*c[1];sw+=c[1];});
+    var p=tot/sw*100;$('r1').textContent=p.toFixed(0)+'%';
+    $('r2').textContent=p>=85?'Strong intermediate':p>=70?'Solid intermediate':p>=50?'Advanced beginner':'Keep iterating';
+    $('r3').textContent=(0.5+4/128).toFixed(3)+' B';}
+  CR.forEach(function(c,i){$('rc'+i).addEventListener('input',score);});score();
+  HB.realRun('#run','curriculum/34-capstones-and-career-path',2);
+})();
+</script>
+</body>
+</html>

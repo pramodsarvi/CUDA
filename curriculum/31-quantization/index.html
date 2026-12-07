@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 31 · Quantization — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+svg{max-width:100%;height:auto;display:block}
+.files{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.files div{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:8px;padding:8px 10px;font-size:12.5px;color:#c3cdd9}
+.files b{display:block;font:600 12px var(--mono);color:var(--ink)}
+@media(max-width:760px){.files{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../30-llm-inference-fundamentals/index.html">◀ 30 LLM inference</a>
+  <a class="nav" href="../32-inference-engines-and-serving/index.html">32 Serving ▶</a>
+</div></header>
+
+<section class="hero">
+  <div class="kicker">Module 31 · Quantization</div>
+  <h1>Fewer bits per weight, fewer bytes per token</h1>
+  <p class="lede">Decode is memory-bound, so storing weights in 4 bits and dequantizing them in registers right before the multiply cuts HBM traffic — and step time — by up to ~4× versus FP16.</p>
+  <div class="chips"><span class="chip hbm">HBM: packed int4 / int8 / fp8 + scales</span><span class="chip l2">L2: scales</span><span class="chip smem">shared: int8 tiles (dp4a GEMM)</span><span class="chip reg">registers: dequant + FMA</span></div>
+</section>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+  <p>Bits per weight, drawn to scale (bar width ∝ bytes that every decode step must pull from HBM):</p>
+  <svg viewBox="0 0 760 250" role="img" aria-labelledby="t1"><title id="t1">Bar chart of bits per weight for FP16, BF16, FP8, INT8, INT4 group 128, NVFP4, MXFP4 and FP4</title><g id="fmt"></g></svg>
+  <div class="files">
+    <div style="--c:var(--accent)"><b>01_int8_basics.py</b>q = clip(round(x/s)); per-tensor vs per-channel; error ≤ s/2.</div>
+    <div style="--c:var(--accent)"><b>02_float_formats.py</b>FP16, BF16, E4M3 (max 448), E5M2 (57344), E2M1 grid.</div>
+    <div style="--c:var(--reg)"><b>03_smoothquant_awq.py</b>Move outliers: s<sub>j</sub> = max|X<sub>j</sub>|<sup>α</sup>/max|W<sub>j</sub>|<sup>1−α</sup>; AWQ salient channels.</div>
+    <div style="--c:var(--reg)"><b>04_gptq_toy.py</b>Column-by-column rounding with Hessian error compensation.</div>
+    <div style="--c:var(--hbm)"><b>05_kv_cache_quant.py</b>K per-channel, V per-token; FP8 KV first.</div>
+    <div style="--c:var(--l2)"><b>06_eval_perplexity_harness.py</b>Layer error → KL / top-1 flips → perplexity.</div>
+    <div style="--c:var(--smem)"><b>07_int8_gemm_dp4a.cu</b><code>int8_gemm</code>: <code>__dp4a</code> 4 MACs/instr, INT32 acc, rescale by sA·sB.</div>
+    <div style="--c:var(--hbm)"><b>08_w4a16_dequant_gemv.cu</b><code>w4_gemv</code>: 2 nibbles/byte, G=64 group scales, warp per row.</div>
+    <div style="--c:var(--hbm)"><b>09_fp8_cast_kernel.cu</b><code>amax_kernel → quant_kernel → dequant_kernel</code> with <code>__nv_fp8_e4m3</code>.</div>
+  </div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+  <p><code>w4_gemv</code> for one output row of K = 1024 weights (defaults N = 512, K = 1024, G = 64):</p>
+  <svg viewBox="0 0 620 280" role="img" aria-labelledby="t2"><title id="t2">Packed int4 weights and fp32 group scales flow from HBM to registers where they are dequantized and multiplied</title>
+    <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b97a8"/></marker></defs>
+    <rect x="10" y="10" width="220" height="260" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+    <text x="22" y="32" fill="#e0823d" font-size="13" font-weight="700">HBM</text>
+    <text x="22" y="58" fill="#e6edf3" font-size="12">Wp row: 512 B</text><text x="22" y="74" fill="#8b97a8" font-size="11">(1024 × 4 bit, 2 per byte)</text>
+    <text x="22" y="104" fill="#e6edf3" font-size="12">scale row: 16 × 4 B = 64 B</text><text x="22" y="120" fill="#8b97a8" font-size="11">fp32, one per group of 64</text>
+    <text x="22" y="150" fill="#e6edf3" font-size="12">x: 1024 × 4 B (L2-hot)</text>
+    <text x="22" y="190" fill="#8b97a8" font-size="11">= 0.5625 B/weight</text><text x="22" y="206" fill="#8b97a8" font-size="11">vs 2 B/weight FP16</text>
+    <text x="22" y="236" fill="#76b900" font-size="12" font-weight="700">→ 3.6× fewer weight bytes</text>
+    <rect x="280" y="40" width="120" height="70" rx="8" fill="rgba(201,162,39,.14)" stroke="#c9a227"/><text x="292" y="64" fill="#c9a227" font-size="12.5" font-weight="700">L2</text><text x="292" y="84" fill="#e6edf3" font-size="11">x and scales,</text><text x="292" y="98" fill="#e6edf3" font-size="11">reused by all rows</text>
+    <rect x="440" y="10" width="170" height="260" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+    <text x="452" y="32" fill="#5b9dff" font-size="13" font-weight="700">Registers (lane)</text>
+    <text x="452" y="58" fill="#e6edf3" font-size="11.5">b = row[kp]  (1 byte)</text>
+    <text x="452" y="80" fill="#e6edf3" font-size="11.5">w0 = ((b&amp;0xF)−8)·s</text>
+    <text x="452" y="100" fill="#e6edf3" font-size="11.5">w1 = ((b&gt;&gt;4)−8)·s</text>
+    <text x="452" y="122" fill="#e6edf3" font-size="11.5">acc += w0·x0 + w1·x1</text>
+    <text x="452" y="160" fill="#8b97a8" font-size="11">then 5 × __shfl_down</text><text x="452" y="176" fill="#8b97a8" font-size="11">lane 0 writes y[n]</text>
+    <text x="452" y="216" fill="#8b97a8" font-size="11">no shared memory:</text><text x="452" y="232" fill="#8b97a8" font-size="11">dequant never leaves</text><text x="452" y="248" fill="#8b97a8" font-size="11">the register file</text>
+    <path d="M230,64 H440" stroke="#e0823d" marker-end="url(#b)"/><text x="300" y="140" fill="#e0823d" font-size="10.5">512 B / row streamed</text>
+    <path d="M230,104 H280" stroke="#8b97a8" marker-end="url(#b)"/><path d="M400,90 H440" stroke="#c9a227" marker-end="url(#b)"/>
+    <path d="M440,250 H230" stroke="#76b900" marker-end="url(#b)"/><text x="260" y="244" fill="#76b900" font-size="11">y[n] fp32, 4 B</text>
+  </svg>
+  <p class="note">For prefill the picture flips: large batches are compute-bound, so the win comes from native INT8/FP8/FP4 tensor-core MMA (<code>07_int8_gemm_dp4a.cu</code> stages int8 tiles in shared memory and accumulates in INT32), not from fewer bytes.</p>
+</div><div class="side"><div id="mh"></div></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through: quantize one group to INT4</h2><div class="body">
+  <p>Symmetric INT4 with the zero-point-8 storage used by <code>w4_gemv</code> (stored nibble u = q + 8, so q ∈ [−8, 7]).</p>
+  <svg viewBox="0 0 700 230" role="img" aria-labelledby="t3"><title id="t3">Eight weights, their quantized codes, packed bytes and reconstruction error</title><g id="qg"></g></svg>
+  <div id="st"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="c">// 08_w4a16_dequant_gemv.cu  —  y[n] = Σ_k x[k]·(q[n,k]−8)·scale[n,k/G]</span>
+<span class="k">constexpr int</span> G = <span class="s">64</span>;  <span class="c">// group size along K</span>
+<span class="k">__global__ void</span> <span class="f">w4_gemv</span>(<span class="k">const</span> uint8_t* Wp, <span class="k">const float</span>* scale, <span class="k">const float</span>* x, <span class="k">float</span>* y,
+                        <span class="k">int</span> N, <span class="k">int</span> K) {
+  <span class="k">int</span> n = blockIdx.x * (blockDim.x / <span class="s">32</span>) + threadIdx.x / <span class="s">32</span>;  <span class="c">// one warp per row</span>
+  <span class="k">int</span> lane = threadIdx.x % <span class="s">32</span>;
+  <span class="k">if</span> (n &gt;= N) <span class="k">return</span>;
+<span class="hl">  <span class="k">const</span> uint8_t* row = Wp + (size_t)n * (K / <span class="s">2</span>);</span>
+  <span class="k">float</span> acc = <span class="s">0.f</span>;
+  <span class="k">for</span> (<span class="k">int</span> kp = lane; kp &lt; K / <span class="s">2</span>; kp += <span class="s">32</span>) {      <span class="c">// kp indexes bytes</span>
+    uint8_t b = row[kp];
+    <span class="k">int</span> k0 = <span class="s">2</span> * kp;
+<span class="hl">    <span class="k">float</span> s = scale[(size_t)n * (K / G) + k0 / G];</span>
+<span class="hl">    <span class="k">float</span> w0 = ((<span class="k">int</span>)(b &amp; <span class="s">0xF</span>) - <span class="s">8</span>) * s;</span>
+<span class="hl">    <span class="k">float</span> w1 = ((<span class="k">int</span>)(b &gt;&gt; <span class="s">4</span>) - <span class="s">8</span>) * s;</span>
+    acc += w0 * x[k0] + w1 * x[k0 + <span class="s">1</span>];
+  }
+  <span class="k">for</span> (<span class="k">int</span> off = <span class="s">16</span>; off &gt; <span class="s">0</span>; off &gt;&gt;= <span class="s">1</span>) acc += __shfl_down_sync(<span class="s">0xffffffff</span>, acc, off);
+  <span class="k">if</span> (lane == <span class="s">0</span>) y[n] = acc;
+}</pre>
+</div><div class="side">
+  <h3>Design notes</h3>
+  <p><b>Low nibble = even k, high nibble = odd k.</b> One byte load yields two weights; both share a group because G is even.</p>
+  <p><b>Group scales vary along K</b>, so they cannot be factored out of the dot product (unlike per-channel INT8, where <code>Y = sx[m]·sw[n]·Σ xq·wq</code> rescales once).</p>
+  <p><b>Teaching kernel.</b> Marlin, AWQ kernels and CUTLASS mixed-input GEMMs add 128-bit vector loads, offline repacking into MMA fragment layout, and pipelined dequant on tensor cores.</p>
+  <p class="warn">The .cu files in this module are marked untested by the author. Always evaluate accuracy (KL, top-1 flips, perplexity) with the production kernel, and keep sensitive layers (embeddings, lm_head) in high precision.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+  <div class="controls">
+    <label>params (B) <input type="range" id="np" min="1" max="405" value="8" aria-label="parameters in billions"><output id="npo"></output></label>
+    <label>format <select id="fm" aria-label="weight format">
+      <option value="2">FP16 / BF16 (2 B)</option><option value="1">INT8 / FP8 (1 B)</option>
+      <option value="0.5625">INT4 G=64, fp32 scale (0.5625)</option><option value="0.515625" selected>INT4 g128, fp16 scale (0.516)</option>
+      <option value="0.5625">NVFP4 (block 16, E4M3 scale ≈ 4.5 bit)</option><option value="0.53125">MXFP4 (block 32, E8M0 ≈ 4.25 bit)</option></select></label>
+    <label>HBM TB/s <input type="range" id="bw" min="5" max="80" value="33" aria-label="bandwidth tenths TB/s"><output id="bwo"></output></label>
+    <label>batch <input type="range" id="B" min="1" max="512" value="1" aria-label="batch"><output id="Bo"></output></label>
+  </div>
+  <div class="grid3">
+    <div class="stat hbm"><div class="v" id="q1"></div><div class="k">weight bytes</div></div>
+    <div class="stat ok"><div class="v" id="q2"></div><div class="k">speedup bound vs FP16 (bandwidth-bound)</div></div>
+    <div class="stat reg"><div class="v" id="q3"></div><div class="k">batch-1 ceiling tok/s = BW / weight bytes</div></div>
+    <div class="stat smem"><div class="v" id="q4"></div><div class="k">arithmetic intensity I = 2B / w (FLOP/B)</div></div>
+    <div class="stat" id="rb"><div class="v" id="q5"></div><div class="k">regime vs ~300 FLOP/B ridge</div></div>
+    <div class="stat"><div class="v" id="q6"></div><div class="k">fits in one 80 GB GPU (weights only)?</div></div>
+  </div>
+  <p class="tip">Rule of thumb from the module: small batch / latency → W4A16. Big batch on FP8 hardware → W8A8 FP8. FP4 hardware → NVFP4 with careful eval. Long context → quantize the KV cache too.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager">
+  <a class="prev" href="../30-llm-inference-fundamentals/index.html"><small>◀ Previous</small>30 · LLM inference fundamentals</a>
+  <a class="next" href="../32-inference-engines-and-serving/index.html"><small>Next ▶</small>32 · Inference engines and serving</a>
+</nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  function el(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+  function txt(p,x,y,s,a){var t=el('text',Object.assign({x:x,y:y,'font-size':12,fill:'#e6edf3'},a||{}),p);t.textContent=s;return t;}
+  function $(id){return document.getElementById(id);}
+  HB.hierarchy('#mh',['hbm','l2','smem','reg'],{hbm:'packed 4-bit weights (0.5 B) + group scales',smem:'int8 A/B tiles in the dp4a GEMM (prefill path)',reg:'nibble unpack, (q−8)·s, FP32 FMA'});
+
+  var F=[['FP16','16 bit · max 65504',16,'#e0823d'],['BF16','16 · 7 mantissa bits',16,'#e0823d'],['FP8 E4M3','8 · max 448',8,'#c9a227'],['FP8 E5M2','8 · max 57344',8,'#c9a227'],['INT8','8 · −127..127',8,'#c9a227'],['INT4 g128','4.125 · fp16 scale/128',4.125,'#2fb67c'],['NVFP4','~4.5 · blk16 E4M3 + fp32',4.5,'#2fb67c'],['MXFP4','4.25 · blk32 E8M0',4.25,'#2fb67c'],['FP4 E2M1','4 · 0 .5 1 1.5 2 3 4 6',4,'#5b9dff']];
+  var g=$('fmt');F.forEach(function(f,i){var y=10+i*26;txt(g,10,y+15,f[0],{'font-weight':700});
+    el('rect',{x:110,y:y,width:f[2]*26,height:18,rx:3,fill:f[3],'fill-opacity':.45,stroke:f[3]},g);
+    txt(g,120+f[2]*26,y+14,f[1],{fill:'#8b97a8','font-size':11});});
+
+  // quantization stepper
+  var W=[0.31,-0.12,0.05,-0.47,0.22,0.09,-0.30,0.40];
+  var amax=Math.max.apply(null,W.map(Math.abs)),s=amax/7;
+  var Q=W.map(function(w){return Math.max(-8,Math.min(7,Math.round(w/s)));}),U=Q.map(function(q){return q+8;});
+  var D=Q.map(function(q){return q*s;});
+  var qg=$('qg'),rows={w:[],q:[],u:[],d:[]};
+  txt(qg,10,30,'w (fp16)',{fill:'#8b97a8'});txt(qg,10,70,'q=round(w/s)',{fill:'#8b97a8'});txt(qg,10,110,'u = q+8 (nibble)',{fill:'#8b97a8'});txt(qg,10,150,'ŵ = q·s',{fill:'#8b97a8'});
+  W.forEach(function(w,i){var x=140+i*68;
+    ['w','q','u','d'].forEach(function(k,j){var r=el('rect',{x:x,y:12+j*40,width:62,height:28,rx:5,fill:'#1c2330',stroke:'#2a3342'},qg);rows[k].push({r:r,t:txt(qg,x+31,31+j*40,'',{'text-anchor':'middle','font-size':11.5})});});});
+  var bytesT=txt(qg,10,190,'',{fill:'#2fb67c'}),errT=txt(qg,10,215,'',{fill:'#c3cdd9'});
+  function hx(n){return ('0'+n.toString(16).toUpperCase()).slice(-2);}
+  var packed=[];for(var i=0;i<8;i+=2)packed.push('0x'+hx(U[i]|(U[i+1]<<4)));
+  var maxe=0;W.forEach(function(w,i){maxe=Math.max(maxe,Math.abs(w-D[i]));});
+  var steps=[
+    {title:'Group of weights',text:'Eight FP16 weights from one row (a real group is G = 64 or 128). 8 × 2 B = 16 B.'},
+    {title:'amax → scale',text:'amax = '+amax.toFixed(2)+'; symmetric INT4 scale s = amax / 7 = '+s.toFixed(4)+'. Stored once per group.'},
+    {title:'Round to integers',text:'q = clip(round(w / s), −8, 7). Every element\'s error is at most s/2 = '+(s/2).toFixed(4)+'.'},
+    {title:'Offset and pack',text:'Store u = q + 8 as an unsigned nibble; low nibble = even k, high nibble = odd k → '+packed.join(' ')+' — 4 bytes instead of 16.'},
+    {title:'Dequantize in registers',text:'Kernel computes ((b & 0xF) − 8)·s and ((b >> 4) − 8)·s. Max abs error here: '+maxe.toFixed(4)+' (≤ s/2).'}];
+  HB.stepper('#st',steps,function(k){
+    W.forEach(function(w,i){
+      rows.w[i].t.textContent=w.toFixed(2);rows.w[i].r.setAttribute('fill',k===0?'rgba(224,130,61,.35)':'rgba(224,130,61,.12)');
+      var amx=Math.abs(w)===amax&&k>=1;rows.w[i].r.setAttribute('stroke',amx?'#f06b5b':'#2a3342');
+      rows.q[i].t.textContent=k>=2?Q[i]:'';rows.q[i].r.setAttribute('fill',k===2?'rgba(91,157,255,.35)':'#1c2330');
+      rows.u[i].t.textContent=k>=3?U[i]+' ('+U[i].toString(2).padStart(4,'0')+')':'';rows.u[i].r.setAttribute('fill',k===3?'rgba(47,182,124,.35)':'#1c2330');
+      rows.d[i].t.textContent=k>=4?D[i].toFixed(3):'';rows.d[i].r.setAttribute('fill',k===4?'rgba(118,185,0,.3)':'#1c2330');});
+    bytesT.textContent=k>=1?('scale s = '+s.toFixed(4)+(k>=3?'   packed bytes: '+packed.join(' '):'')):'';
+    errT.textContent=k>=4?('|w − ŵ| max = '+maxe.toFixed(4)+'   (bound s/2 = '+(s/2).toFixed(4)+')'):'';});
+
+  function calc(){
+    var np=+$('np').value*1e9,w=+$('fm').value,bw=+$('bw').value/10*1e12,B=+$('B').value;
+    $('npo').textContent=$('np').value;$('bwo').textContent=(bw/1e12).toFixed(1);$('Bo').textContent=B;
+    var bytes=np*w;$('q1').textContent=(bytes/1e9).toFixed(1)+' GB';$('q2').textContent=(2/w).toFixed(2)+'×';
+    $('q3').textContent=Math.round(bw/bytes).toLocaleString();var I=2*B/w;$('q4').textContent=I.toFixed(0);
+    var cb=I>=300;$('q5').textContent=cb?'compute':'memory';$('rb').className='stat '+(cb?'reg':'hbm');
+    var fit=bytes<80e9;$('q6').textContent=fit?'yes':'no';$('q6').parentNode.className='stat '+(fit?'ok':'bad');
+  }
+  ['np','fm','bw','B'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
+  HB.realRun('#run','curriculum/31-quantization',2);
+})();
+</script>
+</body>
+</html>

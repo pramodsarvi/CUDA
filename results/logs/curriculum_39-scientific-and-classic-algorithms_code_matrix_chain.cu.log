@@ -1,0 +1,2 @@
+tiny: gpu=4500 cpu=4500 expected=4500
+n=512: gpu=4639826 cpu=4639826 -> PASS

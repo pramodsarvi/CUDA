@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stream Compaction · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.cell{display:inline-flex;align-items:center;justify-content:center;width:34px;height:30px;border:1px solid var(--line);border-radius:5px;font:11px var(--mono);background:var(--panel2);transition:.2s}
+.cell.h{background:var(--hbm-bg);border-color:var(--hbm)} .cell.s{background:var(--smem-bg);border-color:var(--smem)}
+.cell.r{background:var(--reg-bg);border-color:var(--reg)} .cell.a{background:var(--accent-bg);border-color:var(--accent)}
+.cell.x{background:var(--bad-bg);border-color:var(--bad)} .cell.d{opacity:.35}
+.row{display:flex;gap:3px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.row .lab{width:92px;font:11px var(--mono);color:var(--mute)}
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../015-Bitonic-Sort/index.html">← 015 Bitonic Sort</a>
+<a class="nav" href="../017-Game-of-Life/index.html">017 Game of Life →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 016 · Flag, scan, scatter</div>
+<h1>Stream Compaction</h1>
+<p class="lede">Filter 1,000,000 ints down to the 490,000 above 50, in order, using a flag kernel, an exclusive scan and a scatter kernel.</p>
+<div class="chips"><span class="chip hbm">4 global buffers</span><span class="chip smem">inside the scan</span><span class="chip reg">flag / pos</span><span class="chip host">count readback</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>Keep only elements above a threshold, <b>in order</b>, in parallel. Three passes: (1) every thread writes a 0/1 flag, (2) an <b>exclusive scan</b> of the flags (from 009, here via <code>thrust::exclusive_scan</code>) tells each kept element its output slot, (3) every kept element scatters itself to <code>out[pos[i]]</code>. No atomics, no locks, order preserved.</p>
+<div class="viz"><svg viewBox="0 0 860 330" role="img" aria-label="Stream compaction pipeline: flags, exclusive scan of flags, scatter kept elements to their scanned positions"><defs><marker id="a16" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#76b900"/></marker></defs><text x="20" y="50" fill="#e0823d" font-size="12">in[i]</text><rect x="170" y="30" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#e0823d" stroke-opacity="0.35"/><text x="192" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">11</text><rect x="220" y="30" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#e0823d" stroke-opacity="0.35"/><text x="242" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">48</text><rect x="270" y="30" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#e0823d" stroke-opacity="1"/><text x="292" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">85</text><rect x="320" y="30" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#e0823d" stroke-opacity="0.35"/><text x="342" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">22</text><rect x="370" y="30" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#e0823d" stroke-opacity="1"/><text x="392" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">59</text><rect x="420" y="30" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#e0823d" stroke-opacity="1"/><text x="442" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">96</text><rect x="470" y="30" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#e0823d" stroke-opacity="0.35"/><text x="492" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">33</text><rect x="520" y="30" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#e0823d" stroke-opacity="1"/><text x="542" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">70</text><rect x="570" y="30" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#e0823d" stroke-opacity="0.35"/><text x="592" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">7</text><rect x="620" y="30" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#e0823d" stroke-opacity="0.35"/><text x="642" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">44</text><rect x="670" y="30" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#e0823d" stroke-opacity="1"/><text x="692" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">81</text><rect x="720" y="30" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#e0823d" stroke-opacity="0.35"/><text x="742" y="50" fill="#e6edf3" font-size="12" text-anchor="middle">18</text><text x="20" y="110" fill="#c9a227" font-size="12">flags = in>50</text><rect x="170" y="90" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#c9a227" stroke-opacity="0.35"/><text x="192" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><rect x="220" y="90" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#c9a227" stroke-opacity="0.35"/><text x="242" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><rect x="270" y="90" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#c9a227" stroke-opacity="1"/><text x="292" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">1</text><rect x="320" y="90" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#c9a227" stroke-opacity="0.35"/><text x="342" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><rect x="370" y="90" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#c9a227" stroke-opacity="1"/><text x="392" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">1</text><rect x="420" y="90" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#c9a227" stroke-opacity="1"/><text x="442" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">1</text><rect x="470" y="90" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#c9a227" stroke-opacity="0.35"/><text x="492" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><rect x="520" y="90" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#c9a227" stroke-opacity="1"/><text x="542" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">1</text><rect x="570" y="90" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#c9a227" stroke-opacity="0.35"/><text x="592" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><rect x="620" y="90" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#c9a227" stroke-opacity="0.35"/><text x="642" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><rect x="670" y="90" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#c9a227" stroke-opacity="1"/><text x="692" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">1</text><rect x="720" y="90" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#c9a227" stroke-opacity="0.35"/><text x="742" y="110" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><text x="20" y="170" fill="#5b9dff" font-size="12">pos = excl. scan</text><rect x="170" y="150" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#5b9dff" stroke-opacity="0.35"/><text x="192" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><rect x="220" y="150" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#5b9dff" stroke-opacity="0.35"/><text x="242" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><rect x="270" y="150" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#5b9dff" stroke-opacity="1"/><text x="292" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">0</text><rect x="320" y="150" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#5b9dff" stroke-opacity="0.35"/><text x="342" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">1</text><rect x="370" y="150" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#5b9dff" stroke-opacity="1"/><text x="392" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">1</text><rect x="420" y="150" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#5b9dff" stroke-opacity="1"/><text x="442" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">2</text><rect x="470" y="150" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#5b9dff" stroke-opacity="0.35"/><text x="492" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">3</text><rect x="520" y="150" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#5b9dff" stroke-opacity="1"/><text x="542" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">3</text><rect x="570" y="150" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#5b9dff" stroke-opacity="0.35"/><text x="592" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">4</text><rect x="620" y="150" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#5b9dff" stroke-opacity="0.35"/><text x="642" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">4</text><rect x="670" y="150" width="44" height="30" rx="5" fill="rgba(118,185,0,.18)" stroke="#5b9dff" stroke-opacity="1"/><text x="692" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">4</text><rect x="720" y="150" width="44" height="30" rx="5" fill="rgba(42,51,66,.6)" stroke="#5b9dff" stroke-opacity="0.35"/><text x="742" y="170" fill="#e6edf3" font-size="12" text-anchor="middle">5</text><text x="20" y="18" fill="#8b97a8" font-size="11">i = 0 … 11 of n = 1,000,000   ·   in[i] = (37·i + 11) % 100, threshold 50</text><text x="20" y="270" fill="#2fb67c" font-size="12">out[pos[i]]</text><rect x="170" y="250" width="44" height="30" rx="5" fill="rgba(118,185,0,.25)" stroke="#76b900"/><rect x="220" y="250" width="44" height="30" rx="5" fill="rgba(118,185,0,.25)" stroke="#76b900"/><rect x="270" y="250" width="44" height="30" rx="5" fill="rgba(118,185,0,.25)" stroke="#76b900"/><rect x="320" y="250" width="44" height="30" rx="5" fill="rgba(118,185,0,.25)" stroke="#76b900"/><rect x="370" y="250" width="44" height="30" rx="5" fill="rgba(118,185,0,.25)" stroke="#76b900"/><path d="M292 182 L192 248" stroke="#76b900" stroke-width="1.5" marker-end="url(#a16)"/><text x="192" y="270" fill="#e6edf3" font-size="12" text-anchor="middle">85</text><path d="M392 182 L242 248" stroke="#76b900" stroke-width="1.5" marker-end="url(#a16)"/><text x="242" y="270" fill="#e6edf3" font-size="12" text-anchor="middle">59</text><path d="M442 182 L292 248" stroke="#76b900" stroke-width="1.5" marker-end="url(#a16)"/><text x="292" y="270" fill="#e6edf3" font-size="12" text-anchor="middle">96</text><path d="M542 182 L342 248" stroke="#76b900" stroke-width="1.5" marker-end="url(#a16)"/><text x="342" y="270" fill="#e6edf3" font-size="12" text-anchor="middle">70</text><path d="M692 182 L392 248" stroke="#76b900" stroke-width="1.5" marker-end="url(#a16)"/><text x="392" y="270" fill="#e6edf3" font-size="12" text-anchor="middle">81</text><text x="470" y="270" fill="#8b97a8" font-size="11">count = pos[n-1] + flags[n-1]</text></svg></div>
+<p>With this input pattern exactly 49 of every 100 values exceed 50, so the run keeps <b>490,000 of 1,000,000</b>.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Three kernels, four arrays in HBM</h3>
+<p><b style="color:var(--hbm)">Buffers:</b> <code>d_in, d_flags, d_pos, d_out</code> — 4 MB each.</p>
+<p><b>makeFlags:</b> read 4 MB, write 4 MB.</p>
+<p><b>exclusive_scan:</b> read 4 MB, write 4 MB (+ small per-block partials). Inside, Thrust/CUB uses <b style="color:var(--smem)">shared memory</b> and warp shuffles to scan each tile — the only on-chip staging in this pipeline.</p>
+<p><b>scatter:</b> read in + flags + pos (12 MB), write 490,000 × 4 B ≈ 1.96 MB. Writes are mostly contiguous because kept neighbours have consecutive positions.</p>
+<p><b style="color:var(--reg)">Registers:</b> one element, its flag and position per thread.</p>
+<p><b style="color:var(--host)">Host:</b> 2 tiny copies (8 B) read back <code>pos[n-1]</code> and <code>flags[n-1]</code> to learn the count.</p>
+<div class="tip">Fusing (flag inside a single-pass decoupled-lookback scan, as <code>cub::DeviceSelect::If</code> does) cuts the traffic to ≈ read 4 MB + write the kept 2 MB.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<p>16 elements, real input formula. Each colour shows which kernel is writing.</p>
+<div id="stepper"></div>
+<div class="viz" id="sviz"><div id="v16"></div></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="c">// Step 1: 1 if kept, else 0</span>
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">makeFlags</span>(<span class="k">const int</span>* in, <span class="k">int</span>* flags, <span class="k">int</span> n, <span class="k">int</span> threshold) {
+    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+<span class="hl">    <span class="k">if</span> (i &lt; n) flags[i] = (in[i] &gt; threshold) ? 1 : 0;</span>
+}
+<span class="c">// Step 3: kept elements write themselves to the scanned slot</span>
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">scatter</span>(<span class="k">const int</span>* in, <span class="k">const int</span>* flags, <span class="k">const int</span>* pos,
+                        <span class="k">int</span>* out, <span class="k">int</span> n) {
+    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+<span class="hl">    <span class="k">if</span> (i &lt; n &amp;&amp; flags[i]) out[pos[i]] = in[i];</span>
+}
+
+<span class="k">int</span> block = 256, grid = (n + block - 1) / block;   <span class="c">// 3,907 blocks</span>
+makeFlags&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_in, d_flags, n, threshold);
+<span class="hl">thrust::<span class="f">exclusive_scan</span>(thrust::device, d_flags, d_flags + n, d_pos);</span>
+scatter&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_in, d_flags, d_pos, d_out, n);
+
+<span class="hl"><span class="k">int</span> count = lastPos + lastFlag;   <span class="c">// from two 4-byte copies</span></span></pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>Exclusive</b> scan: <code>pos[i]</code> = number of kept elements <i>before</i> i — exactly the 0-based output slot.</p>
+<p><b>Count</b>: the exclusive scan excludes the last element itself, so add <code>flags[n-1]</code>.</p>
+<p><b>Order preserved</b>: slots increase with i, unlike an <code>atomicAdd</code>-based counter which would scramble order.</p>
+<p><b>Same stream</b>: all three steps run in the default stream, so they execute in order without explicit syncs; the blocking <code>cudaMemcpy</code> waits for them.</p>
+<p>The same pattern underlies filtering, removing dead particles, building sparse lists and radix-sort partitioning.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<div class="controls"><label for="t16">threshold <input type="range" id="t16" min="0" max="99" value="50"></label><output id="to16">50</output></div>
+<div class="grid3" id="p16"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>016-Stream-Compaction</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../015-Bitonic-Sort/index.html"><small>← Previous</small>015 Bitonic Sort</a>
+<a class="next" href="../017-Game-of-Life/index.html"><small>Next →</small>017 Game of Life</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+try{ HB.hierarchy('#mh',["host", "hbm", "l2", "smem", "reg"],{"smem": "Used inside thrust::exclusive_scan only", "hbm": "in, flags, pos, out: 4 MB each", "host": "Two 4-byte copies to read the count"}); }catch(e){console.error(e);}
+try{
+
+const n=16,v=$('#v16');
+const a=Array.from({length:n},(_,i)=>(i*37+11)%100),f=a.map(x=>x>50?1:0),p=[];let s=0;f.forEach(x=>{p.push(s);s+=x;});
+const cnt=s;
+function row(lab,arr,cls){return '<div class="row"><span class="lab">'+lab+'</span>'+arr.map((x,i)=>'<span class="cell '+cls(i)+'">'+(x==null?'·':x)+'</span>').join('')+'</div>';}
+function draw(S){
+  let h=row('in (HBM)',a,i=>S.rd&&S.rd.includes(i)?'h a':'h');
+  h+=row('flags',S.f,i=>S.f[i]==null?'':(S.fh===i||S.fAll?'a':'s'));
+  h+=row('pos',S.p,i=>S.p[i]==null?'':(S.pAll?'r a':'r'));
+  h+=row('out',S.o,i=>S.o[i]==null?'d':(S.oh===i?'a':'s'));
+  v.innerHTML=h;
+}
+const steps=[],st=[],N=()=>Array(n).fill(null);
+let F=N(),P=N(),O=Array(cnt).fill(null);
+const add=(t,x,o)=>{steps.push({title:t,text:x});st.push(Object.assign({f:F.slice(),p:P.slice(),o:O.slice()},o||{}));};
+add('Input','n = 16, threshold 50. Values follow (37·i + 11) % 100 as in compact.cu.');
+F=f.slice();add('makeFlags','16 threads each read one in[i] (coalesced) and write a 0/1 flag. '+cnt+' flags are 1.',{fAll:1,rd:a.map((_,i)=>i)});
+P=p.slice();add('exclusive_scan','Thrust scans the flags; pos[i] = kept elements before i. Inside the scan, tiles are staged in shared memory.',{pAll:1});
+add('count','count = pos[15] + flags[15] = '+p[n-1]+' + '+f[n-1]+' = '+cnt+'. Copied to the host so it can size the result.',{});
+for(let i=0;i<n;i++)if(f[i]){O[p[i]]=a[i];add('scatter, thread '+i,'flags['+i+'] = 1 → write in['+i+'] = '+a[i]+' to out['+p[i]+'].',{rd:[i],oh:p[i],fh:i});}
+add('Done','Output holds the '+cnt+' kept values in their original order. Threads with flag 0 did nothing in scatter.',{});
+HB.stepper('#stepper',steps,i=>draw(st[i]));
+function perf(){
+  let t=parseInt($('#t16').value,10);if(!(t>=0))t=50;$('#to16').textContent=t;
+  const N1=1e6;let kept=0;for(let r=0;r<100;r++)if(r>t)kept++;kept=kept*N1/100;
+  const by=(8+8+12)*N1+4*kept;
+  const T=[['ok','Kept',kept.toLocaleString()+' ('+(kept/N1*100).toFixed(0)+'%)'],['hbm','Total HBM traffic',(by/1e6).toFixed(1)+' MB'],['hbm','Scatter writes',(4*kept/1e6).toFixed(2)+' MB'],
+   ['reg','Useful output',(4*kept/1e6).toFixed(2)+' MB'],['bad','Traffic / output',kept?(by/(4*kept)).toFixed(1)+'×':'∞ (nothing kept)'],['smem','Intensity','≈ 0 FLOP/B']];
+  $('#p16').innerHTML=T.map(x=>'<div class="stat '+x[0]+'"><div class="v">'+x[2]+'</div><div class="k">'+x[1]+'</div></div>').join('');
+}
+$('#t16').addEventListener('input',perf);perf();
+
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','016-Stream-Compaction',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

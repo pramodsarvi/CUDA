@@ -1,4 +1,4 @@
-// 00_vector_add_cuda_baseline.cu -- the CUDA C++ twin of 01_vector_add_triton.py (UNTESTED here).
+// 00_vector_add_cuda_baseline.cu -- the CUDA C++ twin of 01_vector_add_triton.py (verified on GPU (RTX 4070, CUDA 13.0)).
 //
 // Build/run:
 //   nvcc -O3 -o vec_add_baseline 00_vector_add_cuda_baseline.cu && ./vec_add_baseline
@@ -12,8 +12,8 @@
 #include <vector>
 #include <cuda_runtime.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  printf("CUDA error %s at line %d\n", cudaGetErrorString(e), __LINE__); return 1; } } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  printf("CUDA error %s at line %d\n", cudaGetErrorString(err_), __LINE__); return 1; } } while (0)
 
 __global__ void add(const float* x, const float* y, float* out, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;

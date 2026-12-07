@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 39 · Scientific and Classic Algorithms — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+  .algs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  @media(max-width:900px){.algs{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:520px){.algs{grid-template-columns:1fr}}
+  .al{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:54px 1fr;gap:10px;align-items:center}
+  .al svg{width:54px;height:54px}
+  .al h3{margin:0;font-size:13.5px} .al p{margin:2px 0 0;font-size:12px;color:#c3cdd9}
+  .al .f{font:10.5px var(--mono);color:var(--accent)} .al .b{font:10px var(--mono);padding:1px 6px;border-radius:99px;border:1px solid currentColor;margin-left:4px}
+  .al .b.mem{color:var(--hbm)} .al .b.cmp{color:var(--reg)}
+  .dp{display:grid;gap:3px;font:600 13px var(--mono)}
+  .dp div{height:34px;display:flex;align-items:center;justify-content:center;border-radius:5px;border:1px solid var(--line);background:var(--panel2);transition:.25s}
+  .dp div.h{background:transparent;border:0;color:var(--mute)}
+  .dp div.cur{background:var(--smem-bg);border-color:var(--smem);color:var(--smem)}
+  .dp div.p1{background:var(--reg-bg);border-color:var(--reg);color:var(--reg)}
+  .dp div.p2{background:var(--l2-bg);border-color:var(--l2);color:var(--l2)}
+  .dp div.old{color:#5d6878}
+  .dp div.m{box-shadow:0 0 0 2px var(--accent) inset}
+  footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a>
+  <span class="sp"></span>
+  <a class="nav" href="../38-sparse-and-dense-linear-algebra/index.html">◀ 38 Linear algebra</a>
+  <a class="nav" href="../40-inference-algorithms/index.html">40 Inference ▶</a>
+</div></nav>
+
+<header class="hero">
+  <div class="kicker">Module 39 · Scientific &amp; Classic Algorithms</div>
+  <h1>Stencils, FFT, N-body, Monte Carlo, DP wavefronts</h1>
+  <p class="lede">Nine classic algorithms, one method: find the independent unit, the data neighbours share, and the longest dependency chain, then tile the reuse into shared memory.</p>
+  <div class="chips"><span class="chip hbm">HBM · grids, bodies, images</span><span class="chip smem">Shared · halo tiles, body tiles, DP diagonals</span><span class="chip reg">Registers · accumulators, RNG counters</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+  <div class="body">
+    <div class="algs" id="algs"></div>
+    <div class="grid2" style="margin-top:14px">
+      <div class="note"><b>The five design questions:</b> 1. unit of independent work? 2. data shared between neighbouring units (reuse)? 3. longest dependency chain (span)? 4. bytes moved per useful op? 5. big enough to beat launch + transfer cost?</div>
+      <div class="warn">Not compiled by the author: a design study. No benchmark numbers are claimed, formulas only. Use cuFFT / cuRAND / CUB in production; the Real-run card shows what your GPU did.</div>
+    </div>
+  </div>
+</section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives: the halo tile</h2>
+  <div class="split"><div class="body">
+    <svg id="halo" viewBox="0 0 620 300" width="100%" role="img" aria-labelledby="hT"><title id="hT">A 16 by 16 output tile plus a one-cell halo loaded into an 18 by 18 shared-memory array from HBM</title></svg>
+    <div class="legend"><span style="--c:var(--smem)">tile interior (1 load each)</span><span style="--c:var(--hbm)">halo strips (4T extra loads)</span><span style="--c:#2a3342">corners (5-point stencil skips them)</span></div>
+    <p>Each 16×16 block loads 256 interior + 64 halo floats = 320 loads for 256 outputs = <b>1.25 loads/output</b> (1 + 4/T) instead of 4–5 naive. Shared array <code>s[18][18]</code> = 1296 B.</p>
+  </div>
+  <div class="side"><div id="mh"></div>
+    <p style="margin-top:10px"><b>N-body</b> uses the same trick on a different axis: a block loads B bodies (16 B each: x, y, z, m) into shared memory, every thread uses all of them, so traffic drops from 16N² to 16N²/B bytes.</p>
+    <p><b>Image pipeline</b> fuses grayscale + Sobel: the intermediate gray image lives only in shared memory (~7.8 vs 15 B/pixel at T = 16).</p>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Step through: LCS anti-diagonal wavefront ("ABCB" vs "BDCB")</h2>
+  <div class="split"><div class="body">
+    <div id="st"></div>
+    <div class="dp" id="dp" aria-live="polite"></div>
+    <div class="legend"><span style="--c:var(--smem)">wave d (computed now, in parallel)</span><span style="--c:var(--reg)">wave d−1 (up, left)</span><span style="--c:var(--l2)">wave d−2 (diag)</span><span style="--c:var(--accent)">match: diag + 1</span></div>
+  </div>
+  <div class="side">
+    <h3>Why waves</h3>
+    <p>Cell (i, j) needs up, left and diagonal. Every cell with the same d = i + j depends only on waves d−1 and d−2, so a whole anti-diagonal runs in parallel: one launch (or barrier) per wave.</p>
+    <p style="font:12px var(--mono)">L = a[i]==b[j] ? diag+1 : max(up, left)<br>edit: min(up+1, left+1, diag+(a≠b))</p>
+    <p>Only three rolling diagonal buffers are needed: O(n) memory instead of O(nm). Waves = n + m − 1 = 7 here.</p>
+    <div class="tip">Tiling the wavefront (32×32 sub-tables per block) cuts 4,095 cell-waves to 127 tile-waves for a 2048² table.</div>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+  <div class="split"><div class="body">
+<pre class="code"><span class="k">#define</span> T <span class="s">16</span>  <span class="c">// tile = TxT outputs, shared tile = (T+2)x(T+2)</span>
+<span class="k">__global__ void</span> <span class="f">jacobi_tiled</span>(<span class="k">const float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> W, <span class="k">int</span> H) {
+<span class="hl">  <span class="k">__shared__ float</span> s[T + <span class="s">2</span>][T + <span class="s">2</span>];</span>
+  <span class="k">int</span> tx = threadIdx.x, ty = threadIdx.y;
+  <span class="k">int</span> x = blockIdx.x * T + tx, y = blockIdx.y * T + ty;
+
+  s[ty + <span class="s">1</span>][tx + <span class="s">1</span>] = <span class="f">ld_clamped</span>(in, x, y, W, H);          <span class="c">// interior of the tile</span>
+<span class="hl">  <span class="k">if</span> (tx == <span class="s">0</span>)     s[ty + <span class="s">1</span>][<span class="s">0</span>]     = <span class="f">ld_clamped</span>(in, x - <span class="s">1</span>, y, W, H);  <span class="c">// left halo</span></span>
+  <span class="k">if</span> (tx == T - <span class="s">1</span>) s[ty + <span class="s">1</span>][T + <span class="s">1</span>] = <span class="f">ld_clamped</span>(in, x + <span class="s">1</span>, y, W, H);  <span class="c">// right halo</span>
+  <span class="k">if</span> (ty == <span class="s">0</span>)     s[<span class="s">0</span>][tx + <span class="s">1</span>]     = <span class="f">ld_clamped</span>(in, x, y - <span class="s">1</span>, W, H);  <span class="c">// top halo</span>
+  <span class="k">if</span> (ty == T - <span class="s">1</span>) s[T + <span class="s">1</span>][tx + <span class="s">1</span>] = <span class="f">ld_clamped</span>(in, x, y + <span class="s">1</span>, W, H);  <span class="c">// bottom halo</span>
+<span class="hl">  <span class="f">__syncthreads</span>();  <span class="c">// ALL threads reach this barrier: no early return before it.</span></span>
+
+  <span class="k">if</span> (x &gt;= W || y &gt;= H) <span class="k">return</span>;
+  <span class="k">float</span> c = s[ty + <span class="s">1</span>][tx + <span class="s">1</span>];
+  <span class="k">if</span> (x == <span class="s">0</span> || y == <span class="s">0</span> || x == W - <span class="s">1</span> || y == H - <span class="s">1</span>) { out[y * W + x] = c; <span class="k">return</span>; }
+<span class="hl">  out[y * W + x] = <span class="s">0.25f</span> * (s[ty+<span class="s">1</span>][tx] + s[ty+<span class="s">1</span>][tx+<span class="s">2</span>] + s[ty][tx+<span class="s">1</span>] + s[ty+<span class="s">2</span>][tx+<span class="s">1</span>]);</span>
+}</pre>
+  </div><div class="side">
+    <h3>Read it like this</h3>
+    <p><b>s[T+2][T+2]:</b> the +2 is the one-cell halo on each side.</p>
+    <p><b>Edge threads load the halo:</b> only threads with tx or ty on the tile border do the extra loads, so the cost is 4T loads per tile.</p>
+    <p><b>Barrier before the early return:</b> out-of-range threads still help load and still reach <code>__syncthreads()</code>. Returning first would deadlock or read garbage.</p>
+    <p>The host ping-pongs <code>in</code>/<code>out</code> for 50 steps on a 517×389 grid (deliberately not a multiple of 16).</p>
+    <div class="warn">Never update a stencil in place: neighbours would read half-new values.</div>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+  <div class="body">
+    <div class="controls">
+      <label for="tt">stencil tile T <output id="ttO"></output></label><input id="tt" type="range" min="2" max="32" step="2" value="16">
+      <label for="nn">N-body N = 2^<output id="nnO"></output></label><input id="nn" type="range" min="10" max="20" value="16">
+      <label for="bb">body tile B <output id="bbO"></output></label><input id="bb" type="range" min="1" max="1024" value="256">
+      <label for="mc">Monte Carlo samples 10^<output id="mcO"></output></label><input id="mc" type="range" min="2" max="12" value="6">
+      <label for="fn">FFT N = 2^<output id="fnO"></output></label><input id="fn" type="range" min="3" max="26" value="20">
+    </div>
+    <div class="grid3" id="stats"></div>
+    <p class="note" style="margin-top:12px">Stencil (~0.6 flop/B), FFT (~0.3 flop/B), image filters and DP waves are memory/latency-bound; tiled N-body and Monte Carlo are compute-bound. 10× less Monte Carlo error costs 100× more samples.</p>
+  </div>
+</section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+  <div class="body"><div class="run" id="run"></div></div>
+</section>
+
+<nav class="pager" aria-label="Module pager">
+  <a class="prev" href="../38-sparse-and-dense-linear-algebra/index.html"><small>◀ Previous</small>38 · Sparse and Dense Linear Algebra</a>
+  <a class="next" href="../40-inference-algorithms/index.html"><small>Next ▶</small>40 · Inference Algorithms</a>
+</nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  const NS='http://www.w3.org/2000/svg';
+  const mk=(tag,attrs,txt)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(txt!=null)e.textContent=txt;return e;};
+  // algorithm cards with mini icons
+  const icon={
+    stencil:'<rect x="21" y="5" width="12" height="12" fill="var(--hbm)"/><rect x="5" y="21" width="12" height="12" fill="var(--hbm)"/><rect x="21" y="21" width="12" height="12" fill="var(--smem)"/><rect x="37" y="21" width="12" height="12" fill="var(--hbm)"/><rect x="21" y="37" width="12" height="12" fill="var(--hbm)"/>',
+    fft:'<path d="M6 10 L48 44 M6 44 L48 10 M6 10 H48 M6 44 H48" stroke="var(--reg)" stroke-width="2.5" fill="none"/>',
+    nbody:'<circle cx="14" cy="16" r="6" fill="var(--hbm)"/><circle cx="40" cy="14" r="4" fill="var(--reg)"/><circle cx="28" cy="40" r="8" fill="var(--smem)"/><path d="M14 16 L28 40 L40 14 Z" stroke="#8b97a8" fill="none"/>',
+    mc:'<rect x="5" y="5" width="44" height="44" fill="none" stroke="#8b97a8"/><path d="M5 49 A44 44 0 0 1 49 5" stroke="var(--smem)" fill="none" stroke-width="2"/><circle cx="14" cy="38" r="2" fill="var(--smem)"/><circle cx="30" cy="30" r="2" fill="var(--smem)"/><circle cx="44" cy="12" r="2" fill="var(--bad)"/><circle cx="20" cy="20" r="2" fill="var(--smem)"/>',
+    lcs:'<g fill="var(--smem)"><rect x="5" y="37" width="10" height="10"/><rect x="18" y="24" width="10" height="10"/><rect x="31" y="11" width="10" height="10"/></g><g fill="var(--reg)" opacity=".6"><rect x="5" y="24" width="10" height="10"/><rect x="18" y="11" width="10" height="10"/></g>',
+    chain:'<path d="M6 46 L46 46 L46 6 Z" fill="rgba(201,162,39,.25)" stroke="var(--l2)"/><path d="M14 46 L46 14" stroke="var(--smem)" stroke-width="3"/>',
+    str:'<text x="4" y="24" font-size="11" fill="#c3cdd9">GATTACA</text><rect x="16" y="30" width="26" height="12" fill="none" stroke="var(--accent)"/><text x="18" y="40" font-size="9" fill="var(--accent)">TTA</text>',
+    fw:'<g stroke="#2a3342"><rect x="5" y="5" width="44" height="44" fill="none"/></g><rect x="5" y="5" width="14" height="14" fill="var(--bad)"/><rect x="19" y="5" width="30" height="14" fill="var(--reg)" opacity=".6"/><rect x="5" y="19" width="14" height="30" fill="var(--reg)" opacity=".6"/><rect x="19" y="19" width="30" height="30" fill="var(--smem)" opacity=".5"/>',
+    img:'<rect x="4" y="12" width="14" height="30" fill="var(--hbm)"/><rect x="20" y="12" width="14" height="30" fill="#8b97a8"/><rect x="36" y="12" width="14" height="30" fill="var(--smem)"/>'
+  };
+  const AL=[
+    ['stencil','2D stencil','tile + halo in shared mem','1 + 4/T loads/output','stencil_halo.cu','mem'],
+    ['fft','FFT radix-2','bit-reverse, log2 N butterfly stages','(N/2)·log2 N butterflies','fft.cu','mem'],
+    ['nbody','N-body','tile the reused bodies','16N²/B bytes, ~20 flop/pair','nbody.cu','cmp'],
+    ['mc','Monte Carlo','counter-based RNG + tree reduce','error ≈ 1.642/√N (π)','montecarlo.cu','cmp'],
+    ['lcs','LCS / edit distance','anti-diagonal wavefront, 3 buffers','n+m−1 waves, nm work','lcs_wavefront.cu','mem'],
+    ['chain','Matrix chain','wavefront over chain length','(n−1)n(n+1)/6 triples','matrix_chain.cu','mem'],
+    ['str','String match','all alignments, m−1 overlap','(TILE+m−1)/TILE loads/byte','string_match.cu','mem'],
+    ['fw','Floyd-Warshall','3-phase blocked (min,+)','tiles/round 1, 2(nb−1), (nb−1)²','floyd_warshall.cu','mem'],
+    ['img','Image pipeline','fuse gray + Sobel in smem','~7.8 vs 15 B/px (T=16)','image_pipeline.cu','mem']];
+  document.getElementById('algs').innerHTML=AL.map(a=>`<div class="al"><svg viewBox="0 0 54 54" aria-hidden="true">${icon[a[0]]}</svg><div><h3>${a[1]}<span class="b ${a[5]}">${a[5]==='mem'?'memory':'compute'}</span></h3><p>${a[2]}</p><div class="f">${a[3]}</div><div style="font:10.5px var(--mono);color:var(--mute)">code/${a[4]}</div></div></div>`).join('');
+  // halo SVG: 16x16 tile + halo, cell 14px
+  const h=document.getElementById('halo'),cs=14,ox=20,oy=24,T=16;
+  h.appendChild(mk('text',{x:ox,y:16,fill:'var(--smem)','font-size':12},'Shared s[18][18] = 1296 B'));
+  for(let r=0;r<T+2;r++)for(let c=0;c<T+2;c++){
+    const corner=(r===0||r===T+1)&&(c===0||c===T+1),halo=!corner&&(r===0||r===T+1||c===0||c===T+1);
+    h.appendChild(mk('rect',{x:ox+c*cs,y:oy+r*cs,width:cs-1,height:cs-1,rx:2,fill:corner?'#1c2330':halo?'rgba(224,130,61,.55)':'rgba(47,182,124,.35)'}));
+  }
+  const bx=320;
+  h.appendChild(mk('rect',{x:bx,y:24,width:290,height:80,rx:8,fill:'rgba(224,130,61,.14)',stroke:'var(--hbm)'}));
+  h.appendChild(mk('text',{x:bx+12,y:46,fill:'var(--hbm)','font-size':13},'HBM grid W×H floats'));
+  h.appendChild(mk('text',{x:bx+12,y:66,fill:'#c3cdd9','font-size':11},'256 interior + 64 halo = 320 loads × 4 B'));
+  h.appendChild(mk('text',{x:bx+12,y:86,fill:'#c3cdd9','font-size':11},'= 1280 B in, 1024 B out per block'));
+  h.appendChild(mk('path',{d:'M'+bx+' 64 L'+(ox+(T+2)*cs+6)+' 64',stroke:'var(--hbm)','stroke-dasharray':'4 3'}));
+  h.appendChild(mk('rect',{x:bx,y:124,width:290,height:80,rx:8,fill:'rgba(91,157,255,.14)',stroke:'var(--reg)'}));
+  h.appendChild(mk('text',{x:bx+12,y:146,fill:'var(--reg)','font-size':13},'Registers: c, 4 neighbours, sum'));
+  h.appendChild(mk('text',{x:bx+12,y:166,fill:'#c3cdd9','font-size':11},'each output reads 4 smem words'));
+  h.appendChild(mk('text',{x:bx+12,y:186,fill:'#c3cdd9','font-size':11},'5 flops / 8 B moved ≈ 0.6 flop/B'));
+  h.appendChild(mk('rect',{x:bx,y:224,width:290,height:56,rx:8,fill:'rgba(47,182,124,.14)',stroke:'var(--smem)'}));
+  h.appendChild(mk('text',{x:bx+12,y:246,fill:'var(--smem)','font-size':13},'32 banks: row of 18 floats'));
+  h.appendChild(mk('text',{x:bx+12,y:266,fill:'#c3cdd9','font-size':11},'warp reads 16 consecutive words → no conflict'));
+  HB.hierarchy('#mh',['hbm','smem','reg'],{hbm:'stencil grids (ping-pong), bodies, images, DP strings',smem:'halo tiles, body tiles, FW tiles, fused gray image',reg:'accumulators, stencil neighbours, counter-based RNG state'});
+  // LCS wavefront
+  const a='ABCB',b='BDCB',n=a.length,m=b.length;
+  const L=[...Array(n+1)].map(()=>new Array(m+1).fill(0));
+  for(let i=1;i<=n;i++)for(let j=1;j<=m;j++)L[i][j]=a[i-1]===b[j-1]?L[i-1][j-1]+1:Math.max(L[i-1][j],L[i][j-1]);
+  const steps=[{title:'Borders',text:'Row 0 and column 0 are 0 (empty prefix). Rows = a = "ABCB", columns = b = "BDCB".',d:1}];
+  for(let d=2;d<=n+m;d++){
+    const cells=[];for(let i=Math.max(1,d-m);i<=Math.min(n,d-1);i++)cells.push('('+i+','+(d-i)+')='+L[i][d-i]);
+    steps.push({title:'Wave d='+d,text:cells.length+' cell(s) in parallel: '+cells.join(' ')+'.'+(d===n+m?' LCS = '+L[n][m]+' ("BCB").':''),d:d});
+  }
+  const dp=document.getElementById('dp');dp.style.gridTemplateColumns='repeat('+(m+2)+',minmax(28px,46px))';
+  HB.stepper('#st',steps,(si,s)=>{
+    let html='<div class="h"></div><div class="h">∅</div>'+b.split('').map(c=>`<div class="h">${c}</div>`).join('');
+    for(let i=0;i<=n;i++){html+=`<div class="h">${i?a[i-1]:'∅'}</div>`;
+      for(let j=0;j<=m;j++){const dd=i+j;let cls='',v='';
+        if(i===0||j===0){v=0;cls='old';}
+        else if(dd<=s.d){v=L[i][j];cls=dd===s.d?'cur':dd===s.d-1?'p1':dd===s.d-2?'p2':'old';if(dd===s.d&&a[i-1]===b[j-1])cls+=' m';}
+        html+=`<div class="${cls}" aria-label="L[${i}][${j}]">${v}</div>`;}}
+    dp.innerHTML=html;
+  });
+  // perf
+  const $=id=>document.getElementById(id);
+  const fB=x=>x>=1099511627776?(x/1099511627776).toFixed(2)+' TiB':x>=1073741824?(x/1073741824).toFixed(2)+' GiB':x>=1048576?(x/1048576).toFixed(1)+' MiB':(x/1024).toFixed(1)+' KiB';
+  function calc(){
+    const t=Math.max(2,+$('tt').value),N=Math.pow(2,+$('nn').value),B=Math.max(1,+$('bb').value),S=Math.pow(10,+$('mc').value),F=Math.pow(2,+$('fn').value);
+    $('ttO').textContent=t;$('nnO').textContent=$('nn').value;$('bbO').textContent=B;$('mcO').textContent=$('mc').value;$('fnO').textContent=$('fn').value;
+    const lpo=1+4/t,sm=(t+2)*(t+2)*4,nb=16*N*N/B,flops=20*N*N,err=1.642/Math.sqrt(S),fftF=5*F*Math.log2(F);
+    const tiles=[['smem','Stencil loads/output',lpo.toFixed(3)+' (naive 4)'],['smem','Shared tile bytes',sm+' B ('+(t*t)+' threads)'],
+      ['hbm','N-body traffic / step',fB(nb)+' (naive '+fB(16*N*N)+')'],['reg','N-body flop/B',(flops/nb).toFixed(1)],
+      ['ok','Monte Carlo π error',err.toExponential(2)],['hbm','FFT stages · flops',Math.log2(F)+' · '+(fftF/1e9).toFixed(2)+' GFLOP']];
+    $('stats').innerHTML=tiles.map(x=>`<div class="stat ${x[0]}"><div class="k">${x[1]}</div><div class="v" style="font-size:19px">${x[2]}</div></div>`).join('');
+  }
+  ['tt','nn','bb','mc','fn'].forEach(id=>$(id).addEventListener('input',calc));calc();
+  HB.realRun('#run','curriculum/39-scientific-and-classic-algorithms',2);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+kernel                                                        bytes   floor (us)
+reduce (read N, ~write 1)                                67,108,864        262.1
+scan   (read N, write N)                                134,217,728        524.3
+softmax ideal (read+write R*C)                           67,108,864        262.1
+softmax 3-pass, no cache help (3 reads + 1 write)       134,217,728        524.3
+softmax online, 2 reads + 1 write                       100,663,296        393.2
+
+Note: floors assume every byte crosses DRAM exactly once. Real kernels reach a
+fraction of spec bandwidth; typical well-tuned streaming kernels land well below 100%.

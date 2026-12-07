@@ -1,0 +1,4 @@
+N = 1024
+naive:    7.699 ms    278.9 GFLOP/s
+tiled:    6.396 ms    335.8 GFLOP/s
+speedup tiled vs naive: 1.20x

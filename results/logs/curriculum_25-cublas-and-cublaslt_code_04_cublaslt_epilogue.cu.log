@@ -1,0 +1,5 @@
+heuristic returned 4 algos; best needs 0 bytes workspace
+fused  GEMM+bias+ReLU: 11.275 ms (12.2 TFLOP/s)
+unfused GEMM + kernel : 12.125 ms  -> fusion speedup 1.08x
+Extra traffic saved by fusion ~ 2*M*N*2 bytes = 64.0 MiB (write + re-read of D)
+max abs err over 64 sampled entries: 0.000115514

@@ -3,7 +3,7 @@
 // this is the "hello world" baseline you will later beat (see lesson 8 and exercises).
 // Build: nvcc -O3 -arch=sm_80 -o wmma_gemm wmma_gemm.cu
 // Run:   ./wmma_gemm [M N K]      (all must be multiples of 16; default 1024)
-// UNTESTED in authoring environment. Expected: "PASS", TFLOPS far below peak (this kernel is
+// verified on GPU (RTX 4070, CUDA 13.0). Expected: "PASS", TFLOPS far below peak (this kernel is
 // memory/latency bound); still usually faster than a naive FP32 CUDA-core kernel.
 #include <cstdio>
 #include <cstdlib>
@@ -13,7 +13,7 @@
 #include <mma.h>
 using namespace nvcuda;
 
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA error %s at %d\n",cudaGetErrorString(e),__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA error %s at %d\n",cudaGetErrorString(err_),__LINE__);exit(1);}}while(0)
 
 __global__ void gemm_wmma(const half* A, const half* B, float* C, int M, int N, int K) {
     int tileN = blockIdx.x, tileM = blockIdx.y;       // one block = one warp = one tile

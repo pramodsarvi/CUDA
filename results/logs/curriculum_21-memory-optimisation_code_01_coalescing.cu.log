@@ -1,0 +1,10 @@
+pattern                ms       GB/s
+stride 1            6.452       83.2
+stride 2           18.725       28.7
+stride 4           38.154       14.1
+stride 8           76.647        7.0
+stride 16          76.666        7.0
+stride 32          79.297        6.8
+offset 0            6.145       87.4
+offset 1            6.133       87.5
+offset 8            6.417       83.7

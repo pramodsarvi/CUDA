@@ -1,14 +1,14 @@
 // 01_softmax.cu  --  softmax: 3-pass block version vs 1-warp-per-row ONLINE version
 // Build: nvcc -O3 -arch=native -o softmax 01_softmax.cu     (older nvcc: -arch=sm_80 etc.)
 // Run:   ./softmax
-// STATUS: untested in the authoring environment (no GPU). Reasoning on expected output is in README lesson 2.
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). (no GPU). Reasoning on expected output is in README lesson 2.
 // Expected: both kernels print "max abs err" around 1e-7..1e-6 vs the CPU reference.
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
 #include <vector>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(e),__FILE__,__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(err_),__FILE__,__LINE__);exit(1);}}while(0)
 
 // ---- Kernel A: one BLOCK per row, three passes over global memory (max, sum, normalise) ----
 __global__ void softmax_3pass(const float* x, float* y, int cols) {

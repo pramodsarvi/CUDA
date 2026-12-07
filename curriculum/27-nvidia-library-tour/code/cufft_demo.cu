@@ -1,5 +1,5 @@
 // cufft_demo.cu  --  1D complex-to-complex FFT: find the frequency of a sine wave.
-// UNTESTED in the authoring environment.
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/).
 //
 // Build:  nvcc -O2 cufft_demo.cu -o cufft_demo -lcufft
 // Run:    ./cufft_demo

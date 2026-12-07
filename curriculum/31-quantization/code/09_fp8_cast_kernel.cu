@@ -4,7 +4,7 @@
 //        sm_89/sm_90 have hardware FP8; the cuda_fp8.h conversions also compile for older archs, in software.
 //        Check the CUDA Math API docs for your toolkit version.)
 // Run:   ./fp8_cast
-// UNTESTED in the authoring environment. Expected: worst-case relative error about 6% for normal-range
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Expected: worst-case relative error about 6% for normal-range
 // values (E4M3 has 3 mantissa bits -> spacing up to 2^-3 = 12.5%, so rounding error <= 2^-4 = 6.25%),
 // mean relative error roughly 2-3%. Exact printed values depend on the random data.
 //
@@ -22,8 +22,8 @@
 #include <cuda_runtime.h>
 #include <cuda_fp8.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  printf("CUDA error %s at %d\n", cudaGetErrorString(e), __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  printf("CUDA error %s at %d\n", cudaGetErrorString(err_), __LINE__); exit(1);} } while (0)
 
 // float atomicMax for non-negative floats via int reinterpretation (valid since IEEE positives order like ints)
 __device__ void atomicMaxPos(float* addr, float v) { atomicMax((int*)addr, __float_as_int(v)); }

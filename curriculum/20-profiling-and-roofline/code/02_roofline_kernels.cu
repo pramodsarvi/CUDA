@@ -1,5 +1,5 @@
 // 02_roofline_kernels.cu -- sweep arithmetic intensity and watch the roofline appear.
-// (UNTESTED here; see README.)
+// (verified on GPU: RTX 4070, CUDA 13.0; see results/)
 //
 // Build:  nvcc -O3 -std=c++17 -lineinfo 02_roofline_kernels.cu -o roofline
 // Run:    ./roofline > roofline.csv        # CSV on stdout, notes on stderr

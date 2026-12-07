@@ -1,0 +1,13 @@
+M=N=K=4096: 137.4 GFLOP;  ridge point = 33.3 FLOP/byte
+
+scheme                                          GB moved   FLOP/B  ceiling TFLOP/s  bound
+ideal (A,B read once, C written once)               0.20   682.67            30.00  compute
+naive: every thread streams its row+col           549.82     0.25             0.22  memory
+smem tile 32x32 (reuse x32)                        17.25     7.97             7.17  memory
+block tile 64x64                                    8.66    15.88            14.29  memory
+block tile 128x128                                  4.36    31.51            28.36  memory
+
+Shared-memory loads per FMA (per thread, per k step):
+  step 3 (1x1)  : 2.000
+  step 4 (8x1)  : 1.125
+  step 5 (8x8)  : 0.250

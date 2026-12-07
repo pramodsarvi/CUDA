@@ -3,7 +3,7 @@
 //        (-arch=native needs a recent CUDA toolkit; otherwise use e.g. -arch=sm_80 / sm_90.)
 // Run:   ./decode_gemv_bandwidth [M] [K]       (defaults M=4096, K=4096; K must be even)
 //
-// UNTESTED in the authoring environment. Expected behaviour (reasoning, not measured):
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Expected behaviour (reasoning, not measured):
 //   A decode step is dominated by y = W x with W an [M x K] weight matrix and x ONE vector
 //   (batch 1). FLOPs = 2*M*K, bytes = 2*M*K (fp16) => arithmetic intensity ~1 FLOP/byte,
 //   far below any GPU's ridge point => the kernel is MEMORY-BOUND.
@@ -20,8 +20,8 @@
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  fprintf(stderr, "CUDA error %s at %s:%d\n", cudaGetErrorString(e), __FILE__, __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  fprintf(stderr, "CUDA error %s at %s:%d\n", cudaGetErrorString(err_), __FILE__, __LINE__); exit(1);} } while (0)
 
 // One warp per output row. Each lane strides over the row with __half2 (4-byte) loads.
 // FP32 accumulation, then warp-shuffle reduction.

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>004 · Reduction Sum — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.tile{display:grid;grid-template-columns:repeat(16,1fr);gap:4px;margin:8px 0}
+.tile div{height:40px;border-radius:6px;background:var(--panel2);border:1px solid var(--line);font:12px var(--mono);display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--ink);transition:.2s}
+.tile div small{font-size:9px;color:var(--mute)}
+.tile div.src{background:var(--smem-bg);border-color:var(--smem)}
+.tile div.dst{background:var(--reg-bg);border-color:var(--reg);color:var(--reg)}
+.tile div.dead{opacity:.3}
+.tile div.ld{background:var(--hbm-bg);border-color:var(--hbm)}
+.tile div.at{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+.lab{font:11px var(--mono);color:var(--mute)}
+.out{font:600 14px var(--mono);margin-top:6px}
+@media(max-width:600px){.tile{grid-template-columns:repeat(8,1fr)}}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../003-Matrix-Vector-Multiplication/index.html">◀ 003 Mat-Vec</a>
+  <a class="nav" href="../005-Tiled-Matrix-Multiply/index.html">005 Tiled MatMul ▶</a>
+</div></div>
+
+<header class="hero">
+  <div class="kicker">Example 004 · Reductions</div>
+  <h1>Reduction: a tree sum in shared memory</h1>
+  <p class="lede"><code>reduceSum</code> adds 1,000,000 floats: each 256-thread block loads its slice into <code>__shared__ float tile[256]</code>, halves it 8 times with <code>__syncthreads()</code> between levels, and thread 0 <code>atomicAdd</code>s the block's partial sum.</p>
+  <div class="chips"><span class="chip hbm">Global memory</span><span class="chip smem">Shared memory tile[256]</span><span class="chip reg">Registers</span><span class="chip l2">L2 atomics</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+<div class="split"><div class="body">
+<svg viewBox="0 0 640 330" width="100%" role="img" aria-label="Reduction tree: 256 values become 128, 64, 32, 16, 8, 4, 2, 1 across eight strides; then 3907 block sums are combined with atomicAdd">
+  <text x="10" y="18" fill="#8b97a8" font-size="12">One block (BLOCK = 256) — stride = 128, 64, 32, 16, 8, 4, 2, 1</text>
+  <g id="tree"></g>
+  <rect x="10" y="276" width="620" height="44" rx="8" fill="rgba(201,162,39,.12)" stroke="#c9a227"/>
+  <text x="22" y="296" fill="#c9a227" font-size="12">grid = (1,000,000 + 255) / 256 = 3907 blocks</text>
+  <text x="22" y="312" fill="#e6edf3" font-size="12">thread 0 of each block: atomicAdd(out, tile[0])  → 3907 atomics on one address</text>
+</svg>
+</div><div class="side">
+<h3>Why a tree?</h3>
+<p>A sequential sum is N dependent adds. A tree does the same N−1 adds in <b>log₂(256) = 8</b> parallel steps per block.</p>
+<p>At step <i>s</i>, thread <code>tid &lt; stride</code> does <code>tile[tid] += tile[tid+stride]</code>. Active threads are <b>contiguous</b> (0…stride−1), so whole warps go idle together — no divergence until stride &lt; 32.</p>
+<p><code>__syncthreads()</code> after every level guarantees nobody reads a slot before its partner has written it.</p>
+<p>The last block covers indices 999,936…1,000,191; the 192 out-of-range threads load <b>0</b> (the identity for +).</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+<div id="hier"></div>
+<svg viewBox="0 0 640 230" width="100%" role="img" aria-label="Data flow: 4 MB read once from global into shared memory, 1 KB tile per block across 32 banks, 4 bytes per block atomically added in L2" style="margin-top:12px">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c3cdd9"/></marker></defs>
+  <rect x="10" y="20" width="150" height="190" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+  <text x="22" y="42" fill="#e0823d" font-size="13">Global (HBM)</text>
+  <text x="22" y="66" fill="#e6edf3" font-size="12">d_in 1e6 floats</text>
+  <text x="22" y="84" fill="#e6edf3" font-size="12">= 4,000,000 B</text>
+  <text x="22" y="190" fill="#e6edf3" font-size="12">d_out 4 B</text>
+  <rect x="230" y="20" width="250" height="120" rx="10" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/>
+  <text x="242" y="42" fill="#2fb67c" font-size="13">Shared: tile[256] = 1 KB / block</text>
+  <g id="banks"></g>
+  <text x="242" y="128" fill="#8b97a8" font-size="10">32 banks × 4 B; tile[k] → bank k % 32</text>
+  <rect x="230" y="160" width="250" height="50" rx="10" fill="rgba(201,162,39,.14)" stroke="#c9a227"/>
+  <text x="242" y="182" fill="#c9a227" font-size="12">L2 atomic unit</text>
+  <text x="242" y="200" fill="#e6edf3" font-size="11">3907 × atomicAdd(4 B)</text>
+  <rect x="530" y="40" width="100" height="80" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+  <text x="540" y="62" fill="#5b9dff" font-size="12">Registers</text>
+  <text x="540" y="82" fill="#e6edf3" font-size="11">tid, i, stride</text>
+  <text x="540" y="100" fill="#e6edf3" font-size="11">operands</text>
+  <path d="M160 74H228" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/><text x="164" y="66" fill="#e0823d" font-size="10">1 KB/blk</text>
+  <path d="M480 70H528" stroke="#2fb67c" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M528 100H482" stroke="#5b9dff" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M355 140V158" stroke="#2fb67c" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M228 190H162" stroke="#c9a227" stroke-width="2" marker-end="url(#ar)"/>
+</svg>
+</div><div class="side">
+<h3>Traffic accounting</h3>
+<p><b>HBM</b>: every input float is read exactly once (4 MB). Output: 3907 atomics on 4 B.</p>
+<p><b>Shared</b>: 256 writes on load, then 255 adds, each reading 2 and writing 1 word — all ~30-cycle on-chip accesses instead of ~500-cycle DRAM.</p>
+<p><b>Banks</b>: in one warp, lanes 0–31 read <code>tile[tid]</code> and <code>tile[tid+stride]</code> — 32 consecutive words each → 32 different banks, <b>conflict-free</b>.</p>
+<div class="note">The input load <code>in[i]</code> is fully coalesced: warp reads 128 contiguous bytes.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2>
+<div class="body">
+<p class="lab">Miniature: one block of 16 threads (the real block has 256 and 8 levels; this one has 4). Values are block 0's slice of a toy input.</p>
+<div id="step"></div>
+<div class="tile" id="tile" aria-label="shared memory tile"></div>
+<div class="out" id="outv"></div>
+<div class="legend"><span style="--c:var(--hbm)">loaded from global</span><span style="--c:var(--smem)">read from shared (tile[tid+stride])</span><span style="--c:var(--reg)">written by active thread</span><span style="--c:var(--accent)">atomicAdd to global</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="k">#define</span> BLOCK <span class="s">256</span>  <span class="c">// must be a power of two</span>
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">reduceSum</span>(<span class="k">const float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> n) {
+<span class="hl">    <span class="k">__shared__</span> <span class="k">float</span> tile[BLOCK];</span>
+    <span class="k">int</span> tid = threadIdx.x;
+    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+<span class="hl">    tile[tid] = (i &lt; n) ? in[i] : <span class="s">0.0f</span>;</span>
+    <span class="f">__syncthreads</span>();
+<span class="hl">    <span class="k">for</span> (<span class="k">int</span> stride = blockDim.x / <span class="s">2</span>; stride &gt; <span class="s">0</span>; stride /= <span class="s">2</span>) {</span>
+<span class="hl">        <span class="k">if</span> (tid &lt; stride) tile[tid] += tile[tid + stride];</span>
+<span class="hl">        <span class="f">__syncthreads</span>();   <span class="c">// all threads must reach this</span></span>
+    }
+<span class="hl">    <span class="k">if</span> (tid == <span class="s">0</span>) <span class="f">atomicAdd</span>(out, tile[<span class="s">0</span>]);</span>
+}
+<span class="k">int</span> grid = (N + BLOCK - <span class="s">1</span>) / BLOCK;   <span class="c">// 3907</span>
+<span class="f">reduceSum</span>&lt;&lt;&lt;grid, BLOCK&gt;&gt;&gt;(d_in, d_out, N);</pre>
+</div><div class="side">
+<h3>Annotations</h3>
+<p><b><code>__shared__</code></b>: one 1 KB array per block, visible to its 256 threads only.</p>
+<p><b>Pad with 0</b>: keeps the tree shape a power of two even for the partial last block.</p>
+<p><b>Barrier outside the <code>if</code></b>: every thread must reach <code>__syncthreads()</code>; placing it inside the branch would deadlock or be undefined.</p>
+<p><b><code>atomicAdd</code></b>: read-modify-write that cannot be interrupted, so 3907 blocks can safely update one float. Float addition order varies → tiny run-to-run rounding differences for general data (exact here: all ones).</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<div class="body">
+<div class="controls"><label for="nS">N = <output id="nO">1,000,000</output></label><input type="range" id="nS" min="10" max="28" value="20" aria-label="log2 of N"></div>
+<div class="grid3">
+  <div class="stat hbm"><div class="k">HBM bytes read (4N)</div><div class="v" id="sB">–</div></div>
+  <div class="stat"><div class="k">Adds (N − 1)</div><div class="v" id="sF">–</div></div>
+  <div class="stat bad"><div class="k">Arithmetic intensity</div><div class="v">0.25 F/B</div></div>
+  <div class="stat ok"><div class="k">Ideal time @ 900 GB/s</div><div class="v" id="sT">–</div></div>
+  <div class="stat"><div class="k">Blocks = atomics</div><div class="v" id="sG">–</div></div>
+  <div class="stat smem"><div class="k">Shared ops / block</div><div class="v">255 adds · 8 levels</div></div>
+</div>
+<p class="note">Memory-bound: a good reduction should approach peak DRAM bandwidth. This version loses some because half the threads are idle after the first level; follow-ups (each thread sums several elements first, warp-shuffle the last 32 — see <a href="../012-Warp-Shuffle/index.html">012</a>) fix that.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager"><a class="prev" href="../003-Matrix-Vector-Multiplication/index.html"><small>◀ Previous</small>003 · Matrix-Vector Multiplication</a><a class="next" href="../005-Tiled-Matrix-Multiply/index.html"><small>Next ▶</small>005 · Tiled Matrix Multiply</a></nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, a, t){ const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; }
+  // tree svg: levels 256..1, drawn as bars
+  const tree = document.getElementById('tree');
+  let w = 256;
+  for (let lv = 0; lv <= 8; lv++, w /= 2) {
+    const y = 30 + lv*27, width = 600 * w / 256;
+    tree.appendChild(el('rect', {x: 20, y: y, width: Math.max(width, 3), height: 18, rx: 3, fill: lv === 0 ? 'rgba(224,130,61,.45)' : 'rgba(47,182,124,' + (0.15 + lv*0.08) + ')', stroke: lv === 0 ? '#e0823d' : '#2fb67c'}));
+    tree.appendChild(el('text', {x: 26 + Math.max(width, 3), y: y + 13, fill: '#c3cdd9', 'font-size': 10}, lv === 0 ? '256 loaded from HBM' : (w + ' active (stride ' + w + ')')));
+  }
+  const banks = document.getElementById('banks');
+  for (let b = 0; b < 32; b++) banks.appendChild(el('rect', {x: 242 + b*7.3, y: 56, width: 6, height: 56, fill: b % 2 ? 'rgba(47,182,124,.5)' : 'rgba(47,182,124,.3)'}));
+
+  try { HB.hierarchy('#hier', ['hbm','l2','smem','reg'], {smem: 'tile[256] floats = 1 KB per block; tree adds happen here', l2: 'atomicAdd on d_out is resolved at L2', hbm: 'd_in: 4 MB streamed once, fully coalesced'}); } catch(e){}
+
+  const T = 16, init = [3,1,4,1,5,9,2,6,5,3,5,8,9,7,9,3];
+  const tile = document.getElementById('tile'), cells = [];
+  for (let t = 0; t < T; t++) { const d = document.createElement('div'); tile.appendChild(d); cells.push(d); }
+  // precompute states
+  const states = [{vals: init.map(() => null), cls: () => ''}];
+  const steps = [{title: 'Start', text: 'Block 0 has 16 threads; tile[] in shared memory is uninitialised.'}];
+  let v = init.slice();
+  states.push({vals: v.slice(), cls: () => 'ld'});
+  steps.push({title: 'Load', text: '<code>tile[tid] = in[i]</code>: each thread copies one float from <b style="color:var(--hbm)">global</b> into <b style="color:var(--smem)">shared</b>. One coalesced 64-byte read. Then <code>__syncthreads()</code>.'});
+  for (let stride = T/2; stride > 0; stride /= 2) {
+    const before = v.slice(); for (let t = 0; t < stride; t++) v[t] = before[t] + before[t + stride];
+    const st = stride;
+    states.push({vals: v.slice(), cls: t => t < st ? 'dst' : (t < 2*st ? 'src' : 'dead')});
+    steps.push({title: 'stride = ' + stride, text: `Threads 0…${stride-1} do <code>tile[tid] += tile[tid+${stride}]</code> (read slots ${stride}…${2*stride-1} from shared). ${T - stride} threads idle. Barrier.`});
+  }
+  states.push({vals: v.slice(), cls: t => t === 0 ? 'at' : 'dead'});
+  steps.push({title: 'atomicAdd', text: `Thread 0 performs <code>atomicAdd(out, tile[0])</code> = ${v[0]}. The other 3906 blocks do the same; the L2 serialises updates to the single address.`});
+  const outv = document.getElementById('outv');
+  HB.stepper('#step', steps, i => {
+    const s = states[i] || states[0];
+    cells.forEach((c, t) => { const val = s.vals[t]; c.innerHTML = '<span>' + (val == null ? '?' : val) + '</span><small>t' + t + '</small>'; c.className = s.cls(t) || ''; });
+    outv.textContent = i === steps.length - 1 ? '*out += ' + v[0] + '   (expected sum of input = ' + init.reduce((a, b) => a + b, 0) + ')' : '';
+  });
+
+  const s = document.getElementById('nS');
+  function fmtB(b){ const u = ['B','KB','MB','GB']; let k = 0; while (b >= 1024 && k < 3) { b /= 1024; k++; } return b.toFixed(b < 10 ? 2 : 0) + ' ' + u[k]; }
+  function fmtT(t){ if (!isFinite(t)) return '–'; return t < 1e-3 ? (t*1e6).toFixed(2) + ' µs' : (t*1e3).toFixed(2) + ' ms'; }
+  function upd(){ const p = Math.max(10, Math.min(28, parseInt(s.value, 10) || 20)); const n = p === 20 ? 1000000 : Math.pow(2, p);
+    document.getElementById('nO').textContent = n.toLocaleString() + (p === 20 ? ' (the example)' : '');
+    document.getElementById('sB').textContent = fmtB(4*n);
+    document.getElementById('sF').textContent = (n - 1).toLocaleString();
+    document.getElementById('sT').textContent = fmtT(4*n/900e9);
+    document.getElementById('sG').textContent = Math.ceil(n/256).toLocaleString(); }
+  s.addEventListener('input', upd); upd();
+  HB.realRun('#run', '004-Reduction-Sum', 1);
+})();
+</script>
+</body>
+</html>

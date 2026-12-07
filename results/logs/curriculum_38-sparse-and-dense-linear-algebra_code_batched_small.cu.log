@@ -1,0 +1,2 @@
+batch=100000 N=6  max|gpu-cpu|=1.39e-16  max residual=6.66e-16  PASS
+Traffic: (N^2+2N)*8 B per system = 384 B; flops ~ (2/3)N^3 = 144 -> memory-bound, intensity ~ 0.38 flop/B

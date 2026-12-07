@@ -1,0 +1,1 @@
+PASS  max rel err 0.00e+00  time 1.322 ms  1.62 TFLOP/s (this naive kernel; compare to your GPU's peak)

@@ -1,0 +1,24 @@
+== llama2-7b  (layers=32, q_heads=32, kv_heads=32, head_dim=128)
+  KV per token         :     512.0 KiB  (524,288 B)
+  KV per sequence      :     2.147 GB   at ctx=4096
+  KV for batch=16      :    34.360 GB
+  weights (fp16)       :     13.48 GB
+  free for KV on 80GB :     58.52 GB  (util=0.9)
+  max cached tokens    :      111,618  -> ~27 sequences of 4096 tokens
+
+== llama3-8b  (layers=32, q_heads=32, kv_heads=8, head_dim=128)
+  KV per token         :     128.0 KiB  (131,072 B)
+  KV per sequence      :     0.537 GB   at ctx=4096
+  KV for batch=16      :     8.590 GB
+  weights (fp16)       :     16.06 GB
+  free for KV on 80GB :     55.94 GB  (util=0.9)
+  max cached tokens    :      426,788  -> ~104 sequences of 4096 tokens
+
+== llama3-70b  (layers=80, q_heads=64, kv_heads=8, head_dim=128)
+  KV per token         :     320.0 KiB  (327,680 B)
+  KV per sequence      :     1.342 GB   at ctx=4096
+  KV for batch=16      :    21.475 GB
+  weights (fp16)       :    141.20 GB
+  free for KV on 80GB :    -69.20 GB  (util=0.9)
+  -> weights do not fit on ONE GPU: need tensor parallelism or quantization
+

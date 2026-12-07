@@ -1,7 +1,7 @@
 // 04_attention_naive.cu -- the baseline: 3 kernels, materialises the full N x N score matrix S in global memory
 // Build: nvcc -O3 -arch=native -o attn_naive 04_attention_naive.cu
 // Run:   ./attn_naive            (single head, causal, float32)
-// STATUS: untested here. Expected: "max abs err" ~1e-6 vs the CPU double reference.
+// STATUS: verified on GPU (RTX 4070, CUDA 13.0). Expected: "max abs err" ~1e-6 vs the CPU double reference.
 // Kernel 1: S = Q K^T * scale (+causal mask)   Kernel 2: P = softmax(S) per row   Kernel 3: O = P V
 // Traffic: S is written (N*N), read (softmax), written (P), read (PV): ~4*N*N*4 bytes. That is the thing Flash removes.
 #include <cstdio>
@@ -9,7 +9,7 @@
 #include <cmath>
 #include <vector>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(e),__FILE__,__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(err_),__FILE__,__LINE__);exit(1);}}while(0)
 
 __global__ void scores(const float* Q, const float* K, float* S, int N, int D, float scale, int causal) {
     int j = blockIdx.x * blockDim.x + threadIdx.x;   // key index

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 33 · Multi-GPU and Distributed Inference — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+svg{max-width:100%;height:auto;display:block}
+.files{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.files div{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:8px;padding:8px 10px;font-size:12.5px;color:#c3cdd9}
+.files b{display:block;font:600 12px var(--mono);color:var(--ink)}
+@media(max-width:760px){.files{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../32-inference-engines-and-serving/index.html">◀ 32 Serving</a>
+  <a class="nav" href="../34-capstones-and-career-path/index.html">34 Capstones ▶</a>
+</div></header>
+
+<section class="hero">
+  <div class="kicker">Module 33 · Multi-GPU and distributed inference</div>
+  <h1>Split the model, pay in collectives</h1>
+  <p class="lede">When a model does not fit one GPU — or one GPU is too slow — you shard weights with tensor, pipeline, or expert parallelism, and every split adds all-reduces, sends, or all-to-alls over NVLink or PCIe.</p>
+  <div class="chips"><span class="chip hbm">HBM: weight shards + KV per GPU</span><span class="chip host">NVLink / PCIe / network</span><span class="chip l2">L2</span><span class="chip reg">registers: reduction kernels</span></div>
+</section>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+  <svg viewBox="0 0 760 260" role="img" aria-labelledby="t1"><title id="t1">Four parallelism strategies: tensor parallel splits each layer across GPUs, pipeline parallel splits layers into stages, data parallel replicates, expert parallel distributes MoE experts</title>
+    <g id="par"></g>
+  </svg>
+  <div class="files">
+    <div style="--c:var(--host)"><b>p2p_bandwidth.cu</b><code>cudaDeviceCanAccessPeer</code>, <code>cudaMemcpyPeerAsync</code>: GB/s between GPU pairs.</div>
+    <div style="--c:var(--accent)"><b>nccl_allreduce.cu</b><code>ncclCommInitAll</code>, in-place <code>ncclAllReduce</code> sweep 4 KiB → 256 MiB; algbw & busbw.</div>
+    <div style="--c:var(--reg)"><b>allreduce_cost.py</b>α-β model: ring vs tree, all-gather, all-to-all; TP decode vs prefill.</div>
+    <div style="--c:var(--smem)"><b>tp_mlp_sim.py</b>W1 by columns, W2 by rows → one all-reduce; verify vs unsharded.</div>
+    <div style="--c:var(--l2)"><b>moe_router.py</b>Top-k routing, dispatch/combine, load imbalance = busiest GPU.</div>
+    <div style="--c:var(--hbm)"><b>kv_transfer_cost.py</b>Disaggregated prefill→decode: KV bytes over the link, layer-by-layer overlap.</div>
+  </div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+  <p>A 70B-class layer (hidden 8192, bf16) with TP = 4: each GPU holds ¼ of W1 columns and ¼ of W2 rows; activations meet in one all-reduce after the MLP and one after attention.</p>
+  <svg viewBox="0 0 620 300" role="img" aria-labelledby="t2"><title id="t2">Four GPUs each with HBM shard and on-chip memory connected by NVLink ring, host over PCIe</title>
+    <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#76b900"/></marker></defs>
+    <rect x="200" y="5" width="220" height="40" rx="8" fill="rgba(176,131,240,.14)" stroke="#b083f0"/><text x="310" y="30" text-anchor="middle" fill="#b083f0" font-size="12">Host · PCIe ~25 GB/s (assumed)</text>
+    <g id="gpus"></g>
+    <text x="10" y="292" fill="#8b97a8" font-size="11">Decode, batch 1: all-reduce message = 1 × 8192 × 2 B = 16 KiB → latency (α) bound, not bandwidth bound</text>
+  </svg>
+</div><div class="side"><div id="mh"></div>
+  <p class="note"><code>nvidia-smi topo -m</code> tells you whether a pair is <code>NV#</code> (NVLink), <code>PIX/PXB</code> (PCIe switch), <code>PHB/NODE</code> or <code>SYS</code> (crosses CPU sockets). Keep TP inside the NVLink domain.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through: ring all-reduce on 4 GPUs</h2><div class="body">
+  <p>Each GPU's buffer is cut into N = 4 chunks. Reduce-scatter (N−1 steps) leaves each GPU owning one fully-summed chunk; all-gather (N−1 steps) circulates them. Every GPU sends 2(N−1)/N · S bytes in total.</p>
+  <svg viewBox="0 0 700 220" role="img" aria-labelledby="t3"><title id="t3">Grid of four GPUs by four chunks showing partial sums accumulating</title><g id="ring"></g></svg>
+  <div id="st"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="c">// nccl_allreduce.cu — single process drives N GPUs</span>
+std::vector&lt;ncclComm_t&gt; comms(N);
+<span class="hl">NK(ncclCommInitAll(comms.data(), N, devs.data()));</span>
+<span class="k">const</span> size_t maxCount = <span class="s">64ull</span> &lt;&lt; <span class="s">20</span>;  <span class="c">// 64M floats = 256 MiB</span>
+<span class="k">for</span> (size_t count = <span class="s">1024</span>; count &lt;= maxCount; count *= <span class="s">4</span>) {
+  <span class="k">auto</span> run = [&amp;]() {
+<span class="hl">    NK(ncclGroupStart());  <span class="c">// required when one thread drives several comms</span></span>
+    <span class="k">for</span> (<span class="k">int</span> i = <span class="s">0</span>; i &lt; N; ++i)
+<span class="hl">      NK(ncclAllReduce(buf[i], buf[i], count, ncclFloat, ncclSum, comms[i], st[i]));</span>
+    NK(ncclGroupEnd());
+  };
+  run();   <span class="c">// warm-up + correctness: h0 == N(N+1)/2</span>
+  <span class="c">/* 10 timed reps with cudaEvents on st[0] */</span>
+  <span class="k">double</span> algbw = bytes / t / <span class="s">1e9</span>;
+<span class="hl">  <span class="k">double</span> busbw = algbw * <span class="s">2.0</span> * (N - <span class="s">1</span>) / N;</span>
+}</pre>
+</div><div class="side">
+  <h3>Reading the output</h3>
+  <p><b>Group calls</b>: one host thread issuing N blocking collectives would deadlock; <code>ncclGroupStart/End</code> launches them together.</p>
+  <p><b>algbw vs busbw</b>: algbw = S / t. busbw rescales by 2(N−1)/N so it is comparable to the link's raw bandwidth, independent of N (same convention as nccl-tests).</p>
+  <p><b>Small sizes</b> are flat in time (α-bound) — exactly the decode regime. Large sizes approach link bandwidth — prefill.</p>
+  <p class="warn">Hang? Every rank must call the same collectives in the same order. Slower with more GPUs? Check topology — a <code>SYS</code> hop can make TP a net loss.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition: TP communication budget</h2><div class="body">
+  <div class="controls">
+    <label>GPUs N <input type="range" id="N" min="2" max="16" value="8" aria-label="GPU count"><output id="No"></output></label>
+    <label>tokens in step <input type="range" id="T" min="0" max="14" value="0" aria-label="tokens power of two"><output id="To"></output></label>
+    <label>hidden <select id="H" aria-label="hidden size"><option value="4096">4096 (8B)</option><option value="8192" selected>8192 (70B)</option><option value="16384">16384 (405B)</option></select></label>
+    <label>layers <input type="range" id="L" min="1" max="126" value="80" aria-label="layers"><output id="Lo"></output></label>
+    <label>link <select id="link" aria-label="interconnect"><option value="nv" selected>NVLink-class 450 GB/s, α 5 µs</option><option value="pc">PCIe-class 25 GB/s, α 10 µs</option></select></label>
+  </div>
+  <div class="grid3">
+    <div class="stat"><div class="v" id="c1"></div><div class="k">all-reduce message S</div></div>
+    <div class="stat reg"><div class="v" id="c2"></div><div class="k">one ring all-reduce</div></div>
+    <div class="stat hbm"><div class="v" id="c3"></div><div class="k">comm per forward (2 per layer)</div></div>
+    <div class="stat smem"><div class="v" id="c4"></div><div class="k">latency share α-term</div></div>
+    <div class="stat"><div class="v" id="c5"></div><div class="k">weights per GPU (70B bf16 / N)</div></div>
+    <div class="stat ok"><div class="v" id="c6"></div><div class="k">KV/token per GPU (320 KiB / min(N,8))</div></div>
+  </div>
+  <p class="tip">T = 2(N−1)·α + 2(N−1)/N · S/B. With 1 token, S = 16 KiB and the 2(N−1)α latency term dominates: 160 all-reduces × ~70 µs ≈ 11 ms per token at N = 8 — comparable to the weight-read time, which is why fast NVLink latency matters for TP decode. When TP exceeds the 8 KV heads, KV must be replicated.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div>
+  <p class="note">The multi-GPU programs need ≥ 2 GPUs (and NCCL for <code>nccl_allreduce.cu</code>); on a single-GPU machine they should report that and exit.</p></div></section>
+
+<nav class="pager">
+  <a class="prev" href="../32-inference-engines-and-serving/index.html"><small>◀ Previous</small>32 · Inference engines and serving</a>
+  <a class="next" href="../34-capstones-and-career-path/index.html"><small>Next ▶</small>34 · Capstones and career path</a>
+</nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  function el(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+  function txt(p,x,y,s,a){var t=el('text',Object.assign({x:x,y:y,'font-size':12,fill:'#e6edf3'},a||{}),p);t.textContent=s;return t;}
+  function $(id){return document.getElementById(id);}
+  HB.hierarchy('#mh',['host','hbm','l2','reg'],{host:'PCIe to CPU; NVLink between GPUs; network between nodes',hbm:'weight shard (1/TP) + this GPU\'s KV heads',reg:'NCCL reduction kernels sum chunks in registers'});
+
+  // parallelism panel
+  var P=$('par'),C=['#5b9dff','#2fb67c','#e0823d','#b083f0'];
+  var cards=[['TP — tensor','2 all-reduce / layer','latency, fit · inside NVLink'],['PP — pipeline','p2p send per stage','fit, throughput · across nodes'],['DP — replicas','no comm','throughput · anywhere'],['EP — experts','2 all-to-all / MoE layer','MoE fit · NVLink']];
+  cards.forEach(function(c,i){var x=10+i*188;el('rect',{x:x,y:10,width:178,height:240,rx:10,fill:'#1c2330',stroke:'#2a3342'},P);
+    txt(P,x+10,32,c[0],{'font-weight':700,fill:C[i]});txt(P,x+10,232,c[1],{'font-size':11,fill:'#c3cdd9'});txt(P,x+10,246,c[2],{'font-size':10.5,fill:'#8b97a8'});
+    for(var g=0;g<4;g++){var gx=x+12+g*41;
+      if(i===0){el('rect',{x:gx,y:50,width:34,height:150,rx:4,fill:C[g],'fill-opacity':.3,stroke:C[g]},P);txt(P,gx+17,215,'G'+g,{'text-anchor':'middle','font-size':10,fill:'#8b97a8'});}
+      if(i===1){el('rect',{x:x+12,y:50+g*38,width:156,height:32,rx:4,fill:C[g],'fill-opacity':.3,stroke:C[g]},P);txt(P,x+20,70+g*38,'G'+g+': layers '+(g*20)+'–'+(g*20+19),{'font-size':10.5});}
+      if(i===2){el('rect',{x:gx,y:50,width:34,height:150,rx:4,fill:'#5b9dff','fill-opacity':.25,stroke:'#5b9dff'},P);txt(P,gx+17,130,'full',{'text-anchor':'middle','font-size':10});txt(P,gx+17,215,'G'+g,{'text-anchor':'middle','font-size':10,fill:'#8b97a8'});}
+      if(i===3){for(var e=0;e<2;e++){el('rect',{x:gx,y:50+e*76,width:34,height:70,rx:4,fill:C[g],'fill-opacity':.3,stroke:C[g]},P);txt(P,gx+17,90+e*76,'E'+(g*2+e),{'text-anchor':'middle','font-size':10});}txt(P,gx+17,215,'G'+g,{'text-anchor':'middle','font-size':10,fill:'#8b97a8'});}
+    }
+    if(i===0)txt(P,x+10,46,'W1 cols | W2 rows',{'font-size':10,fill:'#8b97a8'});
+  });
+
+  // GPU diagram
+  var G=$('gpus'),pos=[[20,70],[330,70],[330,180],[20,180]];
+  pos.forEach(function(p,i){var x=p[0],y=p[1];
+    el('rect',{x:x,y:y,width:270,height:95,rx:9,fill:'rgba(224,130,61,.10)',stroke:'#e0823d'},G);
+    txt(G,x+10,y+18,'GPU '+i+' · HBM',{'font-weight':700,fill:'#e0823d','font-size':11.5});
+    txt(G,x+10,y+36,'W1[:, '+i+'·7168:+7168]  W2['+i+'·7168:+7168, :]',{'font-size':10.5});
+    txt(G,x+10,y+52,'≈ 35 GB of 141 GB bf16 weights',{'font-size':10.5,fill:'#8b97a8'});
+    txt(G,x+10,y+68,'KV: 2 of 8 KV heads → 80 KiB/token',{'font-size':10.5,fill:'#8b97a8'});
+    el('rect',{x:x+180,y:y+56,width:82,height:32,rx:5,fill:'rgba(91,157,255,.18)',stroke:'#5b9dff'},G);
+    txt(G,x+186,y+76,'smem/reg',{'font-size':10.5,fill:'#5b9dff'});
+  });
+  function arr(x1,y1,x2,y2){el('path',{d:'M'+x1+','+y1+' L'+x2+','+y2,stroke:'#76b900','stroke-width':2,'marker-end':'url(#b)'},G);}
+  arr(290,100,330,100);arr(465,165,465,180);arr(330,240,290,240);arr(155,180,155,165);
+  txt(G,292,94,'NVLink',{'font-size':10,fill:'#76b900'});
+  el('path',{d:'M310,45 L155,70',stroke:'#b083f0','stroke-dasharray':'4 3'},G);
+
+  // ring stepper
+  var R=$('ring'),cells=[];
+  for(var g=0;g<4;g++){txt(R,10,50+g*40,'GPU '+g,{fill:C[g],'font-weight':700});cells.push([]);
+    for(var c=0;c<4;c++){var r=el('rect',{x:80+c*140,y:30+g*40,width:130,height:30,rx:5,fill:'#1c2330',stroke:'#2a3342'},R);
+      cells[g].push({r:r,t:txt(R,145+c*140,50+g*40,'',{'text-anchor':'middle','font-size':11})});}}
+  for(var c=0;c<4;c++)txt(R,145+c*140,20,'chunk '+c,{'text-anchor':'middle','font-size':11,fill:'#8b97a8'});
+  var phase=txt(R,80,205,'',{fill:'#c3cdd9'});
+  // compute states: sets of contributors per (gpu,chunk)
+  var states=[],S=[];for(g=0;g<4;g++){S.push([]);for(c=0;c<4;c++)S[g].push([g]);}
+  function clone(s){return s.map(function(r){return r.map(function(x){return x.slice();});});}
+  states.push(clone(S));
+  for(var k=0;k<3;k++){var nS=clone(S);for(g=0;g<4;g++){var ch=((g-k)%4+4)%4,dst=(g+1)%4;nS[dst][ch]=S[dst][ch].concat(S[g][ch]).filter(function(v,i,a){return a.indexOf(v)===i;}).sort();}S=nS;states.push(clone(S));}
+  for(k=0;k<3;k++){var nS2=clone(S);for(g=0;g<4;g++){var ch2=((g+1-k)%4+4)%4,dst2=(g+1)%4;nS2[dst2][ch2]=S[g][ch2].slice();}S=nS2;states.push(clone(S));}
+  var steps=[{title:'Start',text:'Each GPU holds its own full buffer S, split into 4 chunks. Goal: every GPU ends with the elementwise sum.'}];
+  for(k=1;k<=3;k++)steps.push({title:'Reduce-scatter '+k+'/3',text:'Each GPU sends one chunk (S/4) to its right neighbour, which adds it in. All 4 links busy at once.'});
+  for(k=1;k<=3;k++)steps.push({title:'All-gather '+k+'/3',text:'Fully-reduced chunks are forwarded around the ring, overwriting stale copies.'});
+  steps[3].text+=' Now each GPU owns one complete sum (4 contributors).';
+  steps[6].text+=' Done: 6 steps, each moving S/4 per GPU → 2·3/4·S = 1.5 S sent per GPU.';
+  HB.stepper('#st',steps,function(i){var s=states[i];
+    for(var g=0;g<4;g++)for(var c=0;c<4;c++){var n=s[g][c].length,cell=cells[g][c];
+      cell.t.textContent=n===4?'Σ all':s[g][c].map(function(v){return 'g'+v;}).join('+');
+      cell.r.setAttribute('fill',n===4?'rgba(118,185,0,.4)':'rgba(91,157,255,'+(0.08+0.12*n)+')');}
+    phase.textContent=i===0?'':(i<=3?'phase 1: reduce-scatter':'phase 2: all-gather');});
+
+  function fb(b){return b>=1e9?(b/1e9).toFixed(1)+' GB':b>=1e6?(b/1e6).toFixed(2)+' MB':(b/1024).toFixed(0)+' KiB';}
+  function ft(s){return s>=1?s.toFixed(2)+' s':s>=1e-3?(s*1e3).toFixed(2)+' ms':(s*1e6).toFixed(1)+' µs';}
+  function calc(){
+    var N=+$('N').value,T=1<<+$('T').value,H=+$('H').value,L=+$('L').value,nv=$('link').value==='nv',B=nv?450e9:25e9,al=nv?5e-6:10e-6;
+    $('No').textContent=N;$('To').textContent=T;$('Lo').textContent=L;
+    var S=T*H*2,lat=2*(N-1)*al,bwt=2*(N-1)/N*S/B,t=lat+bwt;
+    $('c1').textContent=fb(S);$('c2').textContent=ft(t);$('c3').textContent=ft(t*2*L);$('c4').textContent=Math.round(100*lat/t)+'%';
+    $('c5').textContent=fb(141e9/N);$('c6').textContent=(320/Math.min(N,8)).toFixed(0)+' KiB';
+  }
+  ['N','T','H','L','link'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
+  HB.realRun('#run','curriculum/33-multi-gpu-and-distributed-inference',2);
+})();
+</script>
+</body>
+</html>

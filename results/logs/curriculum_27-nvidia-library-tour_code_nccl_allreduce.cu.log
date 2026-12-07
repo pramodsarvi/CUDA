@@ -1,0 +1,2 @@
+GPUs: 1
+GPU 0: buf[0] = 1 (expected 1)

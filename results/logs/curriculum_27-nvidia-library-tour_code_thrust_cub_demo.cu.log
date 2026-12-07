@@ -1,0 +1,4 @@
+Thrust reduce = 549755289600 (expected 549755289600)
+Thrust sort sorted? yes
+CUB DeviceReduce::Sum = 549755289600 (scratch 8959 bytes)
+scan_out[0]=0 scan_out[N-1]=1048575 (expected 0 and 1048575)

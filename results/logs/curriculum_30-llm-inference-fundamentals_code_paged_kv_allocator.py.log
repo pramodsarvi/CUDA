@@ -1,0 +1,7 @@
+capacity: 16384 token slots (1024 blocks x 16)
+naive reservation (max_len=2048): 8 concurrent sequences
+paged on-demand                    : 47 concurrent sequences (before OOM)
+internal fragmentation (paged): 2.1% of allocated slots (<= 15 wasted slots per sequence)
+
+50 forks of a 160-token prompt use 10 physical blocks instead of 510 (ref-counted sharing)
+all blocks returned -> no leaks (asserts passed)

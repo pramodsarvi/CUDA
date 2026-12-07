@@ -1,0 +1,6 @@
+sample sort n=1048576   largest bucket=98198 (ideal 65536) OK
+sample sort n=100013    largest bucket=11313 (ideal 6250) OK
+top-100 of 1048576: kth value 8 OK
+top-1 of 1048576: kth value 0 OK
+top-50000 of 50000: kth value 99998 OK
+ALL OK

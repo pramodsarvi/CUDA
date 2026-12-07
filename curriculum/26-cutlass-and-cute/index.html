@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CUTLASS and CuTe: GEMM as Composable Layouts - CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.ladder .box b{display:block;font:600 12px var(--mono);color:var(--accent)}
+.ladder .box span{font-size:12.5px;color:#c3cdd9}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:12px}
+.flow .box{flex:1 1 150px;font-size:13px}
+.flow .arr{align-self:center;color:var(--mute);font:12px var(--mono);text-align:center;min-width:60px}
+.cellgrid{display:grid;gap:2px;margin:10px 0}
+.cell{background:#222b38;border-radius:3px;font:10px var(--mono);color:#9fb0c3;display:flex;align-items:center;justify-content:center;min-height:20px;transition:background .25s}
+.cell.r{background:var(--hbm-bg);outline:1px solid var(--hbm);color:var(--ink)}
+.cell.s{background:var(--smem-bg);outline:1px solid var(--smem);color:var(--ink)}
+.cell.g{background:var(--reg-bg);outline:1px solid var(--reg);color:var(--ink)}
+.cell.w{background:var(--accent-bg);outline:1px solid var(--accent);color:var(--ink)}
+.cell.x{background:var(--bad-bg);outline:1px solid var(--bad);color:var(--ink)}
+svg{max-width:100%;height:auto;display:block}
+.small{font-size:12.5px;color:var(--mute)}
+footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../25-cublas-and-cublaslt/index.html">&larr; 25 cuBLAS &amp; cuBLASLt</a>
+<a class="nav" href="../27-nvidia-library-tour/index.html">27 Library tour &rarr;</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Module 26 · CUTLASS &amp; CuTe</div>
+<h1>CUTLASS and CuTe: GEMM as Composable Layouts</h1>
+<p class="lede">Threadblock, warp and instruction tiles as C++ templates, built on CuTe layouts that turn every index computation into a Shape:Stride function.</p>
+<div class="chips"><span class="chip hbm">gmem tensors</span><span class="chip smem">smem tiles</span><span class="chip reg">rmem accumulators</span><span class="chip l2">TMA multicast (3.x)</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>CUTLASS is GEMM decomposed into reusable C++ templates along a <b>tile hierarchy</b>: a threadblock tile is split into warp tiles, which are split into tensor-core instruction tiles. CuTe is the layout algebra underneath it: a <b>Layout = Shape : Stride</b> is a function from coordinates to offsets, and tiling, partitioning and copying are all compositions of layouts. The shapes below are the exact ones in <code>04_cutlass2x_gemm.cu</code>.</p>
+<svg viewBox="0 0 760 240" role="img" aria-label="CUTLASS tile hierarchy">
+<rect x="10" y="20" width="200" height="200" fill="var(--smem-bg)" stroke="var(--smem)"/>
+<text x="110" y="232" fill="#c3cdd9" font-size="12" text-anchor="middle">ThreadblockShape 128x128x32</text>
+<rect x="10" y="20" width="100" height="100" fill="var(--reg-bg)" stroke="var(--reg)"/><rect x="110" y="20" width="100" height="100" fill="none" stroke="var(--reg)" stroke-dasharray="3 3"/><rect x="10" y="120" width="100" height="100" fill="none" stroke="var(--reg)" stroke-dasharray="3 3"/><rect x="110" y="120" width="100" height="100" fill="none" stroke="var(--reg)" stroke-dasharray="3 3"/>
+<text x="60" y="74" fill="#e6edf3" font-size="11" text-anchor="middle">warp 0</text>
+<line x1="210" y1="70" x2="290" y2="70" stroke="var(--mute)"/><text x="250" y="62" fill="#8b97a8" font-size="11" text-anchor="middle">zoom</text>
+<rect x="290" y="20" width="200" height="200" fill="var(--reg-bg)" stroke="var(--reg)"/>
+<text x="390" y="232" fill="#c3cdd9" font-size="12" text-anchor="middle">WarpShape 64x64x32 (4 warps)</text>
+<rect x="290" y="20" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="315" y="20" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="340" y="20" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="365" y="20" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="390" y="20" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="415" y="20" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="440" y="20" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="465" y="20" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="290" y="70" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="315" y="70" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="340" y="70" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="365" y="70" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="390" y="70" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="415" y="70" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="440" y="70" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="465" y="70" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="290" y="120" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="315" y="120" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="340" y="120" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="365" y="120" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="390" y="120" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="415" y="120" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="440" y="120" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="465" y="120" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="290" y="170" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="315" y="170" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="340" y="170" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="365" y="170" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="390" y="170" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="415" y="170" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="440" y="170" width="25.0" height="50.0" fill="none" stroke="#2a3342"/><rect x="465" y="170" width="25.0" height="50.0" fill="none" stroke="#2a3342"/>
+<rect x="290" y="20" width="25" height="50" fill="var(--accent-bg)" stroke="var(--accent)"/>
+<line x1="490" y1="45" x2="560" y2="45" stroke="var(--mute)"/>
+<rect x="560" y="20" width="60" height="120" fill="var(--accent-bg)" stroke="var(--accent)"/>
+<text x="590" y="84" fill="#e6edf3" font-size="11" text-anchor="middle">mma</text>
+<text x="640" y="60" fill="#c3cdd9" font-size="12">InstructionShape</text><text x="640" y="78" fill="#c3cdd9" font-size="12">16x8x16</text>
+<text x="640" y="104" fill="#8b97a8" font-size="11">= mma.sync m16n8k16</text>
+<text x="640" y="122" fill="#8b97a8" font-size="11">4 x 8 = 32 per warp tile</text>
+<text x="560" y="175" fill="#8b97a8" font-size="11">per k-step of 32:</text>
+<text x="560" y="193" fill="#8b97a8" font-size="11">2 MMA k-slices of 16</text>
+</svg>
+<div class="ladder">
+<div class="box"><b>01_layout_sim.py</b><span>pure-Python layouts: shape, stride, coalesce, composition (the only tested file).</span></div>
+<div class="box"><b>02_cute_layouts.cu</b><span>print layouts and tensors with cute::print / print_layout.</span></div>
+<div class="box"><b>03_cute_sgemm.cu</b><span>gemm_device: CTA tile 128x128x8, tA/tB 32x8 threads, tC 16x16 threads.</span></div>
+<div class="box"><b>04_cutlass2x_gemm.cu</b><span>device::Gemm with 128x128x32 / 64x64x32 / 16x8x16 shapes.</span></div>
+<div class="box"><b>05_cutlass3x_gemm_sm90.cu</b><span>CollectiveBuilder: TileShape 128x128x64, ClusterShape 1x1x1, TMA + WGMMA (sm_90a).</span></div>
+<div class="box"><b>06_cute_dsl_elementwise.py</b><span>a first CuTe DSL (Python) kernel.</span></div>
+<div class="box"><b>07_profiler_commands.sh</b><span>cutlass_profiler runs to pick a kernel.</span></div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<p>Key kernel: <code>gemm_device</code> in 03_cute_sgemm.cu (bM = bN = 128, bK = 8, 256 threads), all expressed with CuTe tensors:</p>
+<div class="flow">
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">mA, mB (gmem)</b><br><code>make_tensor(make_gmem_ptr(A), (M,K), dA)</code>; <code>local_tile</code> &rarr; gA (128,8,k)</div>
+<div class="arr">copy(tAgA, tAsA)<br>4 KB + 4 KB &rarr;</div>
+<div class="box" style="border-color:var(--smem)"><b style="color:var(--smem)">sA, sB (smem)</b><br>layout (128,8) col-major each, 4 KB; tA = (32,8) threads, 4 elements each</div>
+<div class="arr">gemm(tCsA, tCsB, tCrC) &rarr;</div>
+<div class="box" style="border-color:var(--reg)"><b style="color:var(--reg)">tCrC (registers)</b><br>tC = (16,16) threads, each an 8&times;8 accumulator = 64 floats</div>
+<div class="arr">axpby &rarr;</div>
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">gC (gmem)</b><br>C = &alpha;&middot;acc + &beta;&middot;C, 64 KB per CTA tile</div>
+</div>
+<p class="note" style="margin-top:12px">Same data flow as the hand-written step 5 of module 23, but every index computation is a layout. Swap the smem layout for a swizzled one or the copy for <code>cp.async</code>/TMA and the main loop does not change. In CUTLASS 3.x on Hopper, TMA moves gmem &rarr; smem and WGMMA reads operands directly from shared memory.</p></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div class="controls"><span class="small">Layout <b id="lname" style="font-family:var(--mono);color:var(--ink)"></b> on a 4 x 8 coordinate grid. Cell = offset. Hover for (i, j).</span></div>
+<div class="cellgrid" id="lay" style="grid-template-columns:repeat(8,minmax(0,52px))"></div>
+<div class="cellgrid" id="mem" style="grid-template-columns:repeat(16,minmax(0,1fr));max-width:720px"></div>
+<p class="small">bottom row: memory offsets 0..31 (highlighted = touched by coordinate column j = 0)</p><div id="st"></div></div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="hl">  <span class="k">Tensor</span> mA = <span class="f">make_tensor</span>(<span class="f">make_gmem_ptr</span>(A), select&lt;0,2&gt;(shape_MNK), dA);  <span class="c">// (M,K)</span></span>
+  <span class="k">auto</span> cta_coord = <span class="f">make_coord</span>(blockIdx.x, blockIdx.y, _);
+<span class="hl">  <span class="k">Tensor</span> gA = <span class="f">local_tile</span>(mA, cta_tiler, cta_coord, Step&lt;_1, X,_1&gt;{});      <span class="c">// (BLK_M,BLK_K,k)</span></span>
+  <span class="k">__shared__</span> TA smemA[cosize_v&lt;ASmemLayout&gt;];
+  <span class="k">Tensor</span> sA = <span class="f">make_tensor</span>(<span class="f">make_smem_ptr</span>(smemA), sA_layout);                <span class="c">// (BLK_M,BLK_K)</span>
+<span class="hl">  <span class="k">Tensor</span> tAgA = <span class="f">local_partition</span>(gA, tA, threadIdx.x);                      <span class="c">// (THR_M,THR_K,k)</span></span>
+  <span class="k">Tensor</span> tAsA = <span class="f">local_partition</span>(sA, tA, threadIdx.x);
+  <span class="k">Tensor</span> tCsA = <span class="f">local_partition</span>(sA, tC, threadIdx.x, Step&lt;_1, X&gt;{});       <span class="c">// (THR_M,BLK_K)</span>
+  <span class="k">Tensor</span> tCgC = <span class="f">local_partition</span>(gC, tC, threadIdx.x, Step&lt;_1,_1&gt;{});       <span class="c">// (THR_M,THR_N)</span>
+<span class="hl">  <span class="k">Tensor</span> tCrC = <span class="f">make_tensor_like</span>(tCgC);  <span class="f">clear</span>(tCrC);                     <span class="c">// register accumulators</span></span>
+  <span class="k">int</span> k_tile_max = size&lt;2&gt;(tAgA);
+  <span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; k_tile_max; ++k) {
+<span class="hl">    <span class="f">copy</span>(<span class="f">tAgA</span>(_,_,k), tAsA);   <span class="f">copy</span>(<span class="f">tBgB</span>(_,_,k), tBsB);</span>
+    <span class="k">__syncthreads</span>();
+<span class="hl">    <span class="f">gemm</span>(tCsA, tCsB, tCrC);    <span class="c">// tCrC += tCsA * tCsB^T over BLK_K</span></span>
+    <span class="k">__syncthreads</span>();
+  }
+  <span class="f">axpby</span>(alpha, tCrC, beta, tCgC);
+<span class="c">// host: bM = Int&lt;128&gt;{}, bN = Int&lt;128&gt;{}, bK = Int&lt;8&gt;{};</span>
+<span class="c">//       tA = make_layout(make_shape(Int&lt;32&gt;{}, Int&lt;8&gt;{}));   tC = (16,16)</span></pre></div><div class="side">
+<h3>Vocabulary</h3>
+<p><b>Tensor</b> = pointer (gmem/smem/rmem tag) + layout.</p>
+<p><b>local_tile</b>: "this CTA's block" of a tensor; the trailing <code>k</code> mode iterates over K tiles.</p>
+<p><b>local_partition</b>: "this thread's share" of a tile under a thread layout. Two partitions of the same smem tile (tA for copying, tC for computing) is the classic CuTe pattern.</p>
+<p><b>Int&lt;128&gt;{}</b>: compile-time constants, so all index math folds away.</p>
+<p class="warn">Unlike the CUTLASS examples, this kernel has no bounds predication: M, N multiple of 128, K of 8.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="bm">CTA tile bM = bN = <output id="bmv">128</output></label><input id="bm" type="range" min="4" max="8" step="1" value="7" aria-label="log2 tile size">
+<label for="bk">bK = <output id="bkv">8</output></label><input id="bk" type="range" min="2" max="6" step="1" value="3" aria-label="log2 K tile"></div>
+<div class="grid3" style="margin-top:12px"><div class="stat smem"><div class="v" id="u_sm">-</div><div class="k">smem per CTA (sA + sB, FP32)</div></div><div class="stat hbm"><div class="v" id="u_ai">-</div><div class="k">AI from global (FLOP/B)</div></div><div class="stat reg"><div class="v" id="u_reg">-</div><div class="k">accumulators per thread (256 thr)</div></div><div class="stat ok"><div class="v" id="u_fl">-</div><div class="k">FLOPs per k-tile</div></div><div class="stat hbm"><div class="v" id="u_b">-</div><div class="k">gmem bytes per k-tile</div></div><div class="stat bad"><div class="v" id="u_warn">-</div><div class="k">fits?</div></div></div>
+<p class="small" style="margin-top:10px">AI = 2&middot;bM&middot;bN&middot;bK / (4&middot;bK&middot;(bM+bN)) = bM&middot;bN / (2(bM+bN)) for square FP32 tiles. Bigger tiles raise reuse but cost shared memory and registers (more than ~128 accumulators per thread risks spills; the 48 KB static smem limit applies without opt-in). Same trade-off the CUTLASS profiler searches.</p></div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+
+<nav class="pager" aria-label="Pager"><a class="prev" href="../25-cublas-and-cublaslt/index.html"><small>Previous</small>25 cuBLAS &amp; cuBLASLt</a><a class="next" href="../27-nvidia-library-tour/index.html"><small>Next</small>27 Library tour</a></nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+function $(s){return document.querySelector(s);}
+function fmt(x,d){if(!isFinite(x))return "-";d=d===undefined?2:d;var a=Math.abs(x);
+ if(a>=1e12)return (x/1e12).toFixed(d)+" T";if(a>=1e9)return (x/1e9).toFixed(d)+" G";if(a>=1e6)return (x/1e6).toFixed(d)+" M";if(a>=1e3)return (x/1e3).toFixed(d)+" K";return x.toFixed(d);}
+function setT(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+try{ HB.hierarchy("#mh", ['hbm','l2','smem','reg'], {hbm:'mA, mB, mC: make_gmem_ptr tensors', l2:'clusters (3.x) can multicast one TMA load to several CTAs', smem:'sA, sB: (128,8) layouts, 4 KB each', reg:'tCrC: 8x8 accumulators per thread'}); }catch(e){console.error(e);}
+try{
+
+var LAYS=[
+ {n:'(4,8):(1,4)  column-major',s:[4,8],d:[1,4]},
+ {n:'(4,8):(8,1)  row-major',s:[4,8],d:[8,1]},
+ {n:'(4,8):(1,5)  padded (cosize 39)',s:[4,8],d:[1,5]},
+ {n:'((2,2),8):((1,16),2)  hierarchical',s:[[2,2],8],d:[[1,16],2]},
+ {n:'(4,8):(1,4) partitioned by 2x2 threads',s:[4,8],d:[1,4],part:true}];
+var G=[],Mm=[];
+for(var k=0;k<32;k++){var c=document.createElement('div');c.className='cell';c.style.minHeight='30px';$('#lay').appendChild(c);G.push(c);}
+for(var k2=0;k2<40;k2++){var m=document.createElement('div');m.className='cell';m.textContent=k2;$('#mem').appendChild(m);Mm.push(m);}
+$('#mem').style.gridTemplateColumns='repeat(20,minmax(0,1fr))';
+function off(L,i,j){var s0=L.s[0],d0=L.d[0],o;
+  if(Array.isArray(s0)){o=(i%s0[0])*d0[0]+Math.floor(i/s0[0])*d0[1];}else{o=i*d0;}
+  return o+j*L.d[1];}
+function draw(t){var L=LAYS[t]||LAYS[0];setT('lname',L.n);var col0={};
+  for(var i=0;i<4;i++)for(var j=0;j<8;j++){var o=off(L,i,j),c=G[i*8+j];c.textContent=o;c.title='(i='+i+', j='+j+') -> '+o;
+    if(L.part){var th=(i%2)+2*(j%2);c.className='cell';c.style.background=['var(--reg-bg)','var(--smem-bg)','var(--hbm-bg)','var(--accent-bg)'][th];c.textContent='T'+th+':'+o;}
+    else{c.style.background='';c.className='cell'+(j===0?' w':' s');}
+    if(j===0)col0[o]=1;}
+  Mm.forEach(function(m,k){m.className='cell'+(col0[k]?' w':'');m.style.opacity=k<(t===2?39:32)?1:.25;});
+}
+var ST=[{title:'Column-major',text:'Shape (4,8), stride (1,4): offset = i + 4j. Column j = 0 is offsets 0-3: contiguous. This is the default make_layout(make_shape(...)) and what sA_l uses.'},
+ {title:'Row-major',text:'Stride (8,1): offset = 8i + j. The same coordinates now walk memory with stride 8 down a column.'},
+ {title:'Padding',text:'Stride (1,5): one wasted slot per column (cosize 39 > 32). The +1 padding trick from module 21, expressed as a layout: it changes which bank each column starts in.'},
+ {title:'Hierarchical',text:'Row mode is itself (2,2):(1,16). Coordinate i splits into (i%2, i/2) &rarr; offset (i%2) + 16(i/2) + 2j. Still a bijection onto 0..31. Nested modes are how CuTe describes MMA fragments and swizzles.'},
+ {title:'Partitioning',text:'local_partition with a 2&times;2 thread layout gives each thread (T0-T3) every other row and column: the same idea as tA (32,8) and tC (16,16) in gemm_device.'}];
+HB.stepper('#st',ST,function(i){draw(i);});
+function perf(){
+  var a=parseInt($('#bm').value,10),b=parseInt($('#bk').value,10); if(!(a>=4&&a<=8))a=7; if(!(b>=2&&b<=6))b=3;
+  var bm=Math.pow(2,a),bk=Math.pow(2,b), sm=4*bk*2*bm, fl=2*bm*bm*bk, gb=4*bk*2*bm, acc=bm*bm/256;
+  setT('bmv',bm);setT('bkv',bk);setT('u_sm',(sm/1024).toFixed(1)+' KB');setT('u_ai',(fl/gb).toFixed(1));
+  setT('u_reg',acc<1?'<1':acc.toFixed(0));setT('u_fl',fmt(fl,1));setT('u_b',(gb/1024).toFixed(1)+' KB');
+  setT('u_warn', sm>49152?'smem > 48 KB':(acc>128?'spill risk':'ok'));
+}
+$('#bm').addEventListener('input',perf);$('#bk').addEventListener('input',perf);perf();
+}catch(e){console.error(e);}
+try{ HB.realRun("#run","curriculum/26-cutlass-and-cute",2); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

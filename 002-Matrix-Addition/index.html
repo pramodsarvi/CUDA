@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>002 · Matrix Addition — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.mat{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;max-width:380px}
+.mat div{aspect-ratio:1;border-radius:4px;background:var(--panel2);border:1px solid var(--line);font:10px var(--mono);display:flex;align-items:center;justify-content:center;color:var(--mute);transition:.2s}
+.mat div.rd{background:var(--hbm-bg);border-color:var(--hbm);color:var(--hbm)}
+.mat div.wr{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+.mat div.done{color:var(--ink)}
+.mats{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}
+.mats h4{margin:0 0 6px;font:600 12px var(--mono);color:var(--mute)}
+.mem{display:grid;grid-template-columns:repeat(50,1fr);gap:1px;margin-top:8px}
+.mem i{height:14px;background:var(--panel2)} .mem i.rd{background:var(--hbm)}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../001-Vector-Addition/index.html">◀ 001 Vector Addition</a>
+  <a class="nav" href="../003-Matrix-Vector-Multiplication/index.html">003 Mat-Vec ▶</a>
+</div></div>
+
+<header class="hero">
+  <div class="kicker">Example 002 · 2-D indexing</div>
+  <h1>Matrix Addition: mapping threads to a 2-D grid</h1>
+  <p class="lede">Three kernels add two 10×10 matrices — one thread per element (<code>MatrixAdd_B</code>), per row (<code>_C</code>) or per column (<code>_D</code>) — and the mapping decides whether memory accesses coalesce.</p>
+  <div class="chips"><span class="chip host">Host RAM + PCIe</span><span class="chip hbm">Global memory</span><span class="chip reg">Registers</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+<div class="split"><div class="body">
+<div class="controls"><label for="kSel">Kernel</label>
+<select id="kSel" aria-label="Choose kernel"><option value="B">MatrixAdd_B — one thread per element</option><option value="C">MatrixAdd_C — one thread per row</option><option value="D">MatrixAdd_D — one thread per column</option></select></div>
+<svg id="ideaSvg" viewBox="0 0 560 300" width="100%" role="img" aria-label="10 by 10 matrix showing which thread owns which element for the selected kernel"></svg>
+<p id="ideaTxt"></p>
+</div><div class="side">
+<h3>The launch in main()</h3>
+<p><code>dim3 dimBlock(32, 16)</code> → 512 threads per block. <code>dimGrid(ceil(10/32), ceil(10/16))</code> = <b>(1, 1)</b>. Only 10×10 = 100 of the 512 threads pass the guard <code>if (i &gt;= N || j &gt;= N) return;</code>.</p>
+<p>Matrices are stored <b>row-major</b>: element (i, j) lives at <code>i*N + j</code>. Neighbouring <i>j</i> values are neighbours in memory.</p>
+<div class="warn">In <code>MatrixAdd_B</code>, <code>i</code> (the <b>row</b>) comes from <code>threadIdx.x</code>. Threads of a warp differ in x, so they hit addresses N floats apart — <b>strided, not coalesced</b>. Swapping i/j would fix it.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+<div id="hier"></div>
+<p style="margin-top:12px">Addresses touched by <b>one warp's single load instruction</b> (first 50 floats of A, 200 B):</p>
+<div class="controls"><label for="pSel">pattern</label><select id="pSel" aria-label="access pattern"><option value="s">MatrixAdd_B as written (x → row)</option><option value="c">swapped (x → column)</option></select></div>
+<div class="mem" id="mem" aria-label="memory addresses touched by one warp"></div>
+<p id="memTxt"></p>
+</div><div class="side">
+<h3>Bytes moved</h3>
+<p>H→D: A and B, 2 × 400 B = <b>800 B</b>. Kernel: reads 8 B and writes 4 B per element = <b>1200 B</b> of global traffic. D→H: <b>400 B</b>.</p>
+<h3>No shared memory</h3>
+<p>Every element is read once and never reused, so shared memory cannot save any HBM traffic. The only lever is making each warp's accesses hit the fewest 32-byte sectors.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2>
+<div class="body">
+<div class="controls"><label for="sSel">Kernel to animate</label><select id="sSel" aria-label="Kernel to animate"><option value="B">MatrixAdd_B</option><option value="C">MatrixAdd_C</option><option value="D">MatrixAdd_D</option></select></div>
+<div id="step"></div>
+<div class="mats">
+  <div><h4>A + B (read, global)</h4><div class="mat" id="mA"></div></div>
+  <div><h4>C (written, global)</h4><div class="mat" id="mC"></div></div>
+</div>
+<div class="legend"><span style="--c:var(--hbm)">read this step</span><span style="--c:var(--accent)">written this step</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">MatrixAdd_B</span>(<span class="k">const float</span>* A, <span class="k">const float</span>* B, <span class="k">float</span>* C, <span class="k">int</span> N) {
+<span class="hl">    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;   <span class="c">// row</span></span>
+<span class="hl">    <span class="k">int</span> j = blockIdx.y * blockDim.y + threadIdx.y;   <span class="c">// column</span></span>
+    <span class="k">if</span> (i &gt;= N || j &gt;= N) { <span class="k">return</span>; }
+<span class="hl">    C[i*N+j] = A[i*N+j] + B[i*N+j];</span>
+}
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">MatrixAdd_C</span>(...) {        <span class="c">// one thread per ROW</span>
+    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="k">if</span> (i &lt; N) <span class="k">for</span> (<span class="k">int</span> j = <span class="s">0</span>; j &lt; N; j++) C[i*N+j] = A[i*N+j] + B[i*N+j];
+}
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">MatrixAdd_D</span>(...) {        <span class="c">// one thread per COLUMN</span>
+    <span class="k">int</span> j = blockIdx.y * blockDim.y + threadIdx.y;
+    <span class="k">if</span> (j &lt; N) <span class="k">for</span> (<span class="k">int</span> i = <span class="s">0</span>; i &lt; N; i++) C[i*N+j] = A[i*N+j] + B[i*N+j];
+}
+<span class="hl">dim3 dimBlock(<span class="s">32</span>, <span class="s">16</span>);</span>
+<span class="hl">dim3 dimGrid(ceil(N / <span class="s">32.0f</span>), ceil(N / <span class="s">16.0f</span>));</span>
+<span class="f">MatrixAdd_B</span>&lt;&lt;&lt;dimGrid, dimBlock&gt;&gt;&gt;(d_a, d_b, d_c, N);</pre>
+</div><div class="side">
+<h3>Annotations</h3>
+<p><b>2-D index</b>: x and y are independent; a warp is formed from consecutive <code>threadIdx.x</code> first.</p>
+<p><b>_C</b>: at each loop step, thread i touches row i → lanes are N floats apart (strided). Only 10 threads of work.</p>
+<p><b>_D</b>: at each step, thread j touches column j of the same row → lanes adjacent (coalesced). But its index uses <code>.y</code>, so it must be launched with threads along y.</p>
+<p><b>Rule of thumb</b>: let <code>threadIdx.x</code> index the fastest-varying (contiguous) dimension.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<div class="body">
+<div class="controls"><label for="nS">N = <output id="nO">4096</output></label><input type="range" id="nS" min="4" max="14" value="12" aria-label="log2 of matrix side"></div>
+<div class="grid3">
+  <div class="stat hbm"><div class="k">Useful HBM bytes (12 B/elem)</div><div class="v" id="sB">–</div></div>
+  <div class="stat"><div class="k">FLOPs (N²)</div><div class="v" id="sF">–</div></div>
+  <div class="stat bad"><div class="k">Arithmetic intensity</div><div class="v">0.083 F/B</div></div>
+  <div class="stat ok"><div class="k">Coalesced @ 900 GB/s</div><div class="v" id="sC">–</div></div>
+  <div class="stat bad"><div class="k">Strided (32 B sector per 4 B)</div><div class="v" id="sS">–</div></div>
+  <div class="stat"><div class="k">Sectors per warp load</div><div class="v">4 vs 32</div></div>
+</div>
+<p class="note">Strided access fetches a 32-byte sector for every 4-byte float (8× waste) unless L2/L1 caching rescues it. Memory-bound either way; layout decides how much of the bandwidth is useful.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager"><a class="prev" href="../001-Vector-Addition/index.html"><small>◀ Previous</small>001 · Vector Addition</a><a class="next" href="../003-Matrix-Vector-Multiplication/index.html"><small>Next ▶</small>003 · Matrix-Vector Multiplication</a></nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+  const N = 10, NS = 'http://www.w3.org/2000/svg';
+  function el(tag, a, t){ const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; }
+  const pal = ['#5b9dff','#2fb67c','#e0823d','#b083f0','#c9a227','#f06b5b','#76b900','#5bc8d6','#ff9bd2','#c3cdd9'];
+  const idea = document.getElementById('ideaSvg'), ideaTxt = document.getElementById('ideaTxt');
+  const texts = {
+    B: '100 threads, one per element. Thread (x=i, y=j) writes C[i][j]. Label = threadIdx.x.y.',
+    C: '10 threads (threadIdx.x = row). Each loops over j = 0…9 along its row. Colour = owning thread.',
+    D: '10 threads (threadIdx.y = column). Each loops over i = 0…9 down its column. Colour = owning thread.'
+  };
+  function drawIdea(k){
+    while (idea.firstChild) idea.removeChild(idea.firstChild);
+    idea.appendChild(el('text', {x: 10, y: 16, fill: '#8b97a8', 'font-size': 12}, 'C (10×10, row-major) — j →'));
+    for (let i = 0; i < N; i++) {
+      idea.appendChild(el('text', {x: 10, y: 44 + i*25, fill: '#8b97a8', 'font-size': 10}, 'i=' + i));
+      for (let j = 0; j < N; j++) {
+        const owner = k === 'C' ? i : k === 'D' ? j : (i + j) % 10;
+        idea.appendChild(el('rect', {x: 40 + j*25, y: 28 + i*25, width: 22, height: 22, rx: 3, fill: pal[owner], 'fill-opacity': k === 'B' ? .25 : .45, stroke: pal[owner]}));
+        if (k === 'B') idea.appendChild(el('text', {x: 51 + j*25, y: 43 + i*25, fill: '#e6edf3', 'font-size': 7, 'text-anchor': 'middle'}, i + '.' + j));
+      }
+    }
+    idea.appendChild(el('text', {x: 310, y: 50, fill: '#e6edf3', 'font-size': 12}, k === 'B' ? 'grid (1,1), block (32,16)' : 'one thread = one ' + (k === 'C' ? 'row' : 'column')));
+    idea.appendChild(el('text', {x: 310, y: 72, fill: '#8b97a8', 'font-size': 11}, k === 'B' ? '412 of 512 threads idle' : 'loop of 10 adds per thread'));
+    idea.appendChild(el('text', {x: 310, y: 94, fill: k === 'D' ? '#76b900' : '#f06b5b', 'font-size': 11}, k === 'D' ? 'warp lanes → adjacent addresses' : 'warp lanes → stride ' + N + ' floats'));
+    ideaTxt.textContent = texts[k];
+  }
+  const kSel = document.getElementById('kSel');
+  kSel.addEventListener('change', () => drawIdea(kSel.value)); drawIdea('B');
+
+  try { HB.hierarchy('#hier', ['host','hbm','reg'], {hbm: 'd_a, d_b, d_c — 400 B each (10×10 floats)', reg: 'i, j and the loaded A/B values per thread'}); } catch(e){}
+
+  const mem = document.getElementById('mem'), memCells = [];
+  for (let a = 0; a < 50; a++) { const d = document.createElement('i'); d.title = 'A[' + a + ']'; mem.appendChild(d); memCells.push(d); }
+  const pSel = document.getElementById('pSel'), memTxt = document.getElementById('memTxt');
+  function drawMem(){ const strided = pSel.value === 's';
+    memCells.forEach((c, a) => { c.className = (strided ? (a % N === 0) : (a < N)) ? 'rd' : ''; });
+    memTxt.innerHTML = strided ? 'Lanes 0–9 (j = 0) read A[0], A[10], A[20]… — 10 floats spread over 10 different 32-byte sectors.' : 'Lanes 0–9 read A[0…9] — 40 contiguous bytes, 2 sectors. At N ≥ 32 a whole warp reads one 128-byte line.'; }
+  pSel.addEventListener('change', drawMem); drawMem();
+
+  // stepper
+  const mA = document.getElementById('mA'), mC = document.getElementById('mC'), cA = [], cC = [];
+  for (let e = 0; e < N*N; e++) { const a = document.createElement('div'); a.textContent = '3'; mA.appendChild(a); cA.push(a); const c = document.createElement('div'); c.textContent = '0'; mC.appendChild(c); cC.push(c); }
+  const sSel = document.getElementById('sSel'); let stepHost = document.getElementById('step');
+  function build(k){
+    const steps = [];
+    if (k === 'B') {
+      for (let j = 0; j < N; j++) steps.push({title: 'threadIdx.y = ' + j, text: `Warp with lanes x = 0…9 at y = ${j}: one instruction writes column ${j} (C[i*10+${j}] for i = 0…9). Addresses are 10 floats apart → strided global access.`, set: e => e % N === j, upto: e => e % N <= j});
+    } else if (k === 'C') {
+      for (let j = 0; j < N; j++) steps.push({title: 'loop j = ' + j, text: `All 10 threads (one per row) execute iteration j=${j} together: they touch column ${j}. Lanes are a row apart → strided, 10 sectors per load.`, set: e => e % N === j, upto: e => e % N <= j});
+    } else {
+      for (let i = 0; i < N; i++) steps.push({title: 'loop i = ' + i, text: `All 10 threads (one per column) execute iteration i=${i}: they touch row ${i}, A[${i*10}…${i*10+9}] — contiguous → coalesced.`, set: e => Math.floor(e / N) === i, upto: e => Math.floor(e / N) <= i});
+    }
+    steps.push({title: 'Done', text: 'C = A + B = 3.00 everywhere; cudaMemcpy brings 400 B back to the host.', set: () => false, upto: () => true});
+    const fresh = document.createElement('div'); fresh.id = 'step'; stepHost.replaceWith(fresh); stepHost = fresh;
+    HB.stepper(stepHost, steps, (i, s) => {
+      for (let e = 0; e < N*N; e++) { const now = s.set(e), done = s.upto(e);
+        cA[e].className = now ? 'rd' : ''; cC[e].className = now ? 'wr' : done ? 'done' : ''; cC[e].textContent = done ? '3' : '0'; }
+    });
+  }
+  sSel.addEventListener('change', () => build(sSel.value)); build('B');
+
+  const s = document.getElementById('nS');
+  function fmtB(b){ const u = ['B','KB','MB','GB']; let k = 0; while (b >= 1024 && k < 3) { b /= 1024; k++; } return b.toFixed(b < 10 ? 2 : 0) + ' ' + u[k]; }
+  function fmtT(t){ if (!isFinite(t)) return '–'; return t < 1e-3 ? (t*1e6).toFixed(1) + ' µs' : (t*1e3).toFixed(2) + ' ms'; }
+  function upd(){ const p = Math.max(4, Math.min(14, parseInt(s.value, 10) || 12)), n = Math.pow(2, p), e = n*n;
+    document.getElementById('nO').textContent = n;
+    document.getElementById('sB').textContent = fmtB(12*e);
+    document.getElementById('sF').textContent = e.toLocaleString();
+    document.getElementById('sC').textContent = fmtT(12*e/900e9);
+    document.getElementById('sS').textContent = fmtT(8*12*e/900e9); }
+  s.addEventListener('input', upd); upd();
+  HB.realRun('#run', '002-Matrix-Addition', 1);
+})();
+</script>
+</body>
+</html>

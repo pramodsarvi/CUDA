@@ -1,0 +1,4 @@
+8-bit table: ppl 77.23 -> 77.26   KL 0.00009   top1-flip 2.300%
+6-bit table: ppl 77.23 -> 77.46   KL 0.00161   top1-flip 8.000%
+4-bit table: ppl 77.23 -> 80.70   KL 0.03087   top1-flip 25.200%
+3-bit table: ppl 77.23 -> 95.05   KL 0.16735   top1-flip 49.200%

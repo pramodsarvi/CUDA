@@ -1,0 +1,4 @@
+GPU 0: NVIDIA GeForce RTX 4070 Laptop GPU  sm_89  SMs=36
+  WMMA / mma.sync with FP16 inputs: yes
+  BF16, TF32, m16n8k16 mma.sync, ldmatrix, cp.async: yes (Ampere+)
+  FP8 mma (Ada and later): yes

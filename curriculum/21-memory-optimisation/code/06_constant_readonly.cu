@@ -1,4 +1,4 @@
-// 06_constant_readonly.cu -- UNTESTED here.
+// 06_constant_readonly.cu -- verified on GPU (RTX 4070, CUDA 13.0).
 // Build: nvcc -O3 -arch=sm_80 -o constro 06_constant_readonly.cu
 // Run:   ./constro
 // Compares where a small read-only table (coefficients) lives:
@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__);exit(1);}}while(0)
 #define M 64
 __constant__ float c_tab[M];                        // 64 KB total constant space per module
 

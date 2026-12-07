@@ -1,0 +1,4 @@
+tiny  LCS(ABCB,BDCB)  gpu=3 cpu=3 expected=3
+tiny  EDIT(kitten,sitting) gpu=3 cpu=3 expected=3
+LCS   n=2000 m=2500 gpu=1447 cpu=1447 -> PASS
+EDIT  n=2000 m=2500 gpu=1248 cpu=1248 -> PASS

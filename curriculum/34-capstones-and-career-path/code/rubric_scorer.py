@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# RUN_ARGS: --demo
 """
 Capstone rubric scorer.
 Run:   python3 rubric_scorer.py            (interactive; stdlib only)

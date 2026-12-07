@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>006 · Timing With Events — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.tl{position:relative;margin:10px 0 4px}
+.lane{display:flex;align-items:center;gap:8px;margin:6px 0}
+.lane .nm{width:80px;font:600 12px var(--mono);color:var(--mute);flex:none}
+.track{position:relative;flex:1;height:34px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.blk{position:absolute;top:4px;height:24px;border-radius:4px;font:10px var(--mono);display:flex;align-items:center;justify-content:center;color:#0b0f14;opacity:.25;transition:.25s;white-space:nowrap;overflow:hidden}
+.blk.on{opacity:1;box-shadow:0 0 0 2px #fff inset}
+.blk.past{opacity:.85}
+.ev{position:absolute;top:0;width:3px;height:100%;background:var(--accent)}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../005-Tiled-Matrix-Multiply/index.html">◀ 005 Tiled MatMul</a>
+  <a class="nav" href="../007-Streams/index.html">007 Streams ▶</a>
+</div></div>
+
+<header class="hero">
+  <div class="kicker">Example 006 · Measuring</div>
+  <h1>Timing kernels with CUDA events</h1>
+  <p class="lede"><code>timeKernel</code> brackets 10 launches of <code>matmulNaive</code> / <code>matmulTiled</code> (N = 1024) with <code>cudaEventRecord(start/stop)</code>, so the GPU itself timestamps when the work actually ran — not when the CPU queued it.</p>
+  <div class="chips"><span class="chip host">CPU timeline</span><span class="chip hbm">Global memory</span><span class="chip smem">Shared tiles</span><span class="chip reg">Registers</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+<div class="split"><div class="body">
+<svg viewBox="0 0 640 260" width="100%" role="img" aria-label="Two timelines: the CPU queues launches in microseconds and returns, the GPU executes them later; events start and stop are stamped on the GPU timeline around ten kernel runs">
+  <text x="10" y="18" fill="#8b97a8" font-size="12">Launches are asynchronous: the CPU only enqueues work into the default stream</text>
+  <text x="10" y="62" fill="#b083f0" font-size="12">CPU</text>
+  <line x1="60" y1="58" x2="630" y2="58" stroke="#2a3342" stroke-width="2"/>
+  <g id="cpuG"></g>
+  <text x="10" y="142" fill="#76b900" font-size="12">GPU</text>
+  <line x1="60" y1="138" x2="630" y2="138" stroke="#2a3342" stroke-width="2"/>
+  <g id="gpuG"></g>
+  <text x="60" y="200" fill="#e6edf3" font-size="12">cudaEventElapsedTime(&amp;ms, start, stop) = GPU stop − GPU start</text>
+  <text x="60" y="220" fill="#8b97a8" font-size="11">÷ REPS (10) → average kernel time. Resolution ≈ 0.5 µs.</text>
+  <text x="60" y="244" fill="#f06b5b" font-size="11">A CPU timer around the launches alone would measure only the ~µs of enqueueing.</text>
+</svg>
+</div><div class="side">
+<h3>Recipe in timing.cu</h3>
+<p>1. <b>Warm-up</b> launch (first launch pays module load / clocks ramp).</p>
+<p>2. <code>cudaEventRecord(start)</code> — a marker enqueued in stream 0.</p>
+<p>3. 10 back-to-back kernel launches.</p>
+<p>4. <code>cudaEventRecord(stop)</code>, then <code>cudaEventSynchronize(stop)</code> blocks the CPU until the GPU reaches it.</p>
+<p>5. Elapsed ms ÷ 10, then <code>GFLOP/s = 2N³ / (ms·10⁶)</code>.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+<div id="hier"></div>
+<svg viewBox="0 0 640 170" width="100%" role="img" aria-label="Matrices of 4 MB each live in global memory; the tiled kernel stages 2 KB tiles in shared memory; events live in the GPU command stream" style="margin-top:12px">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c3cdd9"/></marker></defs>
+  <rect x="10" y="20" width="180" height="130" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+  <text x="22" y="42" fill="#e0823d" font-size="13">Global (HBM)</text>
+  <text x="22" y="66" fill="#e6edf3" font-size="11">dA, dB, dC 1024²</text>
+  <text x="22" y="84" fill="#e6edf3" font-size="11">= 4 MiB each, 12 MiB</text>
+  <text x="22" y="110" fill="#8b97a8" font-size="10">fits in a big L2 (40–50 MB)</text>
+  <rect x="250" y="20" width="160" height="60" rx="10" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/>
+  <text x="262" y="42" fill="#2fb67c" font-size="12">Shared (tiled only)</text>
+  <text x="262" y="62" fill="#e6edf3" font-size="11">As+Bs 2 KB / block</text>
+  <rect x="250" y="95" width="160" height="55" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+  <text x="262" y="117" fill="#5b9dff" font-size="12">Registers</text>
+  <text x="262" y="137" fill="#e6edf3" font-size="11">sum per thread</text>
+  <rect x="470" y="20" width="160" height="130" rx="10" fill="rgba(118,185,0,.1)" stroke="#76b900"/>
+  <text x="482" y="42" fill="#76b900" font-size="12">Stream 0 queue</text>
+  <text x="482" y="66" fill="#e6edf3" font-size="11">[start event]</text>
+  <text x="482" y="84" fill="#e6edf3" font-size="11">[kernel ×10]</text>
+  <text x="482" y="102" fill="#e6edf3" font-size="11">[stop event]</text>
+  <text x="482" y="126" fill="#8b97a8" font-size="10">timestamps on-GPU</text>
+  <path d="M190 60H248" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M330 80V93" stroke="#2fb67c" stroke-width="2" marker-end="url(#ar)"/>
+</svg>
+</div><div class="side">
+<h3>What is being timed</h3>
+<p>The same kernels as <a href="../005-Tiled-Matrix-Multiply/index.html">005</a>, at N = 1024: 64×64 blocks of 16×16 threads.</p>
+<p><b>Naive</b>: every thread issues 2048 global loads; the caches catch much of the reuse but L1/L2 bandwidth becomes the limit.</p>
+<p><b>Tiled</b>: 128 global loads per thread (64 phases × 2), the rest come from shared memory.</p>
+<div class="note">Because all 12 MiB fit in L2 on big GPUs, repeated runs are partly L2-resident — one reason warm-up and averaging matter.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2>
+<div class="body">
+<div id="step"></div>
+<div class="tl">
+  <div class="lane"><span class="nm">CPU</span><div class="track" id="cpuT"></div></div>
+  <div class="lane"><span class="nm">GPU s0</span><div class="track" id="gpuT"></div></div>
+</div>
+<div class="legend"><span style="--c:var(--host)">host call</span><span style="--c:var(--accent)">event marker</span><span style="--c:var(--smem)">kernel running</span><span style="--c:var(--bad)">CPU blocked waiting</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="k">float</span> <span class="f">timeKernel</span>(Kernel k, dim3 grid, dim3 block, ...) {
+    cudaEvent_t start, stop;
+    CHECK(<span class="f">cudaEventCreate</span>(&amp;start));
+    CHECK(<span class="f">cudaEventCreate</span>(&amp;stop));
+<span class="hl">    k&lt;&lt;&lt;grid, block&gt;&gt;&gt;(a, b, c, n);      <span class="c">// warm-up run</span></span>
+    CHECK(<span class="f">cudaGetLastError</span>());
+    <span class="k">const int</span> REPS = <span class="s">10</span>;
+<span class="hl">    CHECK(<span class="f">cudaEventRecord</span>(start));</span>
+    <span class="k">for</span> (<span class="k">int</span> i = <span class="s">0</span>; i &lt; REPS; i++) k&lt;&lt;&lt;grid, block&gt;&gt;&gt;(a, b, c, n);
+<span class="hl">    CHECK(<span class="f">cudaEventRecord</span>(stop));</span>
+<span class="hl">    CHECK(<span class="f">cudaEventSynchronize</span>(stop));   <span class="c">// wait until 'stop' has happened</span></span>
+    <span class="k">float</span> ms = <span class="s">0</span>;
+<span class="hl">    CHECK(<span class="f">cudaEventElapsedTime</span>(&amp;ms, start, stop));</span>
+    CHECK(<span class="f">cudaEventDestroy</span>(start)); CHECK(<span class="f">cudaEventDestroy</span>(stop));
+    <span class="k">return</span> ms / REPS;
+}
+<span class="c">// main: N = 1024, flops = 2.0*N*N*N</span>
+printf(<span class="s">"naive: %8.3f ms  %7.1f GFLOP/s\n"</span>, tn, flops / (tn * <span class="s">1e6</span>));</pre>
+</div><div class="side">
+<h3>Annotations</h3>
+<p><b>Warm-up</b> is not timed: first launch includes lazy module loading.</p>
+<p><b><code>cudaEventRecord</code></b> enqueues a marker; the timestamp is taken when the GPU reaches it in stream order.</p>
+<p><b><code>cudaEventSynchronize</code></b> is required — without it, <code>ElapsedTime</code> returns <code>cudaErrorNotReady</code>.</p>
+<p><b>Units</b>: FLOP ÷ (ms · 10⁶) = GFLOP/s, since 1 ms = 10⁻³ s and 1 GFLOP = 10⁹ FLOP.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<div class="body">
+<div class="controls"><label for="mS">measured time per run: <output id="mO">1.00</output> ms</label><input type="range" id="mS" min="0" max="100" value="50" aria-label="measured kernel time, log scale from 0.1 to 10 milliseconds"></div>
+<div class="grid3">
+  <div class="stat"><div class="k">FLOPs per run (2·1024³)</div><div class="v">2.15 G</div></div>
+  <div class="stat ok"><div class="k">Achieved throughput</div><div class="v" id="sG">–</div></div>
+  <div class="stat hbm"><div class="k">Min HBM traffic (A+B+C)</div><div class="v">12.6 MB</div></div>
+  <div class="stat"><div class="k">Implied BW if only min traffic</div><div class="v" id="sB">–</div></div>
+  <div class="stat"><div class="k">Total timed span (×10)</div><div class="v" id="sS">–</div></div>
+  <div class="stat bad"><div class="k">Launch overhead share (~5 µs)</div><div class="v" id="sL">–</div></div>
+</div>
+<p class="note">Turn a time into a rate and compare it with the hardware: a modern GPU peaks at tens of TFLOP/s FP32. Naive kernels typically land at a few hundred GFLOP/s to ~1–2 TFLOP/s; tiled is usually 1.5–3× faster.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager"><a class="prev" href="../005-Tiled-Matrix-Multiply/index.html"><small>◀ Previous</small>005 · Tiled Matrix Multiply</a><a class="next" href="../007-Streams/index.html"><small>Next ▶</small>007 · Streams</a></nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, a, t){ const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; }
+  const cpu = document.getElementById('cpuG'), gpu = document.getElementById('gpuG');
+  cpu.appendChild(el('rect', {x: 62, y: 48, width: 30, height: 20, rx: 3, fill: '#b083f0'})); cpu.appendChild(el('text', {x: 64, y: 84, fill: '#8b97a8', 'font-size': 9}, 'warm'));
+  cpu.appendChild(el('rect', {x: 96, y: 46, width: 4, height: 24, fill: '#76b900'}));
+  for (let r = 0; r < 10; r++) cpu.appendChild(el('rect', {x: 104 + r*8, y: 50, width: 6, height: 16, rx: 1, fill: '#b083f0'}));
+  cpu.appendChild(el('rect', {x: 186, y: 46, width: 4, height: 24, fill: '#76b900'}));
+  cpu.appendChild(el('rect', {x: 194, y: 50, width: 400, height: 16, rx: 3, fill: 'rgba(240,107,91,.35)', stroke: '#f06b5b'}));
+  cpu.appendChild(el('text', {x: 300, y: 62, fill: '#e6edf3', 'font-size': 10}, 'cudaEventSynchronize(stop) — CPU waits'));
+  gpu.appendChild(el('rect', {x: 100, y: 128, width: 40, height: 20, rx: 3, fill: 'rgba(47,182,124,.5)'}));
+  gpu.appendChild(el('text', {x: 102, y: 164, fill: '#8b97a8', 'font-size': 9}, 'warm-up'));
+  gpu.appendChild(el('rect', {x: 142, y: 116, width: 3, height: 44, fill: '#76b900'})); gpu.appendChild(el('text', {x: 130, y: 112, fill: '#76b900', 'font-size': 10}, 'start'));
+  for (let r = 0; r < 10; r++) gpu.appendChild(el('rect', {x: 148 + r*44.5, y: 128, width: 42, height: 20, rx: 3, fill: 'rgba(47,182,124,.85)'}));
+  gpu.appendChild(el('rect', {x: 593, y: 116, width: 3, height: 44, fill: '#76b900'})); gpu.appendChild(el('text', {x: 580, y: 112, fill: '#76b900', 'font-size': 10}, 'stop'));
+  gpu.appendChild(el('path', {d: 'M143 176H595', stroke: '#76b900', 'stroke-width': 1.5}));
+  gpu.appendChild(el('text', {x: 330, y: 190, fill: '#76b900', 'font-size': 10}, 'elapsed'));
+
+  try { HB.hierarchy('#hier', ['host','hbm','l2','smem','reg'], {host: 'CPU enqueues launches + events; blocks only at cudaEventSynchronize', smem: 'matmulTiled: As/Bs 2 KB per block (naive: none)'}); } catch(e){}
+
+  // timeline stepper
+  const cpuT = document.getElementById('cpuT'), gpuT = document.getElementById('gpuT');
+  function blk(track, x, w, color, label){ const d = document.createElement('div'); d.className = 'blk'; d.style.left = x + '%'; d.style.width = w + '%'; d.style.background = color; d.textContent = label; track.appendChild(d); return d; }
+  const B = {
+    cw: blk(cpuT, 1, 6, 'var(--host)', 'warm'),
+    cs: blk(cpuT, 8, 3, 'var(--accent)', 'rec'),
+    cl: blk(cpuT, 12, 12, 'var(--host)', '10 launches'),
+    ce: blk(cpuT, 25, 3, 'var(--accent)', 'rec'),
+    cy: blk(cpuT, 29, 65, 'var(--bad)', 'EventSynchronize: blocked'),
+    cr: blk(cpuT, 95, 4, 'var(--host)', 'ms'),
+    gw: blk(gpuT, 3, 8, 'var(--smem)', 'warm-up'),
+    gs: blk(gpuT, 11.5, 1, 'var(--accent)', ''),
+    gk: blk(gpuT, 13, 79, 'var(--smem)', 'kernel × 10'),
+    ge: blk(gpuT, 92.5, 1, 'var(--accent)', '')
+  };
+  const seq = [
+    {on: ['cw','gw'], title: 'Warm-up launch', text: 'CPU enqueues one launch and returns in microseconds; the GPU starts running it. Not timed.'},
+    {on: ['cs'], title: 'cudaEventRecord(start)', text: 'Enqueues the start marker behind the warm-up kernel in stream 0.'},
+    {on: ['gs'], title: 'GPU reaches start', text: 'Only once the warm-up finishes does the GPU write the start timestamp.'},
+    {on: ['cl'], title: '10 launches', text: 'The CPU fires 10 launches into the queue — they cost only enqueue time on the CPU.'},
+    {on: ['gk'], title: 'GPU executes 10 kernels', text: 'They run back to back; each reads A and B from HBM / L2 (and, if tiled, through shared memory).'},
+    {on: ['ce','cy'], title: 'Record stop + synchronize', text: 'The stop marker is enqueued; <code>cudaEventSynchronize(stop)</code> blocks the CPU until the GPU gets there.'},
+    {on: ['ge'], title: 'GPU reaches stop', text: 'Stop timestamp written right after kernel #10 completes; CPU is released.'},
+    {on: ['cr'], title: 'cudaEventElapsedTime', text: 'Returns stop − start in ms (GPU clock). Divide by REPS = 10.'}
+  ];
+  const keys = Object.keys(B);
+  HB.stepper('#step', seq, i => { const seen = new Set(); for (let j = 0; j < i; j++) seq[j].on.forEach(k => seen.add(k));
+    keys.forEach(k => { B[k].className = 'blk' + (seq[i].on.includes(k) ? ' on' : seen.has(k) ? ' past' : ''); }); });
+
+  const mS = document.getElementById('mS'), FL = 2*Math.pow(1024, 3), BY = 3*1024*1024*4;
+  function upd(){ let v = parseFloat(mS.value); if (!isFinite(v)) v = 50; v = Math.max(0, Math.min(100, v));
+    const ms = Math.pow(10, -1 + 2*v/100);
+    document.getElementById('mO').textContent = ms.toFixed(ms < 1 ? 3 : 2);
+    const gf = FL / (ms*1e6);
+    document.getElementById('sG').textContent = gf >= 1000 ? (gf/1000).toFixed(2) + ' TFLOP/s' : gf.toFixed(0) + ' GFLOP/s';
+    document.getElementById('sB').textContent = (BY / (ms*1e-3) / 1e9).toFixed(1) + ' GB/s';
+    document.getElementById('sS').textContent = (ms*10).toFixed(2) + ' ms';
+    document.getElementById('sL').textContent = (100 * 0.005 / (ms + 0.005)).toFixed(1) + ' %'; }
+  mS.addEventListener('input', upd); upd();
+  HB.realRun('#run', '006-Timing-With-Events', 1);
+})();
+</script>
+</body>
+</html>

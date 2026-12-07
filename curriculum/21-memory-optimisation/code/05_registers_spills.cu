@@ -1,4 +1,4 @@
-// 05_registers_spills.cu -- UNTESTED here.
+// 05_registers_spills.cu -- verified on GPU (RTX 4070, CUDA 13.0).
 // Build (inspect resource use!):
 //   nvcc -O3 -arch=sm_80 -Xptxas -v -o regs 05_registers_spills.cu
 // Then force a cap and watch spills appear:

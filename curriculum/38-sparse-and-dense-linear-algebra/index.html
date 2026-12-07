@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 38 · Sparse and Dense Linear Algebra — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+  .prog{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .prog div{font:12px var(--mono);padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:#0a0d12}
+  .prog b{color:var(--accent);font-weight:600}
+  .mat{display:grid;grid-template-columns:repeat(4,42px);gap:3px}
+  .mat div,.arr div{height:36px;display:flex;align-items:center;justify-content:center;border-radius:5px;font:600 13px var(--mono);border:1px solid var(--line);background:var(--panel2);transition:.25s;flex-direction:column}
+  .mat div.z{color:#3b4555}
+  .mat div.on,.arr div.on{background:var(--hbm-bg);border-color:var(--hbm);color:var(--hbm)}
+  .mat div.nz{color:var(--ink)}
+  .arr{display:flex;gap:3px;flex-wrap:wrap;margin:4px 0}
+  .arr div{min-width:38px}
+  .arr div small{font:9px var(--mono);color:var(--mute)}
+  .arr div.pad{color:#3b4555;border-style:dashed}
+  .arr div.reg{background:var(--reg-bg);border-color:var(--reg);color:var(--reg)}
+  .arr div.ok{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+  .rowlab{font:11px var(--mono);color:var(--mute);margin-top:8px}
+  .fmt{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start}
+  @media(max-width:640px){.fmt{grid-template-columns:1fr}}
+  table.t{width:100%;border-collapse:collapse;font-size:13px}
+  table.t td,table.t th{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left}
+  table.t th{color:var(--mute);font:600 11px var(--mono);text-transform:uppercase}
+  footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a>
+  <span class="sp"></span>
+  <a class="nav" href="../37-graph-algorithms/index.html">◀ 37 Graphs</a>
+  <a class="nav" href="../39-scientific-and-classic-algorithms/index.html">39 Scientific ▶</a>
+</div></nav>
+
+<header class="hero">
+  <div class="kicker">Module 38 · Sparse &amp; Dense Linear Algebra</div>
+  <h1>SpMV formats, blocked LU, CG and batched tiny solves</h1>
+  <p class="lede">Sparse kernels are a fight for bytes (choose the format that coalesces), dense kernels are a fight to turn BLAS-2 into BLAS-3 (delay updates into one GEMM).</p>
+  <div class="chips"><span class="chip hbm">HBM · 12 B per nonzero</span><span class="chip l2">L2 · x[] gathers</span><span class="chip smem">Shared · GEMM tiles of L21/U12</span><span class="chip reg">Registers · warp partials, tiny matrices</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+  <div class="split"><div class="body">
+    <div class="controls" role="tablist" aria-label="Sparse format">
+      <button data-f="csr" class="primary">CSR</button><button data-f="coo">COO</button><button data-f="ell">ELL</button><button data-f="hyb">HYB (K=1)</button>
+    </div>
+    <div class="fmt">
+      <div><div class="rowlab">A (4×4, nnz = 7) · x = [1 2 3 4]</div><div class="mat" id="matA"></div>
+        <div class="rowlab">y = A·x</div><div class="arr" id="yA"></div></div>
+      <div id="fmtView"></div>
+    </div>
+    <svg viewBox="0 0 620 170" width="100%" role="img" aria-labelledby="luT" style="margin-top:14px">
+      <title id="luT">Right-looking blocked LU: panel, TRSM, then the GEMM trailing update that carries almost all the flops</title>
+      <rect x="20" y="10" width="150" height="150" fill="none" stroke="#2a3342"/>
+      <rect x="20" y="10" width="30" height="30" fill="rgba(240,107,91,.3)" stroke="var(--bad)"/>
+      <rect x="20" y="40" width="30" height="120" fill="rgba(240,107,91,.14)" stroke="var(--bad)"/>
+      <rect x="50" y="10" width="120" height="30" fill="rgba(91,157,255,.2)" stroke="var(--reg)"/>
+      <rect x="50" y="40" width="120" height="120" fill="rgba(47,182,124,.2)" stroke="var(--smem)"/>
+      <text x="35" y="30" text-anchor="middle" fill="#e6edf3" font-size="10">A11</text>
+      <text x="35" y="100" text-anchor="middle" fill="var(--bad)" font-size="10">A21</text>
+      <text x="110" y="30" text-anchor="middle" fill="var(--reg)" font-size="10">A12 → U12</text>
+      <text x="110" y="104" text-anchor="middle" fill="var(--smem)" font-size="11">A22 −= L21·U12</text>
+      <text x="190" y="30" fill="var(--bad)" font-size="12">1 PANEL: unblocked LU of the thin strip (latency-bound)</text>
+      <text x="190" y="58" fill="var(--reg)" font-size="12">2 TRSM: U12 = L11⁻¹ A12 (columns independent)</text>
+      <text x="190" y="86" fill="var(--smem)" font-size="12">3 GEMM: rank-nb update, AI ≈ nb/8 flop/B</text>
+      <text x="190" y="114" fill="#c3cdd9" font-size="12">4 recurse on A22 · flops 2/3 n³</text>
+      <text x="190" y="142" fill="#8b97a8" font-size="11">Cholesky: POTRF→TRSM→SYRK/GEMM (n³/3) · QR: compact WY, TSQR</text>
+    </svg>
+    <div class="prog" aria-label="Programs in this module">
+      <div><b>spmv_formats.cu</b> CSR-scalar · CSR-vector · ELL · COO · HYB</div>
+      <div><b>blocked_lu.cu</b> panel → TRSM → GEMM, NB = 32</div>
+      <div><b>cg_gpu.cu</b> CG on 2-D Poisson, CSR-vector SpMV</div>
+      <div><b>batched_small.cu</b> thread per N×N matrix in registers</div>
+      <div><b>dense_algos_cpu.py</b> LU / Cholesky / QR / CG reference</div>
+    </div>
+  </div>
+  <div class="side">
+    <h3>Format cheat-table</h3>
+    <table class="t">
+      <tr><th>Format</th><th>Map</th><th>Weakness</th></tr>
+      <tr><td>CSR-scalar</td><td>thread / row</td><td>uncoalesced, imbalance</td></tr>
+      <tr><td>CSR-vector</td><td>warp / row + shuffle</td><td>idle lanes on short rows</td></tr>
+      <tr><td>ELL</td><td>thread / row, column-major</td><td>padding; one long row ruins K</td></tr>
+      <tr><td>COO</td><td>thread / nnz + atomics</td><td>16 B/nnz, atomics</td></tr>
+      <tr><td>HYB</td><td>ELL(K) + COO overflow</td><td>tuning K</td></tr>
+    </table>
+    <div class="note"><b>CG</b> per iteration: 1 SpMV, 2 dots, 3 vector updates; AI ≈ 0.1; iterations ∝ √κ. Every dot is a global sync point: keep scalars on device, fuse, or capture a CUDA Graph.</div>
+    <div class="tip"><b>Batched small:</b> N ≤ ~8 → one thread per matrix in registers, interleaved layout <code>A[(i·N+j)·batch + b]</code> so neighbouring threads read neighbouring words.</div>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+  <div class="split"><div class="body">
+    <svg viewBox="0 0 620 270" width="100%" role="img" aria-labelledby="dmT">
+      <title id="dmT">CSR-vector SpMV data flow: val and col streamed from HBM, x gathered through L2, warp partial sums in registers, shuffle reduction, y written</title>
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8b97a8"/></marker></defs>
+      <rect x="10" y="10" width="600" height="62" rx="8" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/>
+      <text x="22" y="30" fill="var(--hbm)" font-size="13">HBM · val[nnz] 8 B + col[nnz] 4 B = 12 B per nonzero, streamed</text>
+      <text x="22" y="50" fill="#c3cdd9" font-size="11">rowptr 4(n+1) B · y 8n B written once · 2 flops per nonzero → AI ≤ 1/6</text>
+      <text x="22" y="64" fill="#8b97a8" font-size="11">tiny example: 104 B matrix + 32 B x + 32 B y = 168 B for 14 flops (AI 0.083)</text>
+      <rect x="10" y="98" width="290" height="58" rx="8" fill="rgba(201,162,39,.14)" stroke="var(--l2)"/>
+      <text x="22" y="120" fill="var(--l2)" font-size="13">L2 · x[col[k]] gathers</text>
+      <text x="22" y="140" fill="#8b97a8" font-size="11">random 8 B reads; reuse depends on structure</text>
+      <rect x="320" y="98" width="290" height="58" rx="8" fill="rgba(91,157,255,.14)" stroke="var(--reg)"/>
+      <text x="332" y="120" fill="var(--reg)" font-size="13">Registers · double s per lane</text>
+      <text x="332" y="140" fill="#8b97a8" font-size="11">lane k = ptr[r]+lane, +32 per iteration</text>
+      <path d="M465 72 L465 96" stroke="#8b97a8" marker-end="url(#ar)"/>
+      <path d="M150 156 L380 182" stroke="#8b97a8" marker-end="url(#ar)"/>
+      <rect x="320" y="184" width="290" height="74" rx="8" fill="rgba(91,157,255,.08)" stroke="var(--reg)" stroke-dasharray="4 3"/>
+      <text x="332" y="204" fill="var(--reg)" font-size="13">__shfl_down_sync 16,8,4,2,1</text>
+      <text x="332" y="224" fill="#8b97a8" font-size="11">5 register-to-register steps, no smem</text>
+      <text x="332" y="244" fill="var(--accent)" font-size="11">lane 0 writes y[r] (8 B)</text>
+      <rect x="10" y="184" width="290" height="74" rx="8" fill="rgba(47,182,124,.14)" stroke="var(--smem)"/>
+      <text x="22" y="204" fill="var(--smem)" font-size="13">Shared · blocked LU GEMM tiles</text>
+      <text x="22" y="224" fill="#c3cdd9" font-size="11">L21 and U12 tiles reused across A22</text>
+      <text x="22" y="244" fill="#8b97a8" font-size="11">A22 element: 16 B read+write for 2·nb flops</text>
+    </svg>
+  </div>
+  <div class="side"><div id="mh"></div></div></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Step through: CSR-vector SpMV, one warp per row</h2>
+  <div class="body">
+    <div id="st"></div>
+    <div class="grid2">
+      <div>
+        <div class="rowlab">val[ ] / col[ ] (lanes of the active warp read these)</div>
+        <div class="arr" id="valB"></div>
+        <div class="arr" id="colB"></div>
+        <div class="rowlab">rowptr</div>
+        <div class="arr" id="ptrB"></div>
+      </div>
+      <div>
+        <div class="rowlab">lane partials s (registers; first 4 of 32 lanes shown)</div>
+        <div class="arr" id="laneB"></div>
+        <div class="rowlab">y[ ]</div>
+        <div class="arr" id="yB"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+  <div class="split"><div class="body">
+<pre class="code"><span class="c">// (2) CSR vector: one WARP per row. Lanes read consecutive nnz (coalesced), then warp-shuffle reduce.</span>
+<span class="k">__global__ void</span> <span class="f">csr_vector</span>(<span class="k">int</span> n, <span class="k">const int</span>* ptr, <span class="k">const int</span>* col, <span class="k">const double</span>* val,
+                           <span class="k">const double</span>* x, <span class="k">double</span>* y) {
+<span class="hl">  <span class="k">int</span> gtid = blockIdx.x * blockDim.x + threadIdx.x, r = gtid &gt;&gt; <span class="s">5</span>, lane = gtid &amp; <span class="s">31</span>;</span>
+  <span class="k">if</span> (r &gt;= n) <span class="k">return</span>;                              <span class="c">// whole warp exits together</span>
+  <span class="k">double</span> s = <span class="s">0</span>;
+<span class="hl">  <span class="k">for</span> (<span class="k">int</span> k = ptr[r] + lane; k &lt; ptr[r+<span class="s">1</span>]; k += <span class="s">32</span>) s += val[k] * x[col[k]];</span>
+<span class="hl">  <span class="k">for</span> (<span class="k">int</span> o = <span class="s">16</span>; o &gt; <span class="s">0</span>; o &gt;&gt;= <span class="s">1</span>) s += <span class="f">__shfl_down_sync</span>(<span class="s">0xffffffffu</span>, s, o);</span>
+  <span class="k">if</span> (lane == <span class="s">0</span>) y[r] = s;
+}
+
+<span class="c">// (3) ELL: slot j of row r at [j*n + r] → thread-per-row loads coalesce</span>
+<span class="k">__global__ void</span> <span class="f">ell_k</span>(<span class="k">int</span> n, <span class="k">int</span> K, <span class="k">const int</span>* col, <span class="k">const double</span>* val, <span class="k">const double</span>* x, <span class="k">double</span>* y) {
+  <span class="k">int</span> r = blockIdx.x * blockDim.x + threadIdx.x;
+  <span class="k">if</span> (r &lt; n) { <span class="k">double</span> s = <span class="s">0</span>;
+<span class="hl">    <span class="k">for</span> (<span class="k">int</span> j = <span class="s">0</span>; j &lt; K; j++) { <span class="k">int</span> c = col[j * n + r]; <span class="k">if</span> (c &gt;= <span class="s">0</span>) s += val[j * n + r] * x[c]; }</span>
+    y[r] += s; }                      <span class="c">// += so HYB can add the COO part afterwards</span>
+}</pre>
+  </div><div class="side">
+    <h3>Read it like this</h3>
+    <p><b>r = gtid &gt;&gt; 5:</b> each warp owns a row; 32 lanes stride the row's nonzeros so <code>val</code>/<code>col</code> loads are contiguous.</p>
+    <p><b>Shuffle:</b> five <code>__shfl_down_sync</code> steps fold 32 partials into lane 0 without shared memory or barriers.</p>
+    <p><b>ELL index j·n + r:</b> neighbouring threads (rows) read neighbouring addresses. Padding uses <code>col = −1</code> and skips the <code>val</code> read.</p>
+    <div class="warn">COO uses <code>atomicAdd(double)</code> (sm_60+) and serialises on long rows; production code uses a segmented reduction.</div>
+  </div></div>
+</section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+  <div class="body">
+    <div class="controls">
+      <label for="ln">rows n = 2^<output id="lnO"></output></label><input id="ln" type="range" min="10" max="26" value="17">
+      <label for="nz">avg nnz/row <output id="nzO"></output></label><input id="nz" type="range" min="1" max="64" value="8">
+      <label for="mx">longest row <output id="mxO"></output></label><input id="mx" type="range" min="1" max="2048" value="16">
+      <label for="nb">LU nb <output id="nbO"></output></label><input id="nb" type="range" min="8" max="256" step="8" value="32">
+      <label for="bw">HBM GB/s <output id="bwO"></output></label><input id="bw" type="range" min="100" max="3300" step="50" value="900">
+    </div>
+    <div class="grid3" id="stats"></div>
+    <p class="note" style="margin-top:12px">SpMV time floor = bytes / bandwidth (x gathers assumed ideally cached). ELL pads every row to the longest: drag "longest row" up to watch storage efficiency collapse, which is why HYB moves the overflow to COO. GEMM share of LU flops ≈ 1 − 3nb/(2n) at n = 8192.</p>
+  </div>
+</section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+  <div class="body"><div class="run" id="run"></div></div>
+</section>
+
+<nav class="pager" aria-label="Module pager">
+  <a class="prev" href="../37-graph-algorithms/index.html"><small>◀ Previous</small>37 · Graph Algorithms</a>
+  <a class="next" href="../39-scientific-and-classic-algorithms/index.html"><small>Next ▶</small>39 · Scientific and Classic Algorithms</a>
+</nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  const A=[[4,0,1,0],[0,3,0,0],[2,0,5,6],[0,0,0,7]],x=[1,2,3,4],n=4;
+  const val=[],col=[],ptr=[0],rowI=[];
+  A.forEach((r,i)=>{r.forEach((v,j)=>{if(v){val.push(v);col.push(j);rowI.push(i);}});ptr.push(val.length);});
+  const y=A.map(r=>r.reduce((a,v,j)=>a+v*x[j],0));
+  const cells=(arr,cls,lab)=>arr.map((v,i)=>`<div class="${cls?cls(i):''}">${v}<small>${lab?lab(i):i}</small></div>`).join('');
+  function drawMat(hl){document.getElementById('matA').innerHTML=A.map((r,i)=>r.map((v,j)=>`<div class="${v?'nz':'z'} ${hl&&hl(i,j)?'on':''}">${v}</div>`).join('')).join('');}
+  document.getElementById('yA').innerHTML=cells(y,()=>'ok',i=>'y'+i);
+  const K=3;
+  const views={
+    csr:()=>{drawMat((i,j)=>A[i][j]);return `<div class="rowlab">val</div><div class="arr">${cells(val)}</div><div class="rowlab">col</div><div class="arr">${cells(col)}</div><div class="rowlab">rowptr</div><div class="arr">${cells(ptr)}</div><p style="font-size:13px">val 56 B + col 28 B + rowptr 20 B = <b>104 B</b>. Row i = positions rowptr[i] … rowptr[i+1]−1.</p>`;},
+    coo:()=>{drawMat((i,j)=>A[i][j]);return `<div class="rowlab">row</div><div class="arr">${cells(rowI)}</div><div class="rowlab">col</div><div class="arr">${cells(col)}</div><div class="rowlab">val</div><div class="arr">${cells(val)}</div><p style="font-size:13px">16 B per nonzero = <b>112 B</b>, but every entry is self-describing: one thread per nonzero is perfectly balanced.</p>`;},
+    ell:()=>{const ec=[],ev=[];for(let j=0;j<K;j++)for(let r=0;r<n;r++){const nzs=A[r].map((v,c)=>v?c:-1).filter(c=>c>=0);ec.push(j<nzs.length?nzs[j]:'*');ev.push(j<nzs.length?A[r][nzs[j]]:0);}
+      drawMat((i,j)=>A[i][j]);return `<div class="rowlab">col, column-major K×n (slot j of row r at j·n+r)</div><div class="arr">${cells(ec,i=>ec[i]==='*'?'pad':'',i=>'s'+Math.floor(i/n)+'r'+(i%n))}</div><div class="rowlab">val</div><div class="arr">${cells(ev,i=>ec[i]==='*'?'pad':'')}</div><p style="font-size:13px">12 slots for 7 nonzeros: storage efficiency <b>58%</b>. Coalesced, but one long row inflates K for everyone.</p>`;},
+    hyb:()=>{drawMat((i,j)=>{const first=A[i].findIndex(v=>v);return A[i][j]&&j!==first;});return `<div class="rowlab">ELL(K=1) col / val</div><div class="arr">${cells([0,1,0,3])}</div><div class="arr">${cells([4,3,2,7])}</div><div class="rowlab">COO overflow (highlighted in A)</div><p style="font:12px var(--mono)">(r0,c2,1) (r2,c2,5) (r2,c3,6)</p><p style="font-size:13px">Regular part coalesced in ELL; the few long-row entries go to a COO kernel that adds into y (hence <code>y[r] +=</code>).</p>`;}
+  };
+  const fv=document.getElementById('fmtView');
+  document.querySelectorAll('[data-f]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-f]').forEach(z=>z.className='');b.className='primary';fv.innerHTML=views[b.dataset.f]();}));
+  fv.innerHTML=views.csr();
+  HB.hierarchy('#mh',['hbm','l2','smem','reg'],{hbm:'val+col 12 B/nnz, rowptr, y; dense A for LU',l2:'x[] gathers; small x often fits entirely',smem:'blocked LU / GEMM tiles of L21 and U12',reg:'lane partial sums; whole N≤8 matrices in batched solves'});
+  // stepper
+  const steps=[{title:'Launch',text:'4 rows → 4 warps (128 threads). Each warp reads rowptr[r] and rowptr[r+1] to find its slice.',r:-1}];
+  for(let r=0;r<n;r++){
+    const ks=[];for(let k=ptr[r];k<ptr[r+1];k++)ks.push(k);
+    const terms=ks.map(k=>val[k]+'·x'+col[k]+'='+val[k]*x[col[k]]);
+    steps.push({title:'Row '+r+': lanes load',text:'Warp '+r+' lanes 0..'+(ks.length-1)+' read val/col['+ptr[r]+'..'+(ptr[r+1]-1)+'] (contiguous) and gather x: '+terms.join(', ')+'. Lanes '+ks.length+'..31 idle.',r:r,phase:0});
+    steps.push({title:'Row '+r+': shuffle reduce',text:'__shfl_down_sync with offsets 16, 8, 4, 2, 1 folds the partials into lane 0, which writes y['+r+'] = '+y[r]+'.',r:r,phase:1});
+  }
+  steps[steps.length-1].text+=' Result y = [7 6 41 28].';
+  HB.stepper('#st',steps,(i,s)=>{
+    const inRow=k=>s.r>=0&&k>=ptr[s.r]&&k<ptr[s.r+1];
+    document.getElementById('valB').innerHTML=cells(val,k=>inRow(k)?'on':'',k=>'val'+k);
+    document.getElementById('colB').innerHTML=cells(col,k=>inRow(k)?'on':'',k=>'col'+k);
+    document.getElementById('ptrB').innerHTML=cells(ptr,k=>(k===s.r||k===s.r+1)?'reg':'');
+    const lanes=[0,0,0,0];if(s.r>=0){for(let k=ptr[s.r];k<ptr[s.r+1];k++)lanes[k-ptr[s.r]]=val[k]*x[col[k]];if(s.phase===1){lanes[0]=y[s.r];lanes[1]=lanes[2]=lanes[3]='·';}}
+    document.getElementById('laneB').innerHTML=cells(lanes,l=>s.r>=0&&(s.phase===1?l===0:lanes[l]!==0)?'reg':'',l=>'lane'+l);
+    const done=r=>r<s.r||(r===s.r&&s.phase===1);
+    document.getElementById('yB').innerHTML=cells(y.map((v,r)=>done(r)?v:'?'),r=>done(r)?'ok':'',r=>'y'+r);
+  });
+  // perf
+  const $=id=>document.getElementById(id);
+  const fB=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GiB':b>=1048576?(b/1048576).toFixed(1)+' MiB':(b/1024).toFixed(1)+' KiB';
+  const fT=us=>us<1000?us.toFixed(1)+' µs':(us/1000).toFixed(2)+' ms';
+  function calc(){
+    const N=Math.pow(2,+$('ln').value),z=+$('nz').value;let mx=+$('mx').value;if(mx<z)mx=z;const nb=+$('nb').value,bw=+$('bw').value;
+    $('lnO').textContent=$('ln').value;$('nzO').textContent=z;$('mxO').textContent=mx;$('nbO').textContent=nb;$('bwO').textContent=bw;
+    const nnz=N*z,csrB=12*nnz+4*(N+1)+8*N+8*N,t=csrB/(bw*1e9)*1e6,gf=2*nnz/(t*1e-6)/1e9;
+    const ellSlots=N*mx,eff=nnz/ellSlots,ellB=ellSlots*4+nnz*8+16*N;
+    const share=Math.max(0,1-3*nb/(2*8192));
+    const tiles=[['hbm','CSR bytes',fB(csrB)],['ok','SpMV time floor',fT(t)],['reg','Max GFLOP/s',gf.toFixed(1)],
+      ['bad','ELL storage efficiency',(eff*100).toFixed(1)+'%'],['hbm','ELL bytes',fB(ellB)+' ('+(ellB/csrB).toFixed(1)+'× CSR)'],['smem','LU: GEMM share · AI',(share*100).toFixed(1)+'% · '+(nb/8).toFixed(0)+' flop/B']];
+    $('stats').innerHTML=tiles.map(x=>`<div class="stat ${x[0]}"><div class="k">${x[1]}</div><div class="v" style="font-size:19px">${x[2]}</div></div>`).join('');
+  }
+  ['ln','nz','mx','nb','bw'].forEach(id=>$(id).addEventListener('input',calc));calc();
+  HB.realRun('#run','curriculum/38-sparse-and-dense-linear-algebra',2);
+})();
+</script>
+</body>
+</html>

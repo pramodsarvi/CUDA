@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>007 · Streams — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.lane{display:flex;align-items:center;gap:8px;margin:5px 0}
+.lane .nm{width:92px;font:600 11px var(--mono);color:var(--mute);flex:none}
+.track{position:relative;flex:1;height:28px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.blk{position:absolute;top:3px;height:20px;border-radius:4px;font:10px var(--mono);display:flex;align-items:center;justify-content:center;color:#0b0f14;transition:.25s;white-space:nowrap;overflow:hidden}
+.blk.h2d{background:var(--host)} .blk.k{background:var(--smem)} .blk.d2h{background:var(--hbm)}
+.blk.wait{opacity:.15} .blk.run{opacity:1;box-shadow:0 0 0 2px #fff inset} .blk.done{opacity:.7}
+.axis{font:10px var(--mono);color:var(--mute);text-align:right;margin-left:100px}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../006-Timing-With-Events/index.html">◀ 006 Timing</a>
+  <a class="nav" href="../008-Histogram/index.html">008 Histogram ▶</a>
+</div></div>
+
+<header class="hero">
+  <div class="kicker">Example 007 · Concurrency</div>
+  <h1>Streams: overlapping copies with compute</h1>
+  <p class="lede">streams.cu splits 2²⁴ floats (64 MiB) into 4 chunks; each chunk runs copy-in → <code>scaleAdd</code> → copy-out in its own <code>cudaStream_t</code>, so chunk k's kernel overlaps chunk k+1's PCIe transfer.</p>
+  <div class="chips"><span class="chip host">Pinned host RAM + PCIe</span><span class="chip hbm">Global memory</span><span class="chip reg">Registers (200-step loop)</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+<div class="split"><div class="body">
+<svg viewBox="0 0 640 260" width="100%" role="img" aria-label="Sequential version: copy 64 MiB, compute, copy back one after another. Four streams version: 16 MiB chunks staggered so copies and kernels overlap, finishing earlier">
+  <text x="10" y="18" fill="#8b97a8" font-size="12">A) sequential (default stream)</text>
+  <rect x="10" y="28" width="200" height="22" rx="3" fill="#b083f0"/><text x="16" y="43" fill="#0b0f14" font-size="10">H→D 64 MiB</text>
+  <rect x="212" y="28" width="150" height="22" rx="3" fill="#2fb67c"/><text x="218" y="43" fill="#0b0f14" font-size="10">scaleAdd 2²⁴ thr</text>
+  <rect x="364" y="28" width="200" height="22" rx="3" fill="#e0823d"/><text x="370" y="43" fill="#0b0f14" font-size="10">D→H 64 MiB</text>
+  <text x="10" y="80" fill="#8b97a8" font-size="12">B) 4 streams, CHUNK = 2²² floats = 16 MiB</text>
+  <g id="ideaS"></g>
+  <line x1="564" y1="22" x2="564" y2="56" stroke="#f06b5b" stroke-dasharray="3 3"/>
+  <text x="10" y="250" fill="#76b900" font-size="11">Up to 3 things at once: H→D copy engine, SMs, D→H copy engine.</text>
+</svg>
+</div><div class="side">
+<h3>Rules this code follows</h3>
+<p><b>Pinned memory</b>: <code>cudaMallocHost</code> — the DMA engine can only copy asynchronously from page-locked pages.</p>
+<p><b><code>cudaMemcpyAsync(..., s[i])</code></b> and <code>kernel&lt;&lt;&lt;g, b, 0, s[i]&gt;&gt;&gt;</code> put each chunk's work into its own stream.</p>
+<p>Inside a stream: strict order. Between streams: the GPU may overlap.</p>
+<p><b>Independence</b>: chunk i only touches <code>[i·CHUNK, (i+1)·CHUNK)</code>.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+<div id="hier"></div>
+<svg viewBox="0 0 640 200" width="100%" role="img" aria-label="Pinned host buffers move 16 MiB chunks over PCIe through two copy engines into global memory; each thread loads 4 bytes, does 200 FMA in registers, stores 4 bytes" style="margin-top:12px">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c3cdd9"/></marker></defs>
+  <rect x="10" y="20" width="150" height="160" rx="10" fill="rgba(176,131,240,.14)" stroke="#b083f0"/>
+  <text x="22" y="42" fill="#b083f0" font-size="13">Pinned host</text>
+  <text x="22" y="66" fill="#e6edf3" font-size="11">h_in 64 MiB</text>
+  <text x="22" y="84" fill="#e6edf3" font-size="11">h_out_a/b 64 MiB</text>
+  <rect x="200" y="40" width="110" height="40" rx="8" fill="#1c2330" stroke="#b083f0"/><text x="210" y="64" fill="#b083f0" font-size="11">copy eng. H→D</text>
+  <rect x="200" y="120" width="110" height="40" rx="8" fill="#1c2330" stroke="#e0823d"/><text x="210" y="144" fill="#e0823d" font-size="11">copy eng. D→H</text>
+  <rect x="350" y="20" width="140" height="160" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+  <text x="362" y="42" fill="#e0823d" font-size="13">Global (HBM)</text>
+  <text x="362" y="66" fill="#e6edf3" font-size="11">d_in 64 MiB</text>
+  <text x="362" y="84" fill="#e6edf3" font-size="11">d_out 64 MiB</text>
+  <text x="362" y="108" fill="#8b97a8" font-size="10">4 chunks × 16 MiB</text>
+  <rect x="530" y="50" width="100" height="100" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+  <text x="540" y="72" fill="#5b9dff" font-size="12">Registers</text>
+  <text x="540" y="92" fill="#e6edf3" font-size="10">v: 200 ×</text>
+  <text x="540" y="108" fill="#e6edf3" font-size="10">v*1.0001+0.5</text>
+  <path d="M160 60H198" stroke="#b083f0" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M310 60H348" stroke="#b083f0" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M348 140H312" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M198 140H162" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/>
+  <path d="M490 80H528" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/><text x="494" y="74" fill="#e0823d" font-size="9">4 B</text>
+  <path d="M528 130H492" stroke="#76b900" stroke-width="2" marker-end="url(#ar)"/><text x="494" y="146" fill="#76b900" font-size="9">4 B</text>
+</svg>
+</div><div class="side">
+<h3>No shared memory</h3>
+<p>Each thread loads one float, iterates 200 dependent FMAs in a <b>register</b>, and stores one float. There is no reuse between threads, so shared memory would not help.</p>
+<p>The bottleneck of the whole program is <b>PCIe</b> (~25 GB/s for Gen4 x16), far below HBM (~1–3 TB/s). Streams don't make copies faster — they <b>hide</b> compute behind them.</p>
+<div class="warn">With pageable (malloc) host memory, <code>cudaMemcpyAsync</code> silently goes through a staging buffer and the overlap disappears.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2>
+<div class="body">
+<div id="step"></div>
+<div id="lanes"></div>
+<div class="legend"><span style="--c:var(--host)">H→D cudaMemcpyAsync</span><span style="--c:var(--smem)">scaleAdd kernel</span><span style="--c:var(--hbm)">D→H cudaMemcpyAsync</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">scaleAdd</span>(<span class="k">const float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> n) {
+    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="k">if</span> (i &lt; n) {
+        <span class="k">float</span> v = in[i];
+<span class="hl">        <span class="k">for</span> (<span class="k">int</span> k = <span class="s">0</span>; k &lt; <span class="s">200</span>; k++) v = v * <span class="s">1.0001f</span> + <span class="s">0.5f</span>;   <span class="c">// fake work</span></span>
+        out[i] = v;
+    }
+}
+<span class="k">const int</span> N = <span class="s">1</span> &lt;&lt; <span class="s">24</span>, STREAMS = <span class="s">4</span>, CHUNK = N / STREAMS, BLOCK = <span class="s">256</span>;
+<span class="hl">CHECK(<span class="f">cudaMallocHost</span>(&amp;h_in, bytes));          <span class="c">// pinned</span></span>
+cudaStream_t s[STREAMS];
+<span class="k">for</span> (<span class="k">int</span> i = <span class="s">0</span>; i &lt; STREAMS; i++) CHECK(<span class="f">cudaStreamCreate</span>(&amp;s[i]));
+<span class="k">for</span> (<span class="k">int</span> i = <span class="s">0</span>; i &lt; STREAMS; i++) {
+    <span class="k">int</span> off = i * CHUNK;
+<span class="hl">    <span class="f">cudaMemcpyAsync</span>(d_in + off, h_in + off, CHUNK*<span class="k">sizeof</span>(<span class="k">float</span>), cudaMemcpyHostToDevice, s[i]);</span>
+<span class="hl">    <span class="f">scaleAdd</span>&lt;&lt;&lt;(CHUNK + BLOCK - <span class="s">1</span>) / BLOCK, BLOCK, <span class="s">0</span>, s[i]&gt;&gt;&gt;(d_in + off, d_out + off, CHUNK);</span>
+<span class="hl">    <span class="f">cudaMemcpyAsync</span>(h_out_b + off, d_out + off, CHUNK*<span class="k">sizeof</span>(<span class="k">float</span>), cudaMemcpyDeviceToHost, s[i]);</span>
+}
+CHECK(<span class="f">cudaDeviceSynchronize</span>());</pre>
+</div><div class="side">
+<h3>Annotations</h3>
+<p><b>200-step loop</b>: 400 FLOPs per 8 bytes of DRAM traffic (AI = 50) — chosen so compute time is comparable to copy time.</p>
+<p><b>Launch</b>: each chunk is 4,194,304 floats → 16,384 blocks of 256.</p>
+<p><b>Issue order</b> matters on older GPUs: depth-first issue (copy, kernel, copy per stream) works well on GPUs with separate copy engines for each direction.</p>
+<p>Results of A and B are compared bit-for-bit: same math, same order per element.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<div class="body">
+<div class="controls">
+  <label for="sS">streams: <output id="sO">4</output></label><input type="range" id="sS" min="1" max="16" value="4" aria-label="number of streams">
+  <label for="kS">kernel time vs one-way copy: <output id="kO">0.50</output>×</label><input type="range" id="kS" min="5" max="300" value="50" aria-label="kernel time as percent of one-way copy time">
+</div>
+<div class="grid3">
+  <div class="stat"><div class="k">One-way copy 64 MiB @ 25 GB/s</div><div class="v">2.68 ms</div></div>
+  <div class="stat bad"><div class="k">Sequential total</div><div class="v" id="tSeq">–</div></div>
+  <div class="stat ok"><div class="k">Pipelined total (model)</div><div class="v" id="tPipe">–</div></div>
+  <div class="stat ok"><div class="k">Speedup</div><div class="v" id="tSp">–</div></div>
+  <div class="stat"><div class="k">Upper bound (S → ∞)</div><div class="v" id="tMax">–</div></div>
+  <div class="stat hbm"><div class="k">FLOPs total (400 · 2²⁴)</div><div class="v">6.7 G</div></div>
+</div>
+<p class="note">Model: three stages H, K, D each split into S equal pieces → time ≈ (H+K+D)/S + (S−1)·max(H,K,D)/S. The longest stage (usually PCIe) sets the floor; more streams only shrink the ramp-up/drain. Real runs also pay per-launch and per-copy overheads, so 4–8 streams is typical.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager"><a class="prev" href="../006-Timing-With-Events/index.html"><small>◀ Previous</small>006 · Timing With Events</a><a class="next" href="../008-Histogram/index.html"><small>Next ▶</small>008 · Histogram</a></nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, a, t){ const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; }
+  // idea: 4 staggered streams. H=50, K=37.5, D=50 per chunk (proportional to sequential bars)
+  const g = document.getElementById('ideaS'), H = 50, K = 37.5;
+  let hEnd = 10, kEnd = 10, dEnd = 10;
+  for (let i = 0; i < 4; i++) { const y = 92 + i*36;
+    const h0 = hEnd; hEnd = h0 + H; const k0 = Math.max(hEnd, kEnd); kEnd = k0 + K; const d0 = Math.max(kEnd, dEnd); dEnd = d0 + H;
+    g.appendChild(el('text', {x: 10, y: y + 14, fill: '#8b97a8', 'font-size': 10}, ''));
+    g.appendChild(el('rect', {x: h0 + 28, y: y, width: H - 1, height: 22, rx: 3, fill: '#b083f0'}));
+    g.appendChild(el('rect', {x: k0 + 28, y: y, width: K - 1, height: 22, rx: 3, fill: '#2fb67c'}));
+    g.appendChild(el('rect', {x: d0 + 28, y: y, width: H - 1, height: 22, rx: 3, fill: '#e0823d'}));
+    g.appendChild(el('text', {x: 6, y: y + 15, fill: '#c3cdd9', 'font-size': 10}, 's' + i)); }
+  g.appendChild(el('line', {x1: dEnd + 28, y1: 86, x2: dEnd + 28, y2: 236, stroke: '#76b900', 'stroke-dasharray': '3 3'}));
+  g.appendChild(el('text', {x: dEnd + 34, y: 236, fill: '#76b900', 'font-size': 10}, 'done ≈ ' + Math.round(100 * (dEnd - 10) / 554) + '% of sequential'));
+
+  try { HB.hierarchy('#hier', ['host','hbm','reg'], {host: 'h_in / h_out pinned with cudaMallocHost — required for async DMA', reg: 'v stays in a register for all 200 FMA iterations'}); } catch(e){}
+
+  // stepper: simulate 4-stream pipeline in discrete ticks (H=2 ticks, K=1.5→ use 2, D=2) — use units: H=2,K=1,D=2? keep proportional to idea: H=4,K=3,D=4
+  const S = 4, h = 4, k = 3, d = 4, sched = [];
+  let he = 0, ke = 0, de = 0;
+  for (let i = 0; i < S; i++) { const h0 = he; he = h0 + h; const k0 = Math.max(he, ke); ke = k0 + k; const d0 = Math.max(ke, de); de = d0 + d;
+    sched.push({i, h0, k0, d0}); }
+  const total = de, lanes = document.getElementById('lanes');
+  const engines = [{nm: 'H→D engine', cls: 'h2d', key: 'h0', len: h}, {nm: 'SMs (kernels)', cls: 'k', key: 'k0', len: k}, {nm: 'D→H engine', cls: 'd2h', key: 'd0', len: d}];
+  const blocks = [];
+  engines.forEach(e => { const lane = document.createElement('div'); lane.className = 'lane';
+    lane.innerHTML = '<span class="nm">' + e.nm + '</span>'; const tr = document.createElement('div'); tr.className = 'track'; lane.appendChild(tr); lanes.appendChild(lane);
+    sched.forEach(c => { const b = document.createElement('div'); b.className = 'blk ' + e.cls; b.style.left = (100 * c[e.key] / total) + '%'; b.style.width = (100 * e.len / total - 0.4) + '%'; b.textContent = 'chunk ' + c.i;
+      tr.appendChild(b); blocks.push({b, t0: c[e.key], t1: c[e.key] + e.len}); }); });
+  const ax = document.createElement('div'); ax.className = 'axis'; ax.textContent = 'sequential would need ' + (S*(h+k+d)) + ' ticks; pipelined needs ' + total; lanes.appendChild(ax);
+  const ticks = []; for (let t = 0; t < total; t++) ticks.push(t);
+  const steps = ticks.map(t => { const active = blocks.filter(x => x.t0 <= t && t < x.t1).map(x => x.b.textContent + ' (' + x.b.className.split(' ')[1].replace('h2d', 'H→D').replace('d2h', 'D→H').replace('k', 'kernel') + ')');
+    return {title: 'tick ' + t, text: active.length ? 'Busy: ' + active.join(', ') + (active.length > 1 ? ' — <b>overlapping</b>.' : '.') : 'idle', t}; });
+  HB.stepper('#step', steps, (i, s) => { const t = s.t; blocks.forEach(x => { x.b.classList.remove('wait', 'run', 'done'); x.b.classList.add(t >= x.t1 ? 'done' : (t >= x.t0 ? 'run' : 'wait')); }); });
+
+  const sS = document.getElementById('sS'), kS = document.getElementById('kS');
+  const fmt = ms => isFinite(ms) ? ms.toFixed(2) + ' ms' : '–';
+  function upd(){ const S2 = Math.max(1, Math.min(16, parseInt(sS.value, 10) || 1)); const kr = Math.max(0.05, Math.min(3, (parseInt(kS.value, 10) || 50) / 100));
+    const C = 64*1024*1024 / 25e9 * 1e3, Kt = kr * C;
+    document.getElementById('sO').textContent = S2; document.getElementById('kO').textContent = kr.toFixed(2);
+    const seq = 2*C + Kt, mx = Math.max(C, Kt), pipe = seq / S2 + (S2 - 1) * mx / S2;
+    document.getElementById('tSeq').textContent = fmt(seq);
+    document.getElementById('tPipe').textContent = fmt(pipe);
+    document.getElementById('tSp').textContent = (seq / pipe).toFixed(2) + '×';
+    document.getElementById('tMax').textContent = (seq / mx).toFixed(2) + '×'; }
+  sS.addEventListener('input', upd); kS.addEventListener('input', upd); upd();
+  HB.realRun('#run', '007-Streams', 1);
+})();
+</script>
+</body>
+</html>

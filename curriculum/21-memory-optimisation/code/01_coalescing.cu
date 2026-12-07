@@ -1,4 +1,4 @@
-// 01_coalescing.cu -- UNTESTED here (no GPU available when written).
+// 01_coalescing.cu -- verified on GPU (RTX 4070, CUDA 13.0; see results/).
 // Build: nvcc -O3 -arch=sm_80 -o coalescing 01_coalescing.cu   (use your GPU's sm_XX)
 // Run:   ./coalescing
 // Shows: effective bandwidth of a copy as the access pattern gets worse:
@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(e),__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA %s @%d\n",cudaGetErrorString(err_),__LINE__);exit(1);}}while(0)
 
 // Each thread copies one float; thread i touches element (i*stride) % n.
 __global__ void copy_strided(const float* __restrict__ in, float* __restrict__ out, int n, int stride){

@@ -1,0 +1,2 @@
+n=512  max|gpu-cpu LU|=1.82e-12  sampled max|LU-A|=1.14e-13  PASS
+flops ~ (2/3) n^3 = 8.948e+07 ; GEMM share ~ 1 - 3*NB/(2n) = 90.6% (approx)

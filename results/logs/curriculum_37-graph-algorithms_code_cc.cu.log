@@ -1,0 +1,3 @@
+graph: n=1000000  stored edges m=2000000  avg deg=2.00  max deg=13
+label propagation : 20 rounds (last one only confirms)  55.419 ms  PASS
+hook + jump (SV-style): 4 hook rounds, 11 jump rounds  52.995 ms  PASS

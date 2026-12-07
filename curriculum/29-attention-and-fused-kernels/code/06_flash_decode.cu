@@ -1,7 +1,7 @@
 // 06_flash_decode.cu -- decode-time attention (1 query token) with GQA and split-KV (Flash-Decoding idea)
 // Build: nvcc -O3 -arch=native -o flash_decode 06_flash_decode.cu
 // Run:   ./flash_decode
-// STATUS: untested here. Expected: max abs err ~1e-6 vs CPU.
+// STATUS: verified on GPU (RTX 4070, CUDA 13.0). Expected: max abs err ~1e-6 vs CPU.
 //
 // Why split? With 1 query token and few heads, grid = heads blocks -> a big GPU is mostly idle while each block
 // streams a long KV cache. Splitting the KV length across blocks gives grid = heads * splits. Each split emits a
@@ -13,7 +13,7 @@
 #include <cmath>
 #include <vector>
 #include <cuda_runtime.h>
-#define CK(x) do{cudaError_t e=(x); if(e!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(e),__FILE__,__LINE__);exit(1);}}while(0)
+#define CK(x) do{cudaError_t err_=(x); if(err_!=cudaSuccess){printf("CUDA error %s at %s:%d\n",cudaGetErrorString(err_),__FILE__,__LINE__);exit(1);}}while(0)
 
 constexpr int D = 64;
 constexpr int CH = 256;        // keys per split == threads per block in phase 1

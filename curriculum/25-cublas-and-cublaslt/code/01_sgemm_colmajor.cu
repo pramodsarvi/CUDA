@@ -1,7 +1,7 @@
 // 01_sgemm_colmajor.cu -- cuBLAS handle + the column-major trap, with a hand-written reference.
 // Build: nvcc -O2 -std=c++17 01_sgemm_colmajor.cu -o 01 -lcublas
 // Run:   ./01
-// STATUS: untested in the authoring environment. Expected: prints "max abs err" ~1e-4 or smaller
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Expected: prints "max abs err" ~1e-4 or smaller
 // for BOTH the row-major trick and the explicit column-major call, then a TFLOP/s line.
 #include "common.h"
 

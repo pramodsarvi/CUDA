@@ -1,0 +1,3 @@
+rmsnorm    max abs err = 4.768e-07
+layernorm  max abs err = 4.768e-07
+Ideal traffic per call: 67.1 MB (read x + write y)

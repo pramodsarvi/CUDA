@@ -1,0 +1,6 @@
+radix sort n=1         OK
+radix sort n=7         OK
+radix sort n=1000      OK
+radix sort n=1048576   OK
+radix sort n=1049353   OK
+ALL OK

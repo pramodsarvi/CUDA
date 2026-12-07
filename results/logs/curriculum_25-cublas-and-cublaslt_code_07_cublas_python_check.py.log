@@ -1,0 +1,4 @@
+fp32: 49.165 ms  2.8 TFLOP/s
+tf32: 32.577 ms  4.2 TFLOP/s
+fp16: 16.361 ms  8.4 TFLOP/s
+bf16: 16.698 ms  8.2 TFLOP/s

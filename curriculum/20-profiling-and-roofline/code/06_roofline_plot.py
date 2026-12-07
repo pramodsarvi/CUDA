@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# RUN_SH: "$BIN/curriculum_20-profiling-and-roofline_code_02_roofline_kernels" > /tmp/roofline.csv && "$PY" 06_roofline_plot.py /tmp/roofline.csv --peak-gflops 20000 --peak-gbs 256 --out /tmp/roofline.png
 """06_roofline_plot.py -- plot a roofline from the CSV printed by 02_roofline_kernels.
 
 Run:   python3 06_roofline_plot.py roofline.csv --peak-gflops 20000 --peak-gbs 800

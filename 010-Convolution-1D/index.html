@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>1D Convolution with a Shared Halo Tile · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.cell{display:inline-flex;align-items:center;justify-content:center;width:34px;height:30px;border:1px solid var(--line);border-radius:5px;font:11px var(--mono);background:var(--panel2);transition:.2s}
+.cell.h{background:var(--hbm-bg);border-color:var(--hbm)} .cell.s{background:var(--smem-bg);border-color:var(--smem)}
+.cell.r{background:var(--reg-bg);border-color:var(--reg)} .cell.a{background:var(--accent-bg);border-color:var(--accent)}
+.cell.x{background:var(--bad-bg);border-color:var(--bad)} .cell.d{opacity:.35}
+.row{display:flex;gap:3px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.row .lab{width:92px;font:11px var(--mono);color:var(--mute)}
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../009-Prefix-Scan/index.html">← 009 Prefix Scan</a>
+<a class="nav" href="../011-Unified-Memory/index.html">011 Unified Memory →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 010 · Stencils</div>
+<h1>1D Convolution with a Shared Halo Tile</h1>
+<p class="lede">A 5-tap smoothing filter where each block stages its slice plus a halo in shared memory and reads the weights from constant memory.</p>
+<div class="chips"><span class="chip hbm">global in/out</span><span class="chip smem">shared tile + halo</span><span class="chip l2">__constant__ filter</span><span class="chip reg">per-thread sum</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>Every output is a weighted sum of 5 neighbours. Neighbouring threads need <b>overlapping</b> inputs, so the block stages its 256 elements <b>plus a 2-element halo on each side</b> in shared memory, then each thread reads its 5-wide window from there. The 5 weights live in <code>__constant__</code> memory, where a warp reading the same address gets a single broadcast.</p>
+<div class="viz"><svg viewBox="0 0 860 330" role="img" aria-label="1D convolution: a block loads a shared tile with halos, multiplies by 5 constant-memory weights, writes one output per thread"><text x="20" y="22" fill="#8b97a8" font-size="12">global in[] (HBM) — N = 100,000 floats, block b covers in[256b … 256b+255]</text><rect x="20" y="32" width="30" height="26" rx="4" fill="rgba(240,107,91,.12)" stroke="var(--hbm)"/><rect x="54" y="32" width="30" height="26" rx="4" fill="rgba(240,107,91,.12)" stroke="var(--hbm)"/><rect x="88" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="122" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="156" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="190" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="224" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="258" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="292" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="326" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="360" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="394" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="428" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="462" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="496" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="530" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="564" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="598" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="632" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="666" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="700" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="734" y="32" width="30" height="26" rx="4" fill="rgba(224,130,61,.14)" stroke="var(--hbm)"/><rect x="768" y="32" width="30" height="26" rx="4" fill="rgba(240,107,91,.12)" stroke="var(--hbm)"/><rect x="802" y="32" width="30" height="26" rx="4" fill="rgba(240,107,91,.12)" stroke="var(--hbm)"/><text x="20" y="74" fill="#f06b5b" font-size="11">← left halo (R=2)</text><text x="700" y="74" fill="#f06b5b" font-size="11">right halo (R=2) →</text><text x="300" y="74" fill="#e0823d" font-size="11">… BLOCK = 256 elements …</text><path d="M420 80 L420 104" stroke="#2fb67c" stroke-width="2" marker-end="url(#ar)"/><defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2fb67c"/></marker></defs><text x="430" y="98" fill="#2fb67c" font-size="11">each element loaded ONCE (260 loads for 256 outputs)</text><text x="20" y="124" fill="#8b97a8" font-size="12">__shared__ float tile[BLOCK + 2R] = tile[260]  (1,040 B per block)</text><rect x="20" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="35" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">0</text><rect x="54" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="69" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">1</text><rect x="88" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="103" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">2</text><rect x="122" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="137" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">3</text><rect x="156" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="171" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">4</text><rect x="190" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="205" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">5</text><rect x="224" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="239" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">6</text><rect x="258" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="273" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">7</text><rect x="292" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="307" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">8</text><rect x="326" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="341" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">9</text><rect x="360" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="375" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">10</text><rect x="394" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="409" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">11</text><rect x="428" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="443" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">248</text><rect x="462" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="477" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">249</text><rect x="496" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="511" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">250</text><rect x="530" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="545" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">251</text><rect x="564" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="579" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">252</text><rect x="598" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="613" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">253</text><rect x="632" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="647" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">254</text><rect x="666" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="681" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">255</text><rect x="700" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="715" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">256</text><rect x="734" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="749" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">257</text><rect x="768" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="783" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">258</text><rect x="802" y="132" width="30" height="26" rx="4" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="817" y="149" fill="#8b97a8" font-size="9" text-anchor="middle">259</text><rect x="291" y="128" width="166" height="34" rx="6" fill="none" stroke="#76b900" stroke-width="2"/><text x="374" y="178" fill="#76b900" font-size="11" text-anchor="middle">window of thread tid=8: tile[8 … 12]</text><text x="20" y="206" fill="#8b97a8" font-size="12">__constant__ float c_filter[5] — broadcast to all threads</text><rect x="291" y="214" width="30" height="26" rx="4" fill="rgba(201,162,39,.14)" stroke="#c9a227"/><text x="306" y="231" fill="#e6edf3" font-size="10" text-anchor="middle">0.1</text><rect x="325" y="214" width="30" height="26" rx="4" fill="rgba(201,162,39,.14)" stroke="#c9a227"/><text x="340" y="231" fill="#e6edf3" font-size="10" text-anchor="middle">0.2</text><rect x="359" y="214" width="30" height="26" rx="4" fill="rgba(201,162,39,.14)" stroke="#c9a227"/><text x="374" y="231" fill="#e6edf3" font-size="10" text-anchor="middle">0.4</text><rect x="393" y="214" width="30" height="26" rx="4" fill="rgba(201,162,39,.14)" stroke="#c9a227"/><text x="408" y="231" fill="#e6edf3" font-size="10" text-anchor="middle">0.2</text><rect x="427" y="214" width="30" height="26" rx="4" fill="rgba(201,162,39,.14)" stroke="#c9a227"/><text x="442" y="231" fill="#e6edf3" font-size="10" text-anchor="middle">0.1</text><text x="470" y="232" fill="#c9a227" font-size="11">× element-wise, then Σ in a register</text><path d="M374 244 L374 270" stroke="#5b9dff" stroke-width="2"/><rect x="340" y="270" width="68" height="26" rx="4" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="374" y="287" fill="#e6edf3" font-size="10" text-anchor="middle">sum</text><text x="420" y="288" fill="#5b9dff" font-size="11">→ out[i] (HBM): 1 store per thread</text><text x="20" y="318" fill="#8b97a8" font-size="11">out[i] = 0.1·in[i-2] + 0.2·in[i-1] + 0.4·in[i] + 0.2·in[i+1] + 0.1·in[i+2]   (zero padding outside 0…N-1)</text></svg></div>
+<div class="legend"><span style="--c:var(--hbm)">global memory</span><span style="--c:var(--bad)">halo (belongs to neighbour block)</span><span style="--c:var(--smem)">shared tile</span><span style="--c:var(--l2)">constant cache</span><span style="--c:var(--reg)">register</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Byte budget per block (BLOCK = 256, R = 2)</h3>
+<p><b style="color:var(--hbm)">HBM → shared:</b> 260 floats = 1,040 B (256 body + 4 halo).</p>
+<p><b style="color:var(--smem)">Shared → registers:</b> 256 threads × 5 reads = 1,280 reads (5,120 B) — cheap on-chip traffic.</p>
+<p><b style="color:var(--l2)">Constant cache:</b> 5 floats = 20 B, copied once by <code>cudaMemcpyToSymbol</code>; every warp gets a broadcast because all 32 lanes read the same <code>c_filter[k+R]</code>.</p>
+<p><b style="color:var(--reg)">Registers:</b> <code>sum</code>, <code>i</code>, <code>tid</code>, loop <code>k</code>.</p>
+<p><b style="color:var(--hbm)">Registers → HBM:</b> 256 × 4 B = 1,024 B of output.</p>
+<div class="note">Without the tile each thread would issue 5 global loads (1,280 per block instead of 260). L1/L2 would catch most of the repeats, which is why for a tiny R=2 the win is modest; it grows with the radius.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<p>A shrunk model: <b>BLOCK = 8</b>, R = 2, looking at block 1 (global indices 8…15). The real code does the same with 256 threads.</p>
+<div id="stepper"></div>
+<div class="viz" id="sviz"><div id="v10"></div></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="k">#define</span> BLOCK 256
+<span class="k">#define</span> R 2                <span class="c">// width 2R+1 = 5</span>
+<span class="hl"><span class="k">__constant__</span> <span class="k">float</span> c_filter[2 * R + 1];</span>
+
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">conv1d</span>(<span class="k">const float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> n) {
+<span class="hl">    <span class="k">__shared__</span> <span class="k">float</span> tile[BLOCK + 2 * R];</span>
+    <span class="k">int</span> tid = threadIdx.x;
+    <span class="k">int</span> i = blockIdx.x * BLOCK + tid;
+
+<span class="hl">    tile[tid + R] = (i &lt; n) ? in[i] : 0.0f;</span>
+    <span class="k">if</span> (tid &lt; R) {                        <span class="c">// left halo</span>
+        <span class="k">int</span> l = i - R;
+        tile[tid] = (l &gt;= 0) ? in[l] : 0.0f;
+    }
+    <span class="k">if</span> (tid &gt;= BLOCK - R) {                <span class="c">// right halo</span>
+        <span class="k">int</span> r = i + R;
+        tile[tid + 2 * R] = (r &lt; n) ? in[r] : 0.0f;
+    }
+<span class="hl">    __syncthreads();</span>
+
+    <span class="k">if</span> (i &lt; n) {
+        <span class="k">float</span> sum = 0.0f;
+<span class="hl">        <span class="k">for</span> (<span class="k">int</span> k = -R; k &lt;= R; k++) sum += c_filter[k + R] * tile[tid + R + k];</span>
+        out[i] = sum;
+    }
+}
+<span class="c">// host</span>
+<span class="f">cudaMemcpyToSymbol</span>(c_filter, filter, <span class="k">sizeof</span>(filter));
+conv1d&lt;&lt;&lt;(N + BLOCK - 1) / BLOCK, BLOCK&gt;&gt;&gt;(d_in, d_out, N);  <span class="c">// 391 blocks</span></pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>__constant__</b>: 64 KB read-only space with its own cache. Fast only when a warp reads one address — exactly the filter pattern.</p>
+<p><b>tile[tid + R]</b>: every thread loads its own element, shifted right by R to leave room for the left halo.</p>
+<p><b>Halo branches</b>: only the first and last R threads do an extra load. Out-of-range indices load 0 (zero padding), matching the CPU check.</p>
+<p><b>__syncthreads()</b>: thread 0 reads <code>tile[0..4]</code>, written by itself and threads 0–2; the barrier guarantees all writes are visible.</p>
+<p><b>Guard placement</b>: the barrier is outside <code>if (i &lt; n)</code> so every thread in the last, partial block (100,000 = 390·256 + 160) reaches it.</p>
+<p>Grid: ⌈100000/256⌉ = <b>391</b> blocks.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<div class="controls"><label for="rr">Filter radius R <input type="range" id="rr" min="1" max="32" value="2"></label><output id="ro">2</output></div>
+<div class="grid3" id="p10"></div>
+<p class="note" id="pn10"></p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>010-Convolution-1D</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../009-Prefix-Scan/index.html"><small>← Previous</small>009 Prefix Scan</a>
+<a class="next" href="../011-Unified-Memory/index.html"><small>Next →</small>011 Unified Memory</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+try{ HB.hierarchy('#mh',["hbm", "l2", "smem", "reg"],{"l2": "Constant cache path: c_filter[5] broadcast to every warp", "smem": "tile[260] per block: 256 body + 2\u00d7R halo", "hbm": "in[] and out[]: 100,000 floats each (400 KB)"}); }catch(e){console.error(e);}
+try{
+
+const N=100000,B=8,RR=2,base=8;
+const gin=[];for(let i=0;i<24;i++)gin.push((i*13)%17);
+const f=[0.1,0.2,0.4,0.2,0.1];
+const v=$('#v10');
+function draw(st){
+  const row=(lab,arr,cls)=>'<div class="row"><span class="lab">'+lab+'</span>'+arr.map((x,j)=>'<span class="cell '+(cls(j)||'')+'">'+x+'</span>').join('')+'</div>';
+  let h=row('in[] (HBM)',gin,j=>{
+    if(j<base-RR||j>=base+B+RR)return 'd';
+    if(st.load&&st.load.includes(j))return 'h a';
+    if(st.win&&st.win.includes(j))return 'h';
+    return '';});
+  h+=row('tile[] (smem)',Array.from({length:B+2*RR},(_,k)=>st.tile[k]==null?'·':st.tile[k]),k=>st.win&&st.win.includes(base-RR+k)?'s a':(st.tile[k]!=null?'s':''));
+  h+=row('c_filter',f,()=>st.useF?'a':'');
+  h+=row('out[] (HBM)',Array.from({length:B},(_,t)=>st.out[t]==null?'·':st.out[t].toFixed(1)),t=>st.out[t]!=null?(t===st.cur?'r a':'h'):'');
+  v.innerHTML=h;
+}
+const tile=Array(B+2*RR).fill(null),out=Array(B).fill(null);
+const snap=()=>tile.slice(),osnap=()=>out.slice();
+const steps=[],states=[];
+const push=(title,text,s)=>{steps.push({title,text});states.push(s);};
+push('Start','Block 1 owns in[8…15]. Its shared tile is empty; it needs in[6…17].',{tile:snap(),out:osnap()});
+for(let t=0;t<B;t++)tile[t+RR]=gin[base+t];
+push('Body load','All 8 threads run <code>tile[tid+R] = in[i]</code>: one coalesced 32 B read from global memory.',{tile:snap(),out:osnap(),load:[8,9,10,11,12,13,14,15]});
+tile[0]=gin[6];tile[1]=gin[7];
+push('Left halo','Threads 0 and 1 (tid &lt; R) also load in[6] and in[7] into tile[0..1].',{tile:snap(),out:osnap(),load:[6,7]});
+tile[B+RR]=gin[16];tile[B+RR+1]=gin[17];
+push('Right halo','Threads 6 and 7 (tid ≥ BLOCK−R) load in[16], in[17] into tile[10..11].',{tile:snap(),out:osnap(),load:[16,17]});
+push('__syncthreads()','Barrier: the whole tile (12 values) is now visible to all threads of the block.',{tile:snap(),out:osnap()});
+for(let t=0;t<B;t++){
+  let s=0;for(let k=-RR;k<=RR;k++)s+=f[k+RR]*tile[t+RR+k];out[t]=s;
+  const win=[];for(let k=-RR;k<=RR;k++)win.push(base+t+k);
+  push('Thread '+t,'Reads tile['+t+'…'+(t+4)+'] from shared memory and the 5 weights from the constant cache, accumulates in a register, stores out['+(base+t)+'] = '+s.toFixed(2)+' to HBM.',{tile:snap(),out:osnap(),win,useF:true,cur:t});
+}
+HB.stepper('#stepper',steps,i=>draw(states[i]));
+function perf(){
+  let r=parseInt($('#rr').value,10);if(!(r>=1))r=1;$('#ro').textContent=r;
+  const w=2*r+1,blk=256,tileLoads=blk+2*r,flop=2*w*N,bytes=N*8+ Math.ceil(N/blk)*2*r*4,ai=flop/bytes,naive=w*N*4+N*4;
+  const tiles=[['hbm','Global bytes (tiled)',(bytes/1e6).toFixed(2)+' MB'],['bad','Global loads w/o tile',(naive/1e6).toFixed(2)+' MB'],['smem','Shared tile / block',(tileLoads*4)+' B'],
+   ['reg','FLOPs',(flop/1e6).toFixed(2)+' M'],['ok','Arithmetic intensity',ai.toFixed(2)+' FLOP/B'],[ai<10?'hbm':'ok','Likely bound',ai<10?'memory':'balanced/compute']];
+  $('#p10').innerHTML=tiles.map(t=>'<div class="stat '+t[0]+'"><div class="v">'+t[2]+'</div><div class="k">'+t[1]+'</div></div>').join('');
+  $('#pn10').innerHTML='With R='+r+' each output needs '+w+' inputs. The tile reads '+tileLoads+' floats for 256 outputs ('+(tileLoads/256).toFixed(3)+'× ideal) versus '+w+'× without reuse. A modern GPU needs roughly 10–60 FLOP/B to be compute-bound, so this stencil stays memory-bound until R is large.';
+}
+$('#rr').addEventListener('input',perf);perf();
+
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','010-Convolution-1D',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-// gemm_bench.cu -- runs every rung of the SGEMM ladder, checks vs cuBLAS, prints GFLOP/s. UNTESTED here.
+// gemm_bench.cu -- runs every rung of the SGEMM ladder, checks vs cuBLAS, prints GFLOP/s. verified on GPU (RTX 4070, CUDA 13.0).
 // Build : nvcc -O3 -std=c++17 -arch=sm_80 gemm_bench.cu -o gemm_bench -lcublas
 //         (use YOUR GPU's arch: sm_75 Turing, sm_80/86 Ampere, sm_89 Ada, sm_90 Hopper. Step 7 needs >= sm_80;
 //          on older GPUs compile with -DNO_STEP7 and use -arch=sm_75.)

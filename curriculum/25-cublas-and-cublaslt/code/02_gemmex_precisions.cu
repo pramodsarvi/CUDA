@@ -1,7 +1,7 @@
 // 02_gemmex_precisions.cu -- cublasGemmEx: same GEMM in FP32, TF32, FP16, BF16 and compare speed/accuracy.
 // Build: nvcc -O2 -std=c++17 02_gemmex_precisions.cu -o 02 -lcublas
 // Run:   ./02
-// STATUS: untested here. Expected: FP32 slowest; TF32/FP16/BF16 faster on tensor-core GPUs
+// STATUS: verified on GPU (RTX 4070, CUDA 13.0). Expected: FP32 slowest; TF32/FP16/BF16 faster on tensor-core GPUs
 // (Ampere or newer for TF32/BF16). Mean relative error vs FP32 (illustrative): TF32 ~1e-4..1e-3; FP16/BF16 larger (BF16 largest).
 // Only TF32 error is printed; add FP16/BF16 error stats yourself (exercise E4). If your GPU lacks BF16 support the call returns an error status.
 #include "common.h"

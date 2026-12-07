@@ -1,0 +1,12 @@
+== weights with heterogeneous rows ==
+per-tensor  rel err: 0.01461
+per-channel rel err: 0.00693
+per-group64 rel err: 0.00591
+
+== after injecting one outlier (60.0) ==
+per-tensor  rel err: 0.11029   <- blows up
+per-group64 rel err: 0.00956   <- outlier only hurts its own group
+
+INT8 GEMM output rel err vs FP32: 0.00958
+
+asymmetric: scale=0.01530 zero_point=-128 rel err=0.00445

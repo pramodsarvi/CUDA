@@ -1,0 +1,15 @@
+Device: NVIDIA GeForce RTX 4070 Laptop GPU, 36 SMs, CC 8.9
+Look up FP32 peak and DRAM peak for this exact GPU in NVIDIA's spec sheet;
+this program deliberately does not guess them.
+iters,ai_flop_per_byte,gflops,gbs
+1,0.2500,19.09,76.35
+2,0.5000,38.41,76.82
+4,1.0000,79.05,79.05
+8,2.0000,189.31,94.65
+16,4.0000,325.54,81.39
+32,8.0000,706.44,88.30
+64,16.0000,1282.25,80.14
+128,32.0000,2394.69,74.83
+256,64.0000,4440.77,69.39
+512,128.0000,3739.91,29.22
+1024,256.0000,4141.50,16.18

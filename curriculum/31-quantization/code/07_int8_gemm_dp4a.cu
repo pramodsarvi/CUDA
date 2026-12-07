@@ -2,7 +2,7 @@
 //
 // Build: nvcc -O3 -arch=sm_75 -o int8_gemm 07_int8_gemm_dp4a.cu   (dp4a needs sm_61+; pick your arch)
 // Run:   ./int8_gemm
-// UNTESTED in the authoring environment. Expected: prints "max abs err" ~ 1e-5 or smaller
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). Expected: prints "max abs err" ~ 1e-5 or smaller
 // versus a CPU reference that applies the same integer math (they should match exactly in the
 // integer accumulator, and agree to float rounding after rescale).
 //
@@ -19,8 +19,8 @@
 #include <cstdint>
 #include <cuda_runtime.h>
 
-#define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { \
-  printf("CUDA error %s at %d\n", cudaGetErrorString(e), __LINE__); exit(1);} } while (0)
+#define CK(x) do { cudaError_t err_ = (x); if (err_ != cudaSuccess) { \
+  printf("CUDA error %s at %d\n", cudaGetErrorString(err_), __LINE__); exit(1);} } while (0)
 
 __global__ void int8_gemm(const int8_t* A, const int8_t* B, const float* sA, const float* sB,
                           float* C, int M, int N, int K) {

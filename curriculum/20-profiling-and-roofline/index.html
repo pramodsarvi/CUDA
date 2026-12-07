@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profiling, the Roofline Model &amp; Honest Benchmarking - CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.ladder .box b{display:block;font:600 12px var(--mono);color:var(--accent)}
+.ladder .box span{font-size:12.5px;color:#c3cdd9}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:12px}
+.flow .box{flex:1 1 150px;font-size:13px}
+.flow .arr{align-self:center;color:var(--mute);font:12px var(--mono);text-align:center;min-width:60px}
+.cellgrid{display:grid;gap:2px;margin:10px 0}
+.cell{background:#222b38;border-radius:3px;font:10px var(--mono);color:#9fb0c3;display:flex;align-items:center;justify-content:center;min-height:20px;transition:background .25s}
+.cell.r{background:var(--hbm-bg);outline:1px solid var(--hbm);color:var(--ink)}
+.cell.s{background:var(--smem-bg);outline:1px solid var(--smem);color:var(--ink)}
+.cell.g{background:var(--reg-bg);outline:1px solid var(--reg);color:var(--ink)}
+.cell.w{background:var(--accent-bg);outline:1px solid var(--accent);color:var(--ink)}
+.cell.x{background:var(--bad-bg);outline:1px solid var(--bad);color:var(--ink)}
+svg{max-width:100%;height:auto;display:block}
+.small{font-size:12.5px;color:var(--mute)}
+footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../../017-Game-of-Life/index.html">&larr; 017 Game of Life</a>
+<a class="nav" href="../21-memory-optimisation/index.html">21 Memory optimisation &rarr;</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Module 20 · Profiling &amp; Roofline</div>
+<h1>Profiling, the Roofline Model &amp; Honest Benchmarking</h1>
+<p class="lede">Measure before you optimise: check correctness, time honestly, then use arithmetic intensity to tell whether bytes or FLOPs are your ceiling.</p>
+<div class="chips"><span class="chip hbm">global memory bandwidth</span><span class="chip l2">L2 flush</span><span class="chip reg">registers (FMA chain)</span><span class="chip host">host timeline</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>Module 20 answers three questions for any kernel, with evidence instead of guesses: <b>is it correct?</b> (compute-sanitizer), <b>where does the time go?</b> (Nsight Systems + honest event timing), and <b>why is it not faster?</b> (Nsight Compute, roofline, occupancy). The roofline below uses the module's hypothetical <i>Example GPU</i>: 20 TFLOP/s FP32 and 800 GB/s DRAM, so the ridge point is 20,000 / 800 = <b>25 FLOP/byte</b>.</p>
+<svg id="roof" viewBox="0 0 760 330" role="img" aria-label="Roofline chart with fma_chain kernels plotted"></svg>
+<div class="legend"><span style="--c:var(--hbm)">memory-bound roof (800 GB/s x AI)</span><span style="--c:var(--accent)">compute roof (20 TFLOP/s)</span><span style="--c:var(--reg)">fma_chain&lt;ITERS&gt; points from 02_roofline_kernels.cu</span></div>
+<h3 style="margin:14px 0 4px;font-size:15px">The module's program ladder</h3>
+<div class="ladder">
+<div class="box"><b>01_bench_harness</b><span>scale kernel timed honestly: warm-up, cudaEvents, median of many, flush_kernel to evict L2.</span></div>
+<div class="box"><b>02_roofline_kernels</b><span>fma_chain&lt;ITERS&gt; sweeps arithmetic intensity: 2*ITERS FLOPs per 8 bytes.</span></div>
+<div class="box"><b>03_occupancy</b><span>light vs heavy kernels, __launch_bounds__(256,4), occupancy API.</span></div>
+<div class="box"><b>04_streams_graphs</b><span>busy kernels overlap in streams; tiny kernels show launch overhead; CUDA Graphs fix it.</span></div>
+<div class="box"><b>05_sanitizer_bugs</b><span>oob, race, readuninit, badsync: four bugs compute-sanitizer catches.</span></div>
+<div class="box"><b>06_roofline_plot.py</b><span>plots the CSV printed by 02 against your GPU's roofs.</span></div>
+<div class="box"><b>07_profiling_commands</b><span>nsys / ncu / compute-sanitizer command lines to copy.</span></div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<p>fma_chain is the cleanest roofline probe: each element costs exactly <b>4 B read + 4 B written</b> in global memory, and all the arithmetic stays in one register.</p>
+<div class="flow">
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM/GDDR: in[i]</b><br>n floats, 4 B each, read once (coalesced, grid-stride)</div>
+<div class="arr">4 B/elem &rarr;<br>(via L2)</div>
+<div class="box" style="border-color:var(--reg)"><b style="color:var(--reg)">Register x</b><br>x = fmaf(x, 1.0001f, 0.5f) &times; ITERS<br>2 FLOP each, never leaves the SM</div>
+<div class="arr">4 B/elem &rarr;</div>
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM/GDDR: out[i]</b><br>stored so the work is not dead-code-eliminated</div>
+</div>
+<p class="note" style="margin-top:12px">No shared memory is used: that is deliberate. Bytes are fixed at 8n while FLOPs = 2*ITERS*n, so changing ITERS slides the kernel horizontally along the roofline. The flush_kernel in 01 writes a buffer larger than L2 so a re-run is not served from cache (the "8 ways timings lie" lesson).</p></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div class="flow" id="wf">
+<div class="box" data-k="0"><b>1. compute-sanitizer</b><br><span class="small">correct?</span></div>
+<div class="box" data-k="1"><b>2. honest timing</b><br><span class="small">events, median</span></div>
+<div class="box" data-k="2"><b>3. nsys timeline</b><br><span class="small">gaps, overlap</span></div>
+<div class="box" data-k="3"><b>4. ncu metrics</b><br><span class="small">DRAM %, SM %</span></div>
+<div class="box" data-k="4"><b>5. roofline</b><br><span class="small">AI vs ridge</span></div>
+<div class="box" data-k="5"><b>6. occupancy</b><br><span class="small">enough warps?</span></div>
+</div><pre class="code" id="cmd" style="margin-top:10px"></pre><div id="st"></div></div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="k">template</span> &lt;<span class="k">int</span> ITERS&gt;
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">fma_chain</span>(<span class="k">const</span> <span class="k">float</span>* __restrict__ in, <span class="k">float</span>* __restrict__ out, <span class="k">size_t</span> n) {
+<span class="hl">    <span class="k">for</span> (<span class="k">size_t</span> i = blockIdx.x * (<span class="k">size_t</span>)blockDim.x + threadIdx.x; i &lt; n;</span>
+<span class="hl">         i += (<span class="k">size_t</span>)gridDim.x * blockDim.x) {     <span class="c">// grid-stride loop</span></span>
+<span class="hl">        <span class="k">float</span> x = in[i];                            <span class="c">// 4 B from HBM</span></span>
+        <span class="k">float</span> y = 1.0001f;
+        #pragma unroll
+        <span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; ITERS; ++k) {
+<span class="hl">            x = <span class="f">fmaf</span>(x, y, 0.5f);   <span class="c">// dependent chain: 2 flop each</span></span>
+        }
+<span class="hl">        out[i] = x;                 <span class="c">// 4 B to HBM</span></span>
+    }
+}
+<span class="c">// host side (run&lt;ITERS&gt;):</span>
+<span class="k">for</span> (<span class="k">int</span> w = 0; w &lt; 3; ++w) fma_chain&lt;ITERS&gt;&lt;&lt;&lt;blocks, threads&gt;&gt;&gt;(in, out, n);  <span class="c">// warm-up</span>
+<span class="k">for</span> (<span class="k">auto</span>&amp; ms : t) {
+<span class="hl">    <span class="f">cudaEventRecord</span>(a);</span>
+    fma_chain&lt;ITERS&gt;&lt;&lt;&lt;blocks, threads&gt;&gt;&gt;(in, out, n);
+<span class="hl">    <span class="f">cudaEventRecord</span>(b);  <span class="f">cudaEventSynchronize</span>(b);</span>
+    <span class="f">cudaEventElapsedTime</span>(&amp;ms, a, b);
+}
+<span class="hl">std::<span class="f">sort</span>(t.<span class="f">begin</span>(), t.<span class="f">end</span>());  double sec = t[t.<span class="f">size</span>() / 2] * 1e-3;   <span class="c">// median</span></span>
+double flops = 2.0 * ITERS * (double)n;  double bytes = 8.0 * (double)n;</pre></div><div class="side">
+<h3>Why it is written this way</h3>
+<p><b>Grid-stride loop</b>: any n, any grid size; the launch can be sized to fill the GPU once.</p>
+<p><b>Dependent fmaf chain</b>: the compiler cannot fold it away, and FLOPs are exactly 2*ITERS per element.</p>
+<p><b>Store the result</b>: otherwise the whole loop is dead code and you time nothing.</p>
+<p><b>Warm-up + 20 timed runs + median</b>: the first launch pays module load / clocks ramp-up; the median ignores outliers.</p>
+<p class="tip">The printed CSV columns are <code>ITERS, AI, GFLOP/s, GB/s</code>; feed them to 06_roofline_plot.py.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="it">ITERS = <output id="itv">16</output></label><input id="it" type="range" min="0" max="12" step="1" value="4" aria-label="log2 of ITERS">
+<label for="bw">DRAM GB/s <output id="bwv">800</output></label><input id="bw" type="range" min="100" max="4000" step="50" value="800" aria-label="DRAM bandwidth"></div>
+<div class="grid3" style="margin-top:12px"><div class="stat hbm"><div class="v" id="s_ai">-</div><div class="k">arithmetic intensity (FLOP/B)</div></div><div class="stat ok"><div class="v" id="s_att">-</div><div class="k">attainable GFLOP/s</div></div><div class="stat reg"><div class="v" id="s_ridge">-</div><div class="k">ridge point (FLOP/B)</div></div><div class="stat hbm"><div class="v" id="s_bytes">-</div><div class="k">bytes for n = 2^26</div></div><div class="stat reg"><div class="v" id="s_fl">-</div><div class="k">FLOPs for n = 2^26</div></div><div class="stat bad"><div class="v" id="s_bound">-</div><div class="k">bound by</div></div></div>
+<p class="small" style="margin-top:10px">Peak compute fixed at the module's Example GPU value (20 TFLOP/s FP32). Numbers are a model, not measurements; compare with your own CSV.</p></div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+
+<nav class="pager" aria-label="Pager"><a class="prev" href="../../017-Game-of-Life/index.html"><small>Previous</small>017 Game of Life</a><a class="next" href="../21-memory-optimisation/index.html"><small>Next</small>21 Memory optimisation</a></nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+function $(s){return document.querySelector(s);}
+function fmt(x,d){if(!isFinite(x))return "-";d=d===undefined?2:d;var a=Math.abs(x);
+ if(a>=1e12)return (x/1e12).toFixed(d)+" T";if(a>=1e9)return (x/1e9).toFixed(d)+" G";if(a>=1e6)return (x/1e6).toFixed(d)+" M";if(a>=1e3)return (x/1e3).toFixed(d)+" K";return x.toFixed(d);}
+function setT(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+try{ HB.hierarchy("#mh", ['hbm','l2','reg','host'], {hbm:'in[] and out[]: 8 bytes per element, the only DRAM traffic', l2:'flush_kernel evicts it so timings are cold', reg:'x lives here through all ITERS FMAs', host:'cudaEvent timing and nsys timeline'}); }catch(e){console.error(e);}
+try{
+
+var PEAK=20000, BW=800;
+function roof(svg, mark){
+  var W=760,H=330,L=60,R=20,T=20,B=40, x0=-2, x1=4, y0=1, y1=5; // log10 axes: AI 0.01..10^4, GFLOP/s 10..10^5
+  function X(ai){return L+(Math.log10(ai)-x0)/(x1-x0)*(W-L-R);}
+  function Y(g){return H-B-(Math.log10(g)-y0)/(y1-y0)*(H-T-B);}
+  var s='';
+  for(var e=x0;e<=x1;e++){s+='<line x1="'+X(Math.pow(10,e))+'" x2="'+X(Math.pow(10,e))+'" y1="'+T+'" y2="'+(H-B)+'" stroke="#2a3342"/><text x="'+X(Math.pow(10,e))+'" y="'+(H-B+16)+'" fill="#8b97a8" font-size="11" text-anchor="middle">'+Math.pow(10,e)+'</text>';}
+  for(var f=y0;f<=y1;f++){s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(Math.pow(10,f))+'" y2="'+Y(Math.pow(10,f))+'" stroke="#2a3342"/><text x="'+(L-6)+'" y="'+(Y(Math.pow(10,f))+4)+'" fill="#8b97a8" font-size="11" text-anchor="end">'+fmt(Math.pow(10,f),0)+'</text>';}
+  var ridge=PEAK/BW, a0=Math.pow(10,x0);
+  s+='<polyline fill="none" stroke="var(--hbm)" stroke-width="3" points="'+X(a0)+','+Y(Math.max(10,a0*BW))+' '+X(ridge)+','+Y(PEAK)+'"/>';
+  s+='<polyline fill="none" stroke="var(--accent)" stroke-width="3" points="'+X(ridge)+','+Y(PEAK)+' '+X(Math.pow(10,x1))+','+Y(PEAK)+'"/>';
+  s+='<line x1="'+X(ridge)+'" x2="'+X(ridge)+'" y1="'+Y(PEAK)+'" y2="'+(H-B)+'" stroke="#8b97a8" stroke-dasharray="4 4"/><text x="'+(X(ridge)+4)+'" y="'+(H-B-6)+'" fill="#8b97a8" font-size="11">ridge '+ridge.toFixed(1)+' FLOP/B</text>';
+  [1,4,16,64,256,1024].forEach(function(it){var ai=it/4, g=Math.min(PEAK,ai*BW);
+    s+='<circle cx="'+X(ai)+'" cy="'+Y(g)+'" r="5" fill="var(--reg)"/><text x="'+(X(ai)+7)+'" y="'+(Y(g)+16)+'" fill="#c3cdd9" font-size="10">'+it+'</text>';});
+  if(mark){var g2=Math.min(PEAK,mark*BW);s+='<circle cx="'+X(mark)+'" cy="'+Y(g2)+'" r="9" fill="none" stroke="#fff" stroke-width="2"/>';}
+  s+='<text x="'+(W/2)+'" y="'+(H-6)+'" fill="#8b97a8" font-size="12" text-anchor="middle">arithmetic intensity (FLOP/byte, log)</text><text x="14" y="'+(H/2)+'" fill="#8b97a8" font-size="12" transform="rotate(-90 14 '+(H/2)+')" text-anchor="middle">GFLOP/s (log)</text>';
+  svg.innerHTML=s;
+}
+function perf(){
+  var e=parseInt($('#it').value,10); if(!(e>=0&&e<=12)) e=4;
+  var bw=parseFloat($('#bw').value); if(!(bw>0)) bw=800; BW=bw;
+  var it=Math.pow(2,e), ai=it/4, att=Math.min(PEAK,ai*BW), n=Math.pow(2,26);
+  setT('itv',it); setT('bwv',bw); setT('s_ai',ai.toFixed(2)); setT('s_att',fmt(att,1));
+  setT('s_ridge',(PEAK/BW).toFixed(1)); setT('s_bytes',fmt(8*n,2)+'B'); setT('s_fl',fmt(2*it*n,2));
+  setT('s_bound', ai<PEAK/BW?'memory':'compute');
+  roof($('#roof'), ai);
+}
+$('#it').addEventListener('input',perf); $('#bw').addEventListener('input',perf); perf();
+var CMDS=[
+ 'compute-sanitizer --tool memcheck ./05_sanitizer_bugs oob   # out-of-bounds write\ncompute-sanitizer --tool racecheck ./05_sanitizer_bugs race # shared-memory race\ncompute-sanitizer --tool initcheck ./05_sanitizer_bugs readuninit\ncompute-sanitizer --tool synccheck ./05_sanitizer_bugs badsync',
+ '# 01_bench_harness: warm-up, then N timed runs bracketed by cudaEventRecord\n# report the MEDIAN; run flush_kernel between runs so L2 is cold\n./01_bench_harness',
+ 'nsys profile -o tl --trace=cuda,nvtx ./04_streams_graphs\n# look for: gaps between kernels (launch overhead of tiny()),\n# overlap of busy() in different streams, graph replay closing the gaps',
+ 'ncu --set full -k regex:fma_chain -o rep ./02_roofline_kernels\n# DRAM throughput % of peak vs SM (FMA pipe) % of peak tells you which roof you hit',
+ 'python3 06_roofline_plot.py out.csv\n# AI = 2*ITERS / 8. Below the ridge: memory-bound -> cut bytes.\n# Above: compute-bound -> cut instructions / use tensor cores.',
+ 'ncu --section Occupancy --section LaunchStats ./03_occupancy\n# heavy() uses many registers -> fewer resident warps.\n# __launch_bounds__(256,4) asks the compiler to cap registers so 4 blocks fit.'];
+var ST=[
+ {title:'Correctness first',text:'Run compute-sanitizer on <code>05_sanitizer_bugs</code>: memcheck, racecheck, initcheck and synccheck each catch one planted bug. A fast wrong kernel is worthless.'},
+ {title:'Time honestly',text:'Warm up, use cudaEvents on the same stream, take the median, and flush L2. Host timers without sync measure only the launch.'},
+ {title:'See the timeline',text:'Nsight Systems shows where wall time goes: copies, launches, idle gaps. Tiny kernels in 04 are dominated by ~microsecond launch overhead; CUDA Graphs amortise it.'},
+ {title:'Measure the kernel',text:'Nsight Compute reports achieved DRAM bandwidth and FMA-pipe utilisation; compare each to the peak.'},
+ {title:'Place it on the roofline',text:'Compute AI = FLOPs / DRAM bytes. If AI &lt; ridge (25 FLOP/B on the Example GPU) you are memory-bound: reduce bytes, not FLOPs.'},
+ {title:'Check occupancy last',text:'Occupancy is a means, not a goal: enough warps to hide latency. 03 compares light/heavy kernels and __launch_bounds__(256, 4).'}];
+HB.stepper('#st', ST, function(i){
+  document.querySelectorAll('#wf .box').forEach(function(b){var on=+b.dataset.k===i;b.style.borderColor=on?'var(--accent)':'';b.style.background=on?'var(--accent-bg)':'';});
+  $('#cmd').textContent=CMDS[i]||'';
+});
+}catch(e){console.error(e);}
+try{ HB.realRun("#run","curriculum/20-profiling-and-roofline",2); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

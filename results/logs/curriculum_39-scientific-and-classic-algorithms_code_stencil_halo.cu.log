@@ -1,0 +1,2 @@
+naive  max |gpu-cpu| = 0  -> PASS
+tiled  max |gpu-cpu| = 0  -> PASS

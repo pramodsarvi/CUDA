@@ -1,0 +1,6 @@
+policy           time  tok/step  slot util  lat p50  lat p99  TTFT p50  TTFT p99
+static           7887      3.38       0.22     2896     6586      2854      6439
+continuous       3004      8.88       0.62      417      975       293       612
+
+Expected qualitative result: continuous > static in tok/step and slot utilisation, and far lower
+TTFT/latency tails, because short requests no longer wait for the longest one in their batch.

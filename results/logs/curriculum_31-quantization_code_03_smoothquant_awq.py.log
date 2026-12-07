@@ -1,0 +1,8 @@
+W8A8 without smoothing : 0.03540
+W8A8 SmoothQuant a=0.3: 0.01181
+W8A8 SmoothQuant a=0.5: 0.00819
+W8A8 SmoothQuant a=0.7: 0.01156
+
+W4 g64 plain           : 0.10518
+W4 g64 AWQ-like best a=0.3: 0.04199
+(alpha=0 reproduces plain W4; AWQ grid-searches alpha on calibration data.)

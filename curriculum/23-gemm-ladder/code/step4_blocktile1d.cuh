@@ -1,4 +1,4 @@
-// step4_blocktile1d.cuh -- Step 4: 1D register blocking. UNTESTED here.
+// step4_blocktile1d.cuh -- Step 4: 1D register blocking. verified on GPU (RTX 4070, CUDA 13.0).
 // Each thread now computes TM=8 outputs (a COLUMN of 8 C values). Block tile 64x64, BK=8.
 // Threads per block = BM*BN/TM = 512.  Per k step a thread does 1 Bs load + 8 As loads for 8 FMAs
 // (1.125 smem loads/FMA) instead of 2 loads/FMA in step 3.

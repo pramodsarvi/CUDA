@@ -1,0 +1,23 @@
+cached  : [3, 7, 1, 24, 40, 49, 0, 12]
+recompute: [3, 7, 1, 24, 40, 49, 0, 12]
+step  1  running=[0, 1, 2] waiting=[3, 4] free_blocks=7
+step  2  running=[0, 1, 2] waiting=[3, 4] free_blocks=6
+step  3  running=[1, 2] waiting=[3, 4] free_blocks=8
+step  4  running=[1, 2, 3] waiting=[4] free_blocks=5
+step  5  running=[2, 3] waiting=[4] free_blocks=7
+step  6  running=[2, 3, 4] waiting=[] free_blocks=4
+step  7  running=[3, 4] waiting=[] free_blocks=6
+step  8  running=[3, 4] waiting=[] free_blocks=6
+step  9  running=[3, 4] waiting=[] free_blocks=6
+step 10  running=[3, 4] waiting=[] free_blocks=5
+step 11  running=[3, 4] waiting=[] free_blocks=4
+step 12  running=[4] waiting=[] free_blocks=8
+step 13  running=[4] waiting=[] free_blocks=8
+step 14  running=[4] waiting=[] free_blocks=8
+step 15  running=[4] waiting=[] free_blocks=7
+step 16  running=[] waiting=[] free_blocks=12
+req 0 -> [25, 7, 15]
+req 1 -> [31, 17, 33, 43, 0]
+req 2 -> [49, 0, 12, 31, 17, 33, 43]
+req 3 -> [17, 33, 43, 0, 12, 32, 38, 21, 35]
+req 4 -> [2, 17, 30, 41, 37, 11, 44, 2, 18, 30, 47]

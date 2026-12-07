@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 07_profiler_commands.sh - how to build and drive the CUTLASS profiler. UNTESTED here.
+# 07_profiler_commands.sh - how to build and drive the CUTLASS profiler. reference commands, not executed by tools/run_all.sh.
 # Flag names are from memory: run  ./tools/profiler/cutlass_profiler --help  and trust that over this file.
 # Run line by line, not as a script (paths are placeholders).
 set -e

@@ -1,0 +1,2 @@
+status=0 (0 = NPP_SUCCESS)
+pixel[0] = 150 (expected 150)

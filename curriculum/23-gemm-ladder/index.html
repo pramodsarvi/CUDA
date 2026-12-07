@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The GEMM Ladder: from 10 lines to (almost) cuBLAS - CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.ladder .box b{display:block;font:600 12px var(--mono);color:var(--accent)}
+.ladder .box span{font-size:12.5px;color:#c3cdd9}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:12px}
+.flow .box{flex:1 1 150px;font-size:13px}
+.flow .arr{align-self:center;color:var(--mute);font:12px var(--mono);text-align:center;min-width:60px}
+.cellgrid{display:grid;gap:2px;margin:10px 0}
+.cell{background:#222b38;border-radius:3px;font:10px var(--mono);color:#9fb0c3;display:flex;align-items:center;justify-content:center;min-height:20px;transition:background .25s}
+.cell.r{background:var(--hbm-bg);outline:1px solid var(--hbm);color:var(--ink)}
+.cell.s{background:var(--smem-bg);outline:1px solid var(--smem);color:var(--ink)}
+.cell.g{background:var(--reg-bg);outline:1px solid var(--reg);color:var(--ink)}
+.cell.w{background:var(--accent-bg);outline:1px solid var(--accent);color:var(--ink)}
+.cell.x{background:var(--bad-bg);outline:1px solid var(--bad);color:var(--ink)}
+svg{max-width:100%;height:auto;display:block}
+.small{font-size:12.5px;color:var(--mute)}
+footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../22-reduction-scan-ladder/index.html">&larr; 22 Reduction &amp; scan</a>
+<a class="nav" href="../24-tensor-cores/index.html">24 Tensor cores &rarr;</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Module 23 · GEMM</div>
+<h1>The GEMM Ladder: from 10 lines to (almost) cuBLAS</h1>
+<p class="lede">Eight FP32 SGEMM kernels, each raising the number of FMAs per byte fetched, from a naive kernel to warp tiling, benchmarked against cuBLAS.</p>
+<div class="chips"><span class="chip hbm">A, B, C in global</span><span class="chip l2">L2 reuse</span><span class="chip smem">As / Bs tiles</span><span class="chip reg">8x8 register patch</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>GEMM computes C = &alpha;&middot;A&middot;B + &beta;&middot;C with <b>2&middot;M&middot;N&middot;K FLOPs</b> on only <b>4(MK + KN + MN) bytes</b> of data. For a 4096&sup3; FP32 GEMM that is an ideal intensity of ~683 FLOP/B, far above any ridge point: GEMM <i>can</i> be compute-bound. Every step of the ladder increases how many FMAs you get per byte fetched from a slower memory level.</p>
+<svg viewBox="0 0 760 270" role="img" aria-label="Block tile, register patch and K-slab of sgemm_blocktile2d">
+<text x="10" y="18" fill="#c3cdd9" font-size="12">B slab: BK x BN = 8 x 128</text>
+<rect x="250" y="26" width="256" height="24" fill="var(--hbm-bg)" stroke="var(--hbm)"/>
+<text x="10" y="80" fill="#c3cdd9" font-size="12">A slab: BM x BK</text><text x="10" y="96" fill="#c3cdd9" font-size="12">= 128 x 8</text>
+<rect x="210" y="60" width="24" height="200" fill="var(--hbm-bg)" stroke="var(--hbm)"/>
+<rect x="250" y="60" width="256" height="200" fill="var(--panel2)" stroke="var(--line)"/>
+<text x="378" y="165" fill="#8b97a8" font-size="12" text-anchor="middle">C block tile 128 x 128 (one thread block)</text>
+<g stroke="#2a3342"><line x1="266" y1="60" x2="266" y2="260"/><line x1="282" y1="60" x2="282" y2="260"/><line x1="298" y1="60" x2="298" y2="260"/><line x1="314" y1="60" x2="314" y2="260"/><line x1="330" y1="60" x2="330" y2="260"/><line x1="346" y1="60" x2="346" y2="260"/><line x1="362" y1="60" x2="362" y2="260"/><line x1="378" y1="60" x2="378" y2="260"/><line x1="394" y1="60" x2="394" y2="260"/><line x1="410" y1="60" x2="410" y2="260"/><line x1="426" y1="60" x2="426" y2="260"/><line x1="442" y1="60" x2="442" y2="260"/><line x1="458" y1="60" x2="458" y2="260"/><line x1="474" y1="60" x2="474" y2="260"/><line x1="490" y1="60" x2="490" y2="260"/><line x1="250" y1="72" x2="506" y2="72"/><line x1="250" y1="85" x2="506" y2="85"/><line x1="250" y1="97" x2="506" y2="97"/><line x1="250" y1="110" x2="506" y2="110"/><line x1="250" y1="122" x2="506" y2="122"/><line x1="250" y1="135" x2="506" y2="135"/><line x1="250" y1="147" x2="506" y2="147"/><line x1="250" y1="160" x2="506" y2="160"/><line x1="250" y1="172" x2="506" y2="172"/><line x1="250" y1="185" x2="506" y2="185"/><line x1="250" y1="197" x2="506" y2="197"/><line x1="250" y1="210" x2="506" y2="210"/><line x1="250" y1="222" x2="506" y2="222"/><line x1="250" y1="235" x2="506" y2="235"/><line x1="250" y1="247" x2="506" y2="247"/></g>
+<rect x="298" y="85" width="16" height="12.5" fill="var(--reg)"/>
+<line x1="210" y1="91" x2="298" y2="91" stroke="var(--reg)" stroke-dasharray="3 3"/><line x1="306" y1="50" x2="306" y2="85" stroke="var(--reg)" stroke-dasharray="3 3"/>
+<text x="530" y="80" fill="#e6edf3" font-size="12">one thread = 8 x 8 patch of C</text>
+<text x="530" y="98" fill="#8b97a8" font-size="11">acc[8][8] in 64 registers</text>
+<text x="530" y="130" fill="#e6edf3" font-size="12">per k-step d (0..7):</text>
+<text x="530" y="148" fill="#8b97a8" font-size="11">rM[8] &larr; As column, rN[8] &larr; Bs row</text>
+<text x="530" y="164" fill="#8b97a8" font-size="11">16 smem loads &rarr; 64 FMAs</text>
+<text x="530" y="180" fill="#8b97a8" font-size="11">= 0.25 smem loads per FMA</text>
+<text x="530" y="212" fill="#e6edf3" font-size="12">16 x 16 = 256 threads</text>
+<text x="530" y="230" fill="#8b97a8" font-size="11">grid = (N/128, M/128)</text>
+</svg>
+<h3 style="margin:14px 0 4px;font-size:15px">The ladder (as launched in gemm_bench.cu)</h3>
+<div class="ladder"><div class="box"><b>step 1</b><span><code>sgemm_naive</code><br>block 32x32, grid (M/32,N/32): threadIdx.x walks rows of C -> uncoalesced A</span></div><div class="box"><b>step 2</b><span><code>sgemm_coalesced</code><br>same math, threadIdx.x walks columns -> B and C accesses coalesced</span></div><div class="box"><b>step 3</b><span><code>sgemm_smem&lt;32&gt;</code><br>32x32 tiles of A and B staged in shared memory, 1024 threads</span></div><div class="box"><b>step 4</b><span><code>sgemm_blocktile1d&lt;64,64,8,8&gt;</code><br>512 threads, each computes TM=8 outputs in a column</span></div><div class="box"><b>step 5</b><span><code>sgemm_blocktile2d&lt;128,128,8,8,8&gt;</code><br>256 threads, each an 8x8 register patch (outer products)</span></div><div class="box"><b>step 6</b><span><code>sgemm_vec&lt;128,128,8,8,8&gt;</code><br>float4 global loads, A stored transposed in smem</span></div><div class="box"><b>step 7</b><span><code>sgemm_dbuf&lt;128,128,8,8,8&gt;</code><br>two smem buffers: load tile k+1 while computing tile k</span></div><div class="box"><b>step 8</b><span><code>sgemm_warptile&lt;128,128,16,64,32,8,8&gt;</code><br>BK=16; 8 warps (2x4) each own a 64x32 warp tile, lanes 8x8 patches: the warp becomes the unit (as in CUTLASS)</span></div><div class="box"><b>step ref</b><span><code>cuBLAS sgemm</code><br>cublas_sgemm_rowmajor: the target</span></div></div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<p>Key kernel: <code>sgemm_blocktile2d&lt;128,128,8,8,8&gt;</code>. Per iteration of the k0 loop:</p>
+<div class="flow">
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM (via L2)</b><br>A slab 128&times;8 floats = <b>4 KB</b><br>B slab 8&times;128 floats = <b>4 KB</b></div>
+<div class="arr">8 KB &rarr;<br>cooperative load</div>
+<div class="box" style="border-color:var(--smem)"><b style="color:var(--smem)">smem As[1024], Bs[1024]</b><br>8 KB per block. Each value is read by 16 threads (one per patch row/col).</div>
+<div class="arr">16 loads/thread &rarr;<br>per d</div>
+<div class="box" style="border-color:var(--reg)"><b style="color:var(--reg)">registers</b><br>rM[8] + rN[8] + acc[64] = 80+ floats per thread</div>
+<div class="arr">64 FMA &rarr;<br>per d</div>
+<div class="box" style="border-color:var(--accent)"><b style="color:var(--accent)">FP32 cores</b><br>block does 2&middot;128&middot;128&middot;8 = <b>262,144 FLOPs</b> per 8 KB fetched: 32 FLOP/B from global</div>
+</div>
+<p class="note" style="margin-top:12px">After the K loop each thread writes its 64 results once: C traffic is 128&times;128&times;4 = 64 KB per block (read + write if &beta; &ne; 0). Steps 6-8 keep this data flow and attack instruction count (float4), load latency (double buffer) and smem bandwidth (warp tiles).</p></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+<div><div class="small">As: thread's 8 rows &times; BK=8</div><div class="cellgrid" id="ga" style="grid-template-columns:repeat(8,22px)"></div></div>
+<div><div class="small">Bs: BK=8 &times; thread's 8 cols</div><div class="cellgrid" id="gb" style="grid-template-columns:repeat(8,22px)"></div></div>
+<div><div class="small">acc[8][8] (registers): # of k terms</div><div class="cellgrid" id="gc" style="grid-template-columns:repeat(8,26px)"></div></div>
+</div><div id="st"></div></div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code">  <span class="k">float</span> acc[TM][TN] = {};
+  <span class="k">float</span> rM[TM], rN[TN];
+  <span class="k">for</span> (<span class="k">int</span> k0 = 0; k0 &lt; K; k0 += BK) {
+<span class="hl">    <span class="k">for</span> (<span class="k">int</span> o = 0; o &lt; BM; o += strideA) As[(iRA + o) * BK + iCA] = A[(iRA + o) * K + iCA];</span>
+<span class="hl">    <span class="k">for</span> (<span class="k">int</span> o = 0; o &lt; BK; o += strideB) Bs[(iRB + o) * BN + iCB] = B[(iRB + o) * N + iCB];</span>
+    <span class="k">__syncthreads</span>();
+    A += BK; B += BK * N;
+    <span class="k">for</span> (<span class="k">int</span> d = 0; d &lt; BK; ++d) {
+      #pragma unroll
+<span class="hl">      <span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; TM; ++i) rM[i] = As[(threadRow * TM + i) * BK + d];</span>
+      #pragma unroll
+<span class="hl">      <span class="k">for</span> (<span class="k">int</span> j = 0; j &lt; TN; ++j) rN[j] = Bs[d * BN + threadCol * TN + j];</span>
+      #pragma unroll
+      <span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; TM; ++i)
+        #pragma unroll
+<span class="hl">        <span class="k">for</span> (<span class="k">int</span> j = 0; j &lt; TN; ++j) acc[i][j] += rM[i] * rN[j];   <span class="c">// outer product</span></span>
+    }
+    <span class="k">__syncthreads</span>();
+  }
+  <span class="c">// epilogue: C = alpha * acc + beta * C</span></pre></div><div class="side">
+<h3>step5_blocktile2d.cuh</h3>
+<p><b>Cooperative load</b>: 256 threads copy 1024 A and 1024 B floats in 4 passes each (strideA = 256/8 = 32 rows; strideB = 256/128 = 2 rows).</p>
+<p><b>rM / rN</b>: 16 shared-memory reads into registers...</p>
+<p><b>Outer product</b>: ...feed 64 FMAs. All of <code>acc</code> is fully unrolled so it stays in registers.</p>
+<p><b>Two barriers</b>: the first makes the slab visible; the second stops a fast warp overwriting As/Bs while others still read. Step 7 removes the second wait with double buffering.</p>
+<p class="warn">Requires M, N multiples of 128 and K multiple of 8 (no bounds checks).</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="sz">M = N = K = <output id="szv">4096</output></label><input id="sz" type="range" min="7" max="14" step="1" value="12" aria-label="log2 of matrix size">
+<label for="kv">kernel</label><select id="kv" aria-label="ladder step">
+<option value="0.25">1-2 naive (no reuse, 0.25 FLOP/B)</option><option value="8">3 smem 32x32</option><option value="16" >4 blocktile1d 64x64</option><option value="32" selected>5-7 blocktile2d 128x128</option><option value="32.01">8 warptile 128x128</option></select></div>
+<div class="grid3" style="margin-top:12px"><div class="stat reg"><div class="v" id="g_fl">-</div><div class="k">FLOPs (2MNK)</div></div><div class="stat hbm"><div class="v" id="g_b">-</div><div class="k">minimum bytes (each matrix once)</div></div><div class="stat ok"><div class="v" id="g_ai">-</div><div class="k">ideal AI (FLOP/B)</div></div><div class="stat hbm"><div class="v" id="g_kai">-</div><div class="k">kernel AI from global (FLOP/B)</div></div><div class="stat ok"><div class="v" id="g_att">-</div><div class="k">roof for this kernel (GFLOP/s)</div></div><div class="stat bad"><div class="v" id="g_t">-</div><div class="k">time at that roof</div></div></div>
+<p class="small" style="margin-top:10px">Kernel AI from global memory for a BM&times;BN tile = 2&middot;BM&middot;BN / (4&middot;(BM+BN)) FLOP per byte (ignores L2 hits, which help the naive kernels a lot in practice). Example GPU: 20 TFLOP/s FP32, 800 GB/s. Real kernels hit other limits (smem bandwidth, latency) before these roofs.</p></div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+
+<nav class="pager" aria-label="Pager"><a class="prev" href="../22-reduction-scan-ladder/index.html"><small>Previous</small>22 Reduction &amp; scan</a><a class="next" href="../24-tensor-cores/index.html"><small>Next</small>24 Tensor cores</a></nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+function $(s){return document.querySelector(s);}
+function fmt(x,d){if(!isFinite(x))return "-";d=d===undefined?2:d;var a=Math.abs(x);
+ if(a>=1e12)return (x/1e12).toFixed(d)+" T";if(a>=1e9)return (x/1e9).toFixed(d)+" G";if(a>=1e6)return (x/1e6).toFixed(d)+" M";if(a>=1e3)return (x/1e3).toFixed(d)+" K";return x.toFixed(d);}
+function setT(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+try{ HB.hierarchy("#mh", ['hbm','l2','smem','reg'], {hbm:'A (MxK), B (KxN), C (MxN) row-major FP32', l2:'neighbouring blocks re-read the same A/B slabs', smem:'As[128x8] + Bs[8x128] = 8 KB per block', reg:'acc[8][8] + rM[8] + rN[8] per thread'}); }catch(e){console.error(e);}
+try{
+
+var GA=[],GB=[],GC=[];
+function mk(el,n,arr){for(var k=0;k<n;k++){var d=document.createElement('div');d.className='cell';$(el).appendChild(d);arr.push(d);}}
+mk('#ga',64,GA);mk('#gb',64,GB);mk('#gc',64,GC);
+function draw(i){
+  // i: 0 load,1 sync, 2..9 d=0..7, 10 epilogue
+  var d=i-2;
+  GA.forEach(function(c,k){var col=k%8;c.className='cell'+(i===0?' r':(d>=0&&d<8&&col===d?' g':' s'));c.textContent=(i===0)?'':'';});
+  GB.forEach(function(c,k){var row=(k/8)|0;c.className='cell'+(i===0?' r':(d>=0&&d<8&&row===d?' g':' s'));});
+  var done=(d<0)?0:Math.min(d+1,8);
+  GC.forEach(function(c){c.textContent=done;c.className='cell'+(i===10?' r':(d>=0&&d<8?' w':' g'));});
+}
+var ST=[{title:'Load slabs',text:'All 256 threads copy the 128&times;8 A slab and 8&times;128 B slab from global memory into As/Bs (8 KB). Orange = global memory traffic.'},
+ {title:'__syncthreads()',text:'The slabs now sit in shared memory (green). This thread will use 8 rows of As and 8 columns of Bs.'}];
+for(var dd=0;dd<8;dd++) ST.push({title:'d = '+dd,text:'Load column '+dd+' of the thread\'s As rows into rM[8] and row '+dd+' of its Bs columns into rN[8] (blue, registers), then 64 FMAs: acc[i][j] += rM[i]*rN[j]. Every accumulator gains one more term.'});
+ST.push({title:'Next k0 / epilogue',text:'After the second __syncthreads() the block advances A += BK, B += BK*N and repeats K/8 times. Finally each thread writes its 64 results: C = alpha*acc + beta*C (orange, global).'});
+HB.stepper('#st',ST,function(i){draw(i);});
+function perf(){
+  var e=parseInt($('#sz').value,10); if(!(e>=7&&e<=14)) e=12;
+  var kai=parseFloat($('#kv').value); if(!(kai>0)) kai=32;
+  var n=Math.pow(2,e), fl=2*n*n*n, b=12*n*n, ai=fl/b, att=Math.min(20000,800*kai);
+  setT('szv',n); setT('g_fl',fmt(fl,2)); setT('g_b',fmt(b,2)+'B'); setT('g_ai',ai.toFixed(0));
+  setT('g_kai',kai.toFixed(2)); setT('g_att',fmt(att,1)); var t=fl/(att*1e9);
+  setT('g_t', t<1e-3?(t*1e6).toFixed(1)+' µs':(t*1e3).toFixed(2)+' ms');
+}
+$('#sz').addEventListener('input',perf); $('#kv').addEventListener('change',perf); perf();
+}catch(e){console.error(e);}
+try{ HB.realRun("#run","curriculum/23-gemm-ladder",2); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

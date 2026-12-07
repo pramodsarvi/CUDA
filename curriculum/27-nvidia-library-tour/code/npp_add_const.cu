@@ -1,6 +1,6 @@
 // npp_add_const.cu  --  NPP (NVIDIA Performance Primitives): image-style ops on 8-bit pixels.
-// UNTESTED in the authoring environment. NPP has MANY functions with long suffix-encoded names;
-// the signature below is from memory -- verify nppiAddC_8u_C1RSfs against the NPP docs for your CUDA version.
+// Verified on GPU (RTX 4070, CUDA 13.0; see results/). NPP has MANY functions with long suffix-encoded names;
+// CUDA 13 removed the legacy (non-_Ctx) NPP entry points: every call now takes an NppStreamContext.
 //
 // Build:  nvcc -O2 npp_add_const.cu -o npp_add_const -lnppc -lnppial
 //         (NPP is split into several libs: nppc = core, nppial = arithmetic/logical, nppig = geometry, etc.)
@@ -24,7 +24,13 @@ int main() {
   cudaMemcpy2D(dSrc, step, h.data(), W, W, H, cudaMemcpyHostToDevice);   // pitched copy
 
   NppiSize roi = { W, H };
-  NppStatus s = nppiAddC_8u_C1RSfs(dSrc, step, (Npp8u)50, dDst, stepDst, roi, /*scaleFactor=*/0);
+  NppStreamContext ctx = {};                 // describes the stream + device NPP should run on
+  ctx.hStream = 0; cudaGetDevice(&ctx.nCudaDeviceId);
+  cudaDeviceProp prop; cudaGetDeviceProperties(&prop, ctx.nCudaDeviceId);
+  ctx.nMultiProcessorCount = prop.multiProcessorCount; ctx.nMaxThreadsPerMultiProcessor = prop.maxThreadsPerMultiProcessor;
+  ctx.nMaxThreadsPerBlock = prop.maxThreadsPerBlock; ctx.nSharedMemPerBlock = prop.sharedMemPerBlock;
+  ctx.nCudaDevAttrComputeCapabilityMajor = prop.major; ctx.nCudaDevAttrComputeCapabilityMinor = prop.minor;
+  NppStatus s = nppiAddC_8u_C1RSfs_Ctx(dSrc, step, (Npp8u)50, dDst, stepDst, roi, /*scaleFactor=*/0, ctx);
   printf("status=%d (0 = NPP_SUCCESS)\n", (int)s);
   cudaMemcpy2D(h.data(), W, dDst, stepDst, W, H, cudaMemcpyDeviceToHost);
   printf("pixel[0] = %d (expected 150)\n", (int)h[0]);

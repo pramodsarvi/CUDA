@@ -1,0 +1,7 @@
+online softmax OK: True
+flash forward OK: True
+split-KV merge OK: True
+MHA 32 kv heads   :   524288 B/token = 2.000 GiB per 4096-token sequence
+GQA 8 kv heads    :   131072 B/token = 0.500 GiB per 4096-token sequence
+MQA 1 kv head     :    16384 B/token = 0.062 GiB per 4096-token sequence
+MLA example width 512+64 = 576 elements/token/layer -> 36864 B/token for 32 layers fp16

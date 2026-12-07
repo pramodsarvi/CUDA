@@ -1,6 +1,6 @@
 # 07_cublas_python_check.py -- measure what PyTorch (which calls cuBLAS/cuBLASLt) achieves; a sanity baseline.
 # Run: python 07_cublas_python_check.py      (needs: pip install torch, an NVIDIA GPU)
-# STATUS: untested here. Prints TFLOP/s for FP32, TF32, FP16, BF16 matmul. Compare with ./02 output:
+# STATUS: verified on GPU (RTX 4070, CUDA 13.0). Prints TFLOP/s for FP32, TF32, FP16, BF16 matmul. Compare with ./02 output:
 # they should be similar because PyTorch dispatches to the same libraries.
 import time, torch
 

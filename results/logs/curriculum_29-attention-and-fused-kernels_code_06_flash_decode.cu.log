@@ -1,0 +1,2 @@
+flash-decode Hq=8 Hkv=2 L=3000 splits=12: max abs err = 5.122e-09
+blocks launched in phase 1: 96 (vs 8 without split-KV)

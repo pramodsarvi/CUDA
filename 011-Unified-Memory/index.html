@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unified Memory: One Pointer, Pages on the Move · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.cell{display:inline-flex;align-items:center;justify-content:center;width:34px;height:30px;border:1px solid var(--line);border-radius:5px;font:11px var(--mono);background:var(--panel2);transition:.2s}
+.cell.h{background:var(--hbm-bg);border-color:var(--hbm)} .cell.s{background:var(--smem-bg);border-color:var(--smem)}
+.cell.r{background:var(--reg-bg);border-color:var(--reg)} .cell.a{background:var(--accent-bg);border-color:var(--accent)}
+.cell.x{background:var(--bad-bg);border-color:var(--bad)} .cell.d{opacity:.35}
+.row{display:flex;gap:3px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.row .lab{width:92px;font:11px var(--mono);color:var(--mute)}
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../010-Convolution-1D/index.html">← 010 Convolution 1D</a>
+<a class="nav" href="../012-Warp-Shuffle/index.html">012 Warp Shuffle →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 011 · Managed memory</div>
+<h1>Unified Memory: One Pointer, Pages on the Move</h1>
+<p class="lede">One cudaMallocManaged pointer serves CPU and GPU; the first GPU run pays for page faults and migration, the second does not.</p>
+<div class="chips"><span class="chip host">host RAM</span><span class="chip hbm">device memory</span><span class="chip reg">registers</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p><code>cudaMallocManaged</code> returns one address usable by host and device. Pages live wherever they were last touched; when the GPU touches a page that sits in host RAM it takes a <b>page fault</b> and the driver migrates the page across the interconnect. The example times the same <code>addOne</code> kernel twice to expose that cost.</p>
+<div class="viz"><svg viewBox="0 0 860 300" role="img" aria-label="Unified memory timeline: CPU initialises pages in host RAM, run 1 faults and migrates them over PCIe to GPU memory, run 2 finds them resident, CPU read migrates them back">
+<defs><marker id="a11" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b083f0"/></marker></defs>
+<rect x="20" y="40" width="820" height="70" rx="10" fill="rgba(176,131,240,.10)" stroke="#b083f0"/>
+<text x="32" y="60" fill="#b083f0" font-size="13">Host RAM (CPU)</text>
+<rect x="20" y="190" width="820" height="70" rx="10" fill="rgba(224,130,61,.10)" stroke="#e0823d"/>
+<text x="32" y="210" fill="#e0823d" font-size="13">GPU memory (HBM/GDDR)</text>
+<text x="430" y="152" fill="#8b97a8" font-size="11" text-anchor="middle">PCIe / NVLink — page migration</text>
+<g font-size="11" fill="#e6edf3">
+<rect x="40" y="70" width="170" height="30" rx="6" fill="rgba(176,131,240,.25)"/><text x="125" y="89" text-anchor="middle">① CPU: x[i] = 1.0</text>
+<path d="M240 100 L300 190" stroke="#b083f0" stroke-width="2" marker-end="url(#a11)"/>
+<rect x="250" y="220" width="190" height="30" rx="6" fill="rgba(240,107,91,.25)"/><text x="345" y="239" text-anchor="middle">② run 1: fault → migrate</text>
+<rect x="460" y="220" width="170" height="30" rx="6" fill="rgba(118,185,0,.25)"/><text x="545" y="239" text-anchor="middle">③ run 2: resident</text>
+<path d="M650 190 L700 112" stroke="#b083f0" stroke-width="2" marker-end="url(#a11)"/>
+<rect x="650" y="70" width="180" height="30" rx="6" fill="rgba(176,131,240,.25)"/><text x="740" y="89" text-anchor="middle">④ sync, CPU checks x==3</text>
+</g>
+<text x="20" y="24" fill="#8b97a8" font-size="12">float* x;  cudaMallocManaged(&amp;x, 64 MiB)  — ONE pointer, valid on both sides (N = 2^24 floats)</text>
+<text x="20" y="288" fill="#8b97a8" font-size="11">Time →   the driver moves pages on first touch; no cudaMemcpy appears in the source.</text>
+</svg></div>
+<div class="legend"><span style="--c:var(--host)">host RAM / PCIe</span><span style="--c:var(--hbm)">device memory</span><span style="--c:var(--bad)">fault + migration</span><span style="--c:var(--accent)">fast path</span></div>
+<div class="warn">Kernel launches are asynchronous. Without <code>cudaDeviceSynchronize()</code> the CPU could read <code>x</code> while the GPU is still writing it.</div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Where 64 MiB goes</h3>
+<p><b style="color:var(--host)">Host RAM:</b> after the init loop all 64 MiB (2<sup>24</sup> × 4 B) are resident on the CPU.</p>
+<p><b style="color:var(--host)">PCIe, run 1:</b> 64 MiB migrate host→device on demand, in groups of pages (the driver typically uses 64 KB–2 MB chunks and prefetches neighbours).</p>
+<p><b style="color:var(--hbm)">HBM, each run:</b> read 64 MiB + write 64 MiB = 128 MiB.</p>
+<p><b style="color:var(--reg)">Registers:</b> <code>x[i]</code> is loaded, +1, stored — one value per loop iteration.</p>
+<p><b style="color:var(--smem)">Shared memory: not used.</b> Each element is touched exactly once per kernel, so there is no reuse to stage; a shared tile would add traffic and a barrier for nothing.</p>
+<p><b style="color:var(--host)">PCIe, readback:</b> CPU loop touches all pages → 64 MiB migrate back.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<p>16 squares stand for the 16,384 4-KB pages of <code>x</code> (each square ≈ 1,024 pages). Watch where they live.</p>
+<div id="stepper"></div>
+<div class="viz" id="sviz"><div id="v11"></div></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">addOne</span>(<span class="k">float</span>* x, <span class="k">int</span> n) {
+    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="k">int</span> stride = gridDim.x * blockDim.x;
+<span class="hl">    <span class="k">for</span> (; i &lt; n; i += stride) x[i] += 1.0f;   <span class="c">// grid-stride loop</span></span>
+}
+
+<span class="k">const int</span> N = 1 &lt;&lt; 24;
+<span class="k">float</span>* x;
+<span class="hl"><span class="f">CHECK</span>(<span class="f">cudaMallocManaged</span>(&amp;x, N * <span class="k">sizeof</span>(<span class="k">float</span>)));</span>
+<span class="k">for</span> (<span class="k">int</span> i = 0; i &lt; N; i++) x[i] = 1.0f;   <span class="c">// pages on host</span>
+
+<span class="k">int</span> grid = (N + 255) / 256;                  <span class="c">// 65,536 blocks</span>
+<span class="f">cudaEventRecord</span>(a);
+<span class="hl">addOne&lt;&lt;&lt;grid, 256&gt;&gt;&gt;(x, N);                 <span class="c">// run 1: faults + migration</span></span>
+<span class="f">cudaEventRecord</span>(b); <span class="f">cudaEventSynchronize</span>(b);
+<span class="c">// ... run 2: identical launch, pages already resident</span>
+
+<span class="hl"><span class="f">CHECK</span>(<span class="f">cudaDeviceSynchronize</span>());              <span class="c">// REQUIRED before CPU reads</span></span>
+<span class="k">for</span> (...) <span class="k">if</span> (x[i] != 3.0f) bad++;           <span class="c">// pages migrate back</span>
+<span class="f">cudaFree</span>(x);</pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>Grid-stride loop</b>: works for any grid size. Here grid = 65,536 blocks × 256 threads = exactly N, so each thread does one iteration.</p>
+<p><b>cudaMallocManaged</b>: no separate device pointer, no <code>cudaMemcpy</code>. Freed with ordinary <code>cudaFree</code>.</p>
+<p><b>Events</b> bracket each launch; run 1 includes all the fault handling, run 2 is just a bandwidth-bound kernel.</p>
+<p><b>Expected result</b>: 1 + 1 + 1 = 3.0 everywhere.</p>
+<p><b>Hiding the cost</b>: <code>cudaMemPrefetchAsync</code> moves pages ahead of time in bulk; check your toolkit's signature, it changed in recent releases.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<div class="controls"><label for="bw11">Interconnect bandwidth (GB/s) <input type="range" id="bw11" min="8" max="64" step="4" value="24"></label><output id="bo11">24</output>
+<label for="hb11">GPU memory <select id="hb11"><option value="300">~300 GB/s (laptop/GDDR6)</option><option value="900" selected>~900 GB/s (GDDR6X)</option><option value="2000">~2 TB/s (HBM2e)</option><option value="3300">~3.3 TB/s (HBM3)</option></select></label></div>
+<div class="grid3" id="p11"></div>
+<p class="note">Estimates only. Real run 1 is usually slower than pure bandwidth because each fault costs tens of microseconds of driver work; batching and prefetching reduce that overhead.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>011-Unified-Memory</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../010-Convolution-1D/index.html"><small>← Previous</small>010 Convolution 1D</a>
+<a class="next" href="../012-Warp-Shuffle/index.html"><small>Next →</small>012 Warp Shuffle</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+try{ HB.hierarchy('#mh',["host", "hbm", "reg"],{"host": "x starts here after the CPU init loop (64 MiB)", "hbm": "pages migrate here on first GPU touch", "smem": "not used \u2014 no data reuse"}); }catch(e){console.error(e);}
+try{
+
+const v=$('#v11');
+const P=16;
+function draw(s){
+  const r=(lab,fn)=>'<div class="row"><span class="lab">'+lab+'</span>'+Array.from({length:P},(_,k)=>{const c=fn(k);return '<span class="cell '+c[0]+'">'+c[1]+'</span>';}).join('')+'</div>';
+  v.innerHTML=r('Host RAM',k=>s.loc[k]==='h'?['h a',s.val[k]]:['d','·'])+r('GPU memory',k=>s.loc[k]==='d'?[s.fault&&s.fault.includes(k)?'x':'s',s.val[k]]:(s.fault&&s.fault.includes(k)?['x','!']:['d','·']))
+   +'<p style="font:12px var(--mono);color:var(--mute)">'+s.note+'</p>';
+}
+const steps=[],st=[];
+let loc=Array(P).fill('n'),val=Array(P).fill('');
+const add=(t,x,o)=>{steps.push({title:t,text:x});st.push(Object.assign({loc:loc.slice(),val:val.slice()},o));};
+add('cudaMallocManaged','64 MiB reserved in a unified address space. No physical page has been touched yet.',{note:'pages: unpopulated'});
+loc=loc.map(()=>'h');val=val.map(()=>'1');
+add('CPU init loop','The CPU writes x[i] = 1.0 → every page is populated in host RAM.',{note:'host: 64 MiB'});
+for(let g=0;g<4;g++){
+  const f=[g*4,g*4+1,g*4+2,g*4+3];
+  add('Run 1, wave '+(g+1),'Warps touch pages '+f.join(',')+' that live on the host → GPU page fault. The SM stalls while the driver migrates them over PCIe.',{fault:f,note:'faulting pages shown red'});
+  f.forEach(k=>{loc[k]='d';val[k]='2';});
+  add('Run 1, wave '+(g+1)+' done','Pages now in device memory; the warps replay their loads, add 1 and store 2.0.',{note:'device: '+((g+1)*16)+' MiB'});
+}
+val=val.map(()=>'3');
+add('Run 2','All pages are already resident: no faults, the kernel runs at HBM bandwidth (128 MiB moved).',{note:'pure compute run'});
+add('cudaDeviceSynchronize','The CPU waits for the GPU to finish. Required: launches return immediately.',{note:'safe to read now'});
+loc=loc.map(()=>'h');
+add('CPU check','The CPU reads every x[i]; touching device-resident pages migrates them back to host RAM. All values = 3.0 → correct.',{note:'host: 64 MiB again'});
+HB.stepper('#stepper',steps,i=>draw(st[i]));
+function perf(){
+  let bw=parseFloat($('#bw11').value);if(!(bw>0))bw=24;$('#bo11').textContent=bw;
+  let hb=parseFloat($('#hb11').value);if(!(hb>0))hb=900;
+  const MB=(1<<24)*4, mig=MB/(bw*1e9)*1e3, k2=2*MB/(hb*1e9)*1e3, r1=mig+k2;
+  const t=[['hbm','Bytes per kernel (HBM)','134 MB'],['bad','Migration (≥)',mig.toFixed(2)+' ms'],['ok','Run 2 (resident)',k2.toFixed(3)+' ms'],
+    ['bad','Run 1 estimate (≥)',r1.toFixed(2)+' ms'],['reg','Run1 / Run2',(r1/k2).toFixed(0)+'×'],['hbm','Intensity','0.125 FLOP/B']];
+  $('#p11').innerHTML=t.map(x=>'<div class="stat '+x[0]+'"><div class="v">'+x[2]+'</div><div class="k">'+x[1]+'</div></div>').join('');
+}
+$('#bw11').addEventListener('input',perf);$('#hb11').addEventListener('change',perf);perf();
+
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','011-Unified-Memory',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

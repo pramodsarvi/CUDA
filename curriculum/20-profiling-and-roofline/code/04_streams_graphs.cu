@@ -1,5 +1,5 @@
 // 04_streams_graphs.cu -- streams for overlap, and CUDA Graphs for cutting launch overhead.
-// (UNTESTED here; see README.)
+// (verified on GPU: RTX 4070, CUDA 13.0; see results/)
 //
 // Build:  nvcc -O3 -std=c++17 -lineinfo 04_streams_graphs.cu -o sg
 // Run:    ./sg

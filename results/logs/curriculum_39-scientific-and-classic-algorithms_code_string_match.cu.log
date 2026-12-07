@@ -1,0 +1,2 @@
+global  matches gpu=185 cpu=185, positions identical: yes -> PASS
+tiled   matches gpu=185 cpu=185, positions identical: yes -> PASS

@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Module 28 · Triton and Kernel DSLs — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+.ladder{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0 16px}
+.ladder div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--panel2);font-size:12.5px}
+.ladder b{display:block;font:600 13px var(--mono)}
+.prog{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.prog div{border-left:3px solid var(--c);background:var(--panel2);border-radius:8px;padding:8px 10px;font-size:12.5px;color:#c3cdd9}
+.prog code{display:block;margin-bottom:4px;color:var(--ink)}
+@media(max-width:760px){.ladder,.prog{grid-template-columns:1fr 1fr}}
+svg{max-width:100%;height:auto;display:block}
+.out{font:600 13px var(--mono);color:var(--accent)}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../27-nvidia-library-tour/index.html">◀ 27 Library tour</a>
+  <a class="nav" href="../29-attention-and-fused-kernels/index.html">29 Attention ▶</a>
+</div></header>
+
+<section class="hero">
+  <div class="kicker">Module 28 · Triton and Kernel DSLs</div>
+  <h1>Write the tile, not the thread</h1>
+  <p class="lede">In Triton you program one <em>block</em> over a whole tile of data; the compiler picks the threads, shared-memory staging, pipelining and tensor-core instructions that you would write by hand in CUDA C++.</p>
+  <div class="chips"><span class="chip hbm">HBM: tensors in/out</span><span class="chip l2">L2: GROUP_M swizzle</span><span class="chip smem">shared: auto-staged tiles</span><span class="chip reg">registers: acc tile (fp32)</span></div>
+</section>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+  <p>Same job, two mental models. CUDA: "I am thread <code>blockIdx.x*blockDim.x+threadIdx.x</code>, handle one element". Triton: "I am program <code>tl.program_id(0)</code>, handle the vector <code>pid*BLOCK + tl.arange(0,BLOCK)</code>".</p>
+  <svg viewBox="0 0 760 220" role="img" aria-labelledby="t1">
+    <title id="t1">Vector of 10 elements split into three Triton programs with BLOCK_SIZE 4; the last program masks two lanes</title>
+    <text x="10" y="20" fill="#8b97a8" font-size="12">n = 10 elements, BLOCK_SIZE = 4 → grid = cdiv(10,4) = 3 programs</text>
+    <g id="vecA"></g>
+    <text x="10" y="200" fill="#8b97a8" font-size="11.5">mask = offs &lt; n → lanes 10, 11 of program 2 do not load or store (other=0.0)</text>
+  </svg>
+  <div class="ladder" aria-label="Productivity to control ladder">
+    <div style="border-color:var(--accent)"><b>torch.compile</b>Inductor fuses pointwise chains and emits Triton. Least control.</div>
+    <div style="border-color:var(--smem)"><b>Triton</b>Tile-level Python. Custom fusions, softmax, matmul, attention.</div>
+    <div style="border-color:var(--reg)"><b>CuTe / CUTLASS / TK</b>Layouts, TMA, warp specialisation. Near-peak control.</div>
+    <div style="border-color:var(--hbm)"><b>CUDA C++ / Numba / CuPy</b>Thread-level; irregular algorithms; everything is yours.</div>
+  </div>
+  <h3 style="margin:6px 0">The module's program map</h3>
+  <div class="prog">
+    <div style="--c:var(--hbm)"><code>00_vector_add_cuda_baseline.cu</code>Thread-per-element reference to compare against.</div>
+    <div style="--c:var(--smem)"><code>01_vector_add_triton.py</code><code style="display:inline">add_kernel</code>: program-per-tile, masked tail.</div>
+    <div style="--c:var(--smem)"><code>02_fused_softmax_triton.py</code>One program per row; row lives in registers: 1 read + 1 write.</div>
+    <div style="--c:var(--reg)"><code>03_matmul_triton.py</code><code style="display:inline">tl.dot</code> tiles, fp32 acc, GROUP_M=8 L2 swizzle, autotune.</div>
+    <div style="--c:var(--hbm)"><code>04_numba_cuda.py</code><code style="display:inline">@cuda.jit</code>, <code style="display:inline">cuda.shared.array</code>: CUDA semantics from Python.</div>
+    <div style="--c:var(--hbm)"><code>05_cupy_rawkernel.py</code>CUDA C source compiled by NVRTC at runtime.</div>
+    <div style="--c:var(--accent)"><code>06_torch_compile.py</code>Dynamo → AOTAutograd → Inductor → Triton.</div>
+    <div style="--c:var(--l2)"><code>07_triton_autotune_sweep.py</code>BLOCK × num_warps sweep on <code style="display:inline">scale_kernel</code>.</div>
+  </div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+  <p>For <code>matmul_kernel</code> (config BM=128, BN=128, BK=32, fp16, num_warps=4, num_stages=3) one program owns one C tile:</p>
+  <svg viewBox="0 0 620 300" role="img" aria-labelledby="t2">
+    <title id="t2">Matmul data path: HBM A and B tiles through L2 into a 3-stage shared memory ring, then tensor-core dot into fp32 register accumulator, then fp16 store</title>
+    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b97a8"/></marker></defs>
+    <rect x="10" y="20" width="170" height="250" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+    <text x="22" y="42" fill="#e0823d" font-size="13" font-weight="700">HBM</text>
+    <text x="22" y="72" fill="#e6edf3" font-size="12">A [M,K] fp16</text>
+    <text x="22" y="92" fill="#8b97a8" font-size="11">tile 128×32 = 8 KiB</text>
+    <text x="22" y="132" fill="#e6edf3" font-size="12">B [K,N] fp16</text>
+    <text x="22" y="152" fill="#8b97a8" font-size="11">tile 32×128 = 8 KiB</text>
+    <text x="22" y="212" fill="#e6edf3" font-size="12">C [M,N] fp16</text>
+    <text x="22" y="232" fill="#8b97a8" font-size="11">tile 128×128 = 32 KiB</text>
+    <rect x="215" y="20" width="60" height="250" rx="8" fill="rgba(201,162,39,.14)" stroke="#c9a227"/>
+    <text x="245" y="150" fill="#c9a227" font-size="12" text-anchor="middle" transform="rotate(-90 245 150)">L2 (GROUP_M=8 reuse)</text>
+    <rect x="310" y="20" width="140" height="160" rx="10" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/>
+    <text x="322" y="42" fill="#2fb67c" font-size="13" font-weight="700">Shared mem</text>
+    <g font-size="11" fill="#e6edf3">
+      <rect x="322" y="54" width="116" height="34" rx="5" fill="none" stroke="#2fb67c"/><text x="330" y="75">stage 0: A+B 16K</text>
+      <rect x="322" y="94" width="116" height="34" rx="5" fill="none" stroke="#2fb67c" stroke-dasharray="3 3"/><text x="330" y="115">stage 1: 16K</text>
+      <rect x="322" y="134" width="116" height="34" rx="5" fill="none" stroke="#2fb67c" stroke-dasharray="3 3"/><text x="330" y="155">stage 2: 16K</text>
+    </g>
+    <rect x="480" y="20" width="130" height="160" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+    <text x="492" y="42" fill="#5b9dff" font-size="13" font-weight="700">Registers</text>
+    <text x="492" y="70" fill="#e6edf3" font-size="11.5">acc 128×128 fp32</text>
+    <text x="492" y="88" fill="#8b97a8" font-size="11">= 64 KiB / 128 thr</text>
+    <text x="492" y="106" fill="#8b97a8" font-size="11">= 128 floats/thread</text>
+    <text x="492" y="140" fill="#e6edf3" font-size="11.5">tl.dot → MMA</text>
+    <text x="492" y="158" fill="#8b97a8" font-size="11">(tensor cores)</text>
+    <path d="M180,85 H215" stroke="#8b97a8" marker-end="url(#ar)"/><path d="M180,145 H215" stroke="#8b97a8" marker-end="url(#ar)"/>
+    <path d="M275,100 H310" stroke="#8b97a8" marker-end="url(#ar)"/>
+    <path d="M450,100 H480" stroke="#8b97a8" marker-end="url(#ar)"/>
+    <path d="M545,180 V225 H180" stroke="#76b900" marker-end="url(#ar)"/>
+    <text x="300" y="218" fill="#76b900" font-size="11">acc.to(fp16) → tl.store(c_mask)  32 KiB once</text>
+    <text x="310" y="205" fill="#8b97a8" font-size="11">num_stages=3 → 48 KiB smem (Triton allocates it)</text>
+    <text x="10" y="292" fill="#8b97a8" font-size="11">Per K step: load 16 KiB, do 2·128·128·32 = 1.05 MFLOP → 64 FLOP/B from smem tile reuse</text>
+  </svg>
+</div><div class="side">
+  <div id="mh"></div>
+  <p class="note">You never write <code>__shared__</code> or <code>__syncthreads()</code> in Triton: the compiler stages <code>tl.load</code> tiles that feed <code>tl.dot</code> through shared memory and pipelines them <code>num_stages</code> deep.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through: one matmul program walking K</h2><div class="body">
+  <svg viewBox="0 0 640 250" role="img" aria-labelledby="t3"><title id="t3">A 4 by 4 tile grid of C; the current program's row of A tiles and column of B tiles are highlighted per K step</title>
+    <g id="mmG"></g></svg>
+  <div id="st1"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="c"># 02_fused_softmax_triton.py — one program per row</span>
+<span class="k">@triton.jit</span>
+<span class="k">def</span> <span class="f">softmax_kernel</span>(out_ptr, in_ptr, in_row_stride, out_row_stride, n_cols,
+                   BLOCK_SIZE: tl.constexpr):
+    row = tl.program_id(<span class="s">0</span>)
+<span class="hl">    cols = tl.arange(<span class="s">0</span>, BLOCK_SIZE)</span>
+    mask = cols &lt; n_cols
+<span class="hl">    x = tl.load(row_ptr + cols, mask=mask, other=-float(<span class="s">"inf"</span>))</span>
+    x = x - tl.max(x, axis=<span class="s">0</span>)                    <span class="c"># numerical stability</span>
+    num = tl.exp(x)
+    den = tl.sum(num, axis=<span class="s">0</span>)
+<span class="hl">    tl.store(out_ptr + row * out_row_stride + cols, num / den, mask=mask)</span>
+
+<span class="c"># 03_matmul_triton.py — inner K loop</span>
+<span class="hl">    acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)   <span class="c"># fp32 accumulator</span></span>
+    <span class="k">for</span> k <span class="k">in</span> range(<span class="s">0</span>, tl.cdiv(K, BLOCK_K)):
+        k_left = K - k * BLOCK_K
+        a = tl.load(a_ptrs, mask=offs_k[<span class="k">None</span>, :] &lt; k_left, other=<span class="s">0.0</span>)
+        b = tl.load(b_ptrs, mask=offs_k[:, <span class="k">None</span>] &lt; k_left, other=<span class="s">0.0</span>)
+<span class="hl">        acc += tl.dot(a, b)</span>
+        a_ptrs += BLOCK_K * stride_ak
+        b_ptrs += BLOCK_K * stride_bk</pre>
+</div><div class="side">
+  <h3>What to notice</h3>
+  <p><b>Neutral padding.</b> Softmax pads with <code>-inf</code> so padding never wins the max and <code>exp(-inf)=0</code> adds nothing; matmul pads with <code>0</code>.</p>
+  <p><b>Power-of-two tiles.</b> <code>tl.arange</code> needs a power of two, so the host uses <code>triton.next_power_of_2(n_cols)</code> and picks <code>num_warps = 4 if BLOCK_SIZE &lt;= 2048 else 8</code>.</p>
+  <p><b>Fused = 1 read + 1 write.</b> Unfused PyTorch softmax reads/writes the row several times; Triton keeps it in registers.</p>
+  <p><b>fp32 accumulation</b> for fp16 inputs, cast once at the end: <code>acc.to(tl.float16)</code>.</p>
+  <p><b>Autotune</b> with <code>key=["M","N","K"]</code> re-benchmarks the 4 configs whenever the shape changes — budget compile time.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+  <div class="controls">
+    <label>BLOCK_M <input type="range" id="bm" min="4" max="8" value="7" aria-label="BLOCK_M power of two"><output id="bmo"></output></label>
+    <label>BLOCK_N <input type="range" id="bn" min="4" max="8" value="7" aria-label="BLOCK_N power of two"><output id="bno"></output></label>
+    <label>BLOCK_K <input type="range" id="bk" min="4" max="7" value="5" aria-label="BLOCK_K power of two"><output id="bko"></output></label>
+    <label>num_stages <input type="range" id="ns" min="1" max="6" value="3" aria-label="num_stages"><output id="nso"></output></label>
+    <label>M=N=K <input type="range" id="sz" min="9" max="14" value="12" aria-label="matrix size power of two"><output id="szo"></output></label>
+  </div>
+  <div class="grid3">
+    <div class="stat smem"><div class="v" id="s1"></div><div class="k">shared memory per program (fp16)</div></div>
+    <div class="stat reg"><div class="v" id="s2"></div><div class="k">tile arithmetic intensity (FLOP/B)</div></div>
+    <div class="stat hbm"><div class="v" id="s3"></div><div class="k">programs launched (C tiles)</div></div>
+    <div class="stat ok"><div class="v" id="s4"></div><div class="k">GEMM FLOPs = 2·M·N·K</div></div>
+    <div class="stat"><div class="v" id="s5"></div><div class="k">min HBM bytes (A+B+C once)</div></div>
+    <div class="stat bad"><div class="v" id="s6"></div><div class="k">fits 228 KiB smem/SM (H100-class)?</div></div>
+  </div>
+  <p class="tip">Tile AI = 2·BM·BN·BK / ((BM·BK + BK·BN)·2 B) = BM·BN/(BM+BN) for fp16. 128×128 gives 64 FLOP/B; doubling BN to 256 gives 85 — but smem and registers grow too, which is exactly the trade-off autotuning explores. Vector add, by contrast, moves 3·n·4 B for n FLOPs: 0.083 FLOP/B, pure bandwidth.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+  <div class="run" id="run"></div>
+  <p class="note">Triton scripts need <code>pip install torch triton</code>; the author marks them untested — compare against <code>torch</code> outputs and trust only your own timings.</p>
+</div></section>
+
+<nav class="pager">
+  <a class="prev" href="../27-nvidia-library-tour/index.html"><small>◀ Previous</small>27 · NVIDIA library tour</a>
+  <a class="next" href="../29-attention-and-fused-kernels/index.html"><small>Next ▶</small>29 · Attention and fused kernels</a>
+</nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  function el(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+  // vector-add tile map
+  var g=document.getElementById('vecA'), cols=['#5b9dff','#2fb67c','#e0823d'];
+  for(var i=0;i<12;i++){var p=Math.floor(i/4),x=10+i*60,valid=i<10;
+    el('rect',{x:x,y:60,width:54,height:44,rx:6,fill:valid?cols[p]:'none','fill-opacity':valid?.25:0,stroke:cols[p],'stroke-dasharray':valid?'':'4 3'},g);
+    var t=el('text',{x:x+27,y:87,'text-anchor':'middle','font-size':13,fill:valid?'#e6edf3':'#8b97a8'},g);t.textContent=valid?('x'+i):'mask';
+    if(i%4===0){var b=el('text',{x:x+4,y:140,'font-size':12,fill:cols[p]},g);b.textContent='program '+p+': offs '+(p*4)+'..'+(p*4+3);}
+    var o=el('text',{x:x+27,y:122,'text-anchor':'middle','font-size':10,fill:'#8b97a8'},g);o.textContent=i;}
+  el('rect',{x:10,y:150,width:710,height:28,rx:6,fill:'rgba(91,157,255,.08)',stroke:'#2a3342'},g);
+  var tt=el('text',{x:20,y:169,'font-size':11.5,fill:'#c3cdd9'},g);tt.textContent='offsets = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   →   out = x + y  (one vector op per program)';
+
+  HB.hierarchy('#mh',['hbm','l2','smem','reg'],{smem:'A/B tiles, num_stages deep — allocated by Triton',reg:'fp32 acc tile; tl.dot feeds tensor cores',l2:'GROUP_M=8 ordering keeps A rows / B cols hot'});
+
+  // matmul stepper: C is 4x4 tiles, K has 4 BK steps
+  var G=document.getElementById('mmG'),cell=26,A=[],B=[],C=[];
+  function lbl(x,y,s,c){var t=el('text',{x:x,y:y,'font-size':12,fill:c||'#8b97a8'},G);t.textContent=s;return t;}
+  lbl(20,20,'A [M×K]  (BM×BK tiles)');lbl(240,20,'B [K×N]  (BK×BN tiles)');lbl(460,20,'C [M×N]  acc in registers');
+  for(var r=0;r<4;r++)for(var c=0;c<4;c++){
+    A.push(el('rect',{x:20+c*cell*1.6,y:35+r*cell*1.6,width:cell*1.5,height:cell*1.5,rx:3,fill:'#1c2330',stroke:'#2a3342'},G));
+    B.push(el('rect',{x:240+c*cell*1.6,y:35+r*cell*1.6,width:cell*1.5,height:cell*1.5,rx:3,fill:'#1c2330',stroke:'#2a3342'},G));
+    C.push(el('rect',{x:460+c*cell*1.6,y:35+r*cell*1.6,width:cell*1.5,height:cell*1.5,rx:3,fill:'#1c2330',stroke:'#2a3342'},G));}
+  var cap=lbl(20,240,'','#c3cdd9');
+  var PM=1,PN=2;
+  var steps=[{title:'Pick the tile',text:'pid → (pid_m, pid_n) = (1, 2) via the GROUP_M swizzle. acc = tl.zeros((BM,BN), fp32) lives in registers.'}];
+  for(var k=0;k<4;k++)steps.push({title:'K step '+k,text:'tl.load A['+PM+','+k+'] and B['+k+','+PN+'] (masked by k_left) — staged in shared memory, next stage already in flight — then acc += tl.dot(a,b) on tensor cores.'});
+  steps.push({title:'Epilogue',text:'c = acc.to(tl.float16); tl.store(c_ptrs, c, mask=c_mask). Only now does the C tile touch HBM, exactly once.'});
+  HB.stepper('#st1',steps,function(i){
+    for(var j=0;j<16;j++){A[j].setAttribute('fill','#1c2330');B[j].setAttribute('fill','#1c2330');C[j].setAttribute('fill','#1c2330');}
+    var ci=PM*4+PN;
+    C[ci].setAttribute('fill',i===5?'rgba(118,185,0,.55)':'rgba(91,157,255,'+(0.15+0.15*Math.min(i,4))+')');
+    for(var kk=0;kk<4;kk++){ if(i>=1&&kk<i-0&&kk<=3&&i<=5){ var done=kk<i-1||i===5;
+      A[PM*4+kk].setAttribute('fill',done?'rgba(47,182,124,.18)':'rgba(47,182,124,.7)');
+      B[kk*4+PN].setAttribute('fill',done?'rgba(47,182,124,.18)':'rgba(47,182,124,.7)'); } }
+    cap.textContent=i===0?'acc = 0':(i<5?'acc holds partial sum over k = 0..'+(i-1):'C tile written: 128×128 fp16 = 32 KiB');
+  });
+
+  // calculator
+  function $(id){return document.getElementById(id);}
+  function fmt(b){return b>=1073741824?(b/1073741824).toFixed(2)+' GiB':b>=1048576?(b/1048576).toFixed(1)+' MiB':(b/1024).toFixed(0)+' KiB';}
+  function calc(){
+    var bm=1<<+$('bm').value,bn=1<<+$('bn').value,bk=1<<+$('bk').value,ns=+$('ns').value,n=1<<+$('sz').value;
+    $('bmo').textContent=bm;$('bno').textContent=bn;$('bko').textContent=bk;$('nso').textContent=ns;$('szo').textContent=n;
+    var sm=(bm*bk+bk*bn)*2*ns, ai=2*bm*bn*bk/((bm*bk+bk*bn)*2), progs=Math.ceil(n/bm)*Math.ceil(n/bn), fl=2*n*n*n, by=3*n*n*2;
+    $('s1').textContent=fmt(sm);$('s2').textContent=ai.toFixed(1);$('s3').textContent=progs.toLocaleString();
+    $('s4').textContent=(fl/1e9).toFixed(fl<1e10?2:0)+' GF';$('s5').textContent=fmt(by);
+    var ok=sm<=228*1024;$('s6').textContent=ok?'yes':'no';$('s6').parentNode.className='stat '+(ok?'ok':'bad');
+  }
+  ['bm','bn','bk','ns','sz'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
+  HB.realRun('#run','curriculum/28-triton-and-kernel-dsls',2);
+})();
+</script>
+</body>
+</html>

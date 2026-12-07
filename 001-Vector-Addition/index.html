@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>001 · Vector Addition — CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.row{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:4px 0}
+.row .lab{width:54px;font:600 12px var(--mono);color:var(--mute)}
+.cell{width:46px;height:34px;border-radius:6px;display:flex;align-items:center;justify-content:center;font:12px var(--mono);border:1px solid var(--line);background:var(--panel2);transition:.2s}
+.cell.rd{background:var(--hbm-bg);border-color:var(--hbm);color:var(--hbm)}
+.cell.rg{background:var(--reg-bg);border-color:var(--reg);color:var(--reg)}
+.cell.wr{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+.thr{display:grid;grid-template-columns:repeat(32,1fr);gap:2px;margin-top:10px}
+.thr i{height:12px;border-radius:2px;background:var(--line)}
+.thr i.on{background:var(--reg)} .thr i.idle{background:#252b35} .thr i.cur{background:var(--accent)}
+</style>
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+  <a class="nav" href="../index.html">◀ Home</a>
+  <a class="nav" href="../002-Matrix-Addition/index.html">002 Matrix Addition ▶</a>
+</div></div>
+
+<header class="hero">
+  <div class="kicker">Example 001 · First kernel</div>
+  <h1>Vector Addition: one thread per element</h1>
+  <p class="lede">The “hello world” of CUDA: <code>vectorAdd</code> launches a grid of threads and each thread computes exactly one <code>C[i] = A[i] + B[i]</code>.</p>
+  <div class="chips"><span class="chip host">Host RAM + PCIe</span><span class="chip hbm">Global memory</span><span class="chip reg">Registers</span></div>
+</header>
+
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2>
+<div class="split"><div class="body">
+<svg viewBox="0 0 640 300" width="100%" role="img" aria-label="Grid of one block of 256 threads; threads 0 to 9 each add one element of A and B into C, threads 10 to 255 fail the i less than N guard and do nothing">
+  <text x="10" y="20" fill="#8b97a8" font-size="12">vectorAdd&lt;&lt;&lt;gridsize=1, blocksize=256&gt;&gt;&gt;(d_a, d_b, d_c, N=10)</text>
+  <rect x="10" y="34" width="620" height="70" rx="10" fill="rgba(91,157,255,.08)" stroke="#5b9dff"/>
+  <text x="20" y="52" fill="#5b9dff" font-size="12">blockIdx.x = 0   (the only block)</text>
+  <g id="svgThreads"></g>
+  <text x="440" y="96" fill="#8b97a8" font-size="11">threads 10…255: i ≥ N → idle</text>
+  <g id="svgArrays"></g>
+  <text x="10" y="290" fill="#8b97a8" font-size="12">i = blockIdx.x * blockDim.x + threadIdx.x  =  0*256 + threadIdx.x</text>
+</svg>
+</div><div class="side">
+<h3>What to notice</h3>
+<p>Each thread computes its <b>global index</b> <code>i</code> from its block and thread ids. With N=10 and 256 threads per block, the round-up formula <code>(N+255)/256</code> gives a grid of <b>1 block</b>.</p>
+<p>Only 10 of the 256 threads pass the <code>if (i &lt; N)</code> guard. Without it, 246 threads would write past the end of <code>d_c</code>.</p>
+<p>No thread talks to any other thread: this is an <b>embarrassingly parallel</b> map.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<div class="split"><div class="body">
+<div id="hier"></div>
+<svg viewBox="0 0 640 230" width="100%" role="img" aria-label="Data movement: 80 bytes copied host to device for A and B, kernel reads 8 bytes per thread into registers and writes 4 bytes, 40 bytes copied back">
+  <rect x="10" y="20" width="140" height="190" rx="10" fill="rgba(176,131,240,.14)" stroke="#b083f0"/>
+  <text x="22" y="42" fill="#b083f0" font-size="13">Host RAM</text>
+  <text x="22" y="70" fill="#e6edf3" font-size="12">A[10] 40 B</text>
+  <text x="22" y="92" fill="#e6edf3" font-size="12">B[10] 40 B</text>
+  <text x="22" y="186" fill="#e6edf3" font-size="12">C[10] 40 B</text>
+  <rect x="240" y="20" width="170" height="190" rx="10" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+  <text x="252" y="42" fill="#e0823d" font-size="13">Global (HBM/GDDR)</text>
+  <text x="252" y="70" fill="#e6edf3" font-size="12">d_a 40 B</text>
+  <text x="252" y="92" fill="#e6edf3" font-size="12">d_b 40 B</text>
+  <text x="252" y="186" fill="#e6edf3" font-size="12">d_c 40 B</text>
+  <rect x="490" y="60" width="140" height="110" rx="10" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/>
+  <text x="502" y="82" fill="#5b9dff" font-size="13">Registers</text>
+  <text x="502" y="106" fill="#e6edf3" font-size="12">per thread:</text>
+  <text x="502" y="126" fill="#e6edf3" font-size="12">A[i], B[i], sum</text>
+  <text x="502" y="146" fill="#e6edf3" font-size="12">i, N, pointers</text>
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#c3cdd9"/></marker></defs>
+  <path d="M150 80H238" stroke="#b083f0" stroke-width="2" marker-end="url(#ar)"/><text x="156" y="72" fill="#b083f0" font-size="11">cudaMemcpy H→D 80 B</text>
+  <path d="M410 80H488" stroke="#e0823d" stroke-width="2" marker-end="url(#ar)"/><text x="414" y="72" fill="#e0823d" font-size="11">load 8 B/thr</text>
+  <path d="M488 150H412" stroke="#76b900" stroke-width="2" marker-end="url(#ar)"/><text x="418" y="166" fill="#76b900" font-size="11">store 4 B/thr</text>
+  <path d="M238 182H152" stroke="#b083f0" stroke-width="2" marker-end="url(#ar)"/><text x="156" y="202" fill="#b083f0" font-size="11">D→H 40 B</text>
+</svg>
+</div><div class="side">
+<h3>No shared memory here</h3>
+<p>Every value is used exactly once, so there is nothing to <b>reuse</b> and shared memory would only add a copy. Data flows HBM → register → HBM.</p>
+<p>Consecutive threads read consecutive floats, so a warp's 32 loads of 4 B coalesce into one 128-byte transaction — the best possible global access pattern.</p>
+<div class="warn">At N=10 the PCIe copies and the ~5 µs launch overhead dwarf the 30 bytes per element of work. GPUs only pay off for large N.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2>
+<div class="body">
+<div id="step"></div>
+<div class="row"><span class="lab">A</span><span id="rowA" class="row"></span></div>
+<div class="row"><span class="lab">B</span><span id="rowB" class="row"></span></div>
+<div class="row"><span class="lab">C</span><span id="rowC" class="row"></span></div>
+<div class="thr" id="thr" aria-label="256 threads of block 0"></div>
+<div class="legend"><span style="--c:var(--hbm)">read from global</span><span style="--c:var(--reg)">in registers</span><span style="--c:var(--accent)">written to global</span><span style="--c:#252b35">idle thread (guard)</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2>
+<div class="split"><div class="body">
+<pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">vectorAdd</span>(<span class="k">const float</span>* A, <span class="k">const float</span>* B, <span class="k">float</span>* C, <span class="k">int</span> N) {
+<span class="hl">    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;</span>
+<span class="hl">    <span class="k">if</span> (i &lt; N) {</span>
+<span class="hl">        C[i] = A[i] + B[i];</span>
+    }
+}
+<span class="c">// host side</span>
+cudaMemcpy(d_a, A, N*<span class="k">sizeof</span>(<span class="k">float</span>), cudaMemcpyHostToDevice);
+<span class="k">int</span> blocksize = <span class="s">256</span>;
+<span class="hl"><span class="k">int</span> gridsize = (N + blocksize - <span class="s">1</span>) / blocksize;  <span class="c">// round up</span></span>
+<span class="hl"><span class="f">vectorAdd</span>&lt;&lt;&lt;gridsize, blocksize&gt;&gt;&gt;(d_a, d_b, d_c, N);</span>
+cudaMemcpy(C, d_c, N*<span class="k">sizeof</span>(<span class="k">float</span>), cudaMemcpyDeviceToHost);</pre>
+</div><div class="side">
+<h3>Line by line</h3>
+<p><b><code>__global__</code></b> marks a kernel: runs on the GPU, launched from the CPU.</p>
+<p><b>Global index</b>: block offset + thread offset — the universal 1-D mapping.</p>
+<p><b>Guard</b>: the grid is rounded up to whole blocks, so the tail must be masked.</p>
+<p><b><code>&lt;&lt;&lt;grid, block&gt;&gt;&gt;</code></b>: launch configuration. The launch is asynchronous; the following <code>cudaMemcpy</code> waits for it.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<div class="body">
+<div class="controls"><label for="nS">N = 2^<output id="nO">20</output></label><input type="range" id="nS" min="4" max="28" value="20" aria-label="log2 of vector length"></div>
+<div class="grid3">
+  <div class="stat hbm"><div class="k">HBM bytes (12 B / elem)</div><div class="v" id="sB">–</div></div>
+  <div class="stat"><div class="k">FLOPs (1 / elem)</div><div class="v" id="sF">–</div></div>
+  <div class="stat bad"><div class="k">Arithmetic intensity</div><div class="v">0.083 F/B</div></div>
+  <div class="stat hbm"><div class="k">Kernel @ 900 GB/s</div><div class="v" id="sK">–</div></div>
+  <div class="stat"><div class="k">PCIe copies @ 25 GB/s</div><div class="v" id="sP">–</div></div>
+  <div class="stat"><div class="k">Blocks of 256</div><div class="v" id="sG">–</div></div>
+</div>
+<p class="note">Bottleneck: <b>memory bandwidth</b> (and, end-to-end, PCIe). A GPU doing 50+ TFLOP/s needs ~60 FLOPs per byte to be compute-bound; vector add has 1/12.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<div class="body"><div class="run" id="run"></div></div></section>
+
+<nav class="pager"><a class="prev" href="../index.html"><small>◀ Previous</small>Handbook home</a><a class="next" href="../002-Matrix-Addition/index.html"><small>Next ▶</small>002 · Matrix Addition</a></nav>
+<p style="color:var(--mute);font-size:12px;margin-top:24px">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+  const N = 10, A = [], B = [];
+  for (let i = 0; i < N; i++) { A.push(i); B.push(2*i); }
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, attrs, txt){ const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (txt != null) e.textContent = txt; return e; }
+  // idea svg
+  const st = document.getElementById('svgThreads');
+  for (let t = 0; t < 32; t++) st.appendChild(el('rect', {x: 20 + t*13, y: 62, width: 11, height: 18, rx: 2, fill: t < 10 ? '#5b9dff' : '#2a3342'}));
+  st.appendChild(el('text', {x: 440, y: 76, fill: '#8b97a8', 'font-size': 11}, '… (first 32 shown)'));
+  const sa = document.getElementById('svgArrays');
+  [['A',A,130,'#e0823d'],['B',B,175,'#e0823d'],['C',A.map((a,i)=>a+B[i]),245,'#76b900']].forEach(([nm,arr,y,c]) => {
+    sa.appendChild(el('text', {x: 20, y: y+16, fill: c, 'font-size': 13}, nm));
+    arr.forEach((v,i) => { sa.appendChild(el('rect', {x: 50+i*44, y: y, width: 40, height: 24, rx: 4, fill: 'none', stroke: c}));
+      sa.appendChild(el('text', {x: 70+i*44, y: y+16, fill: '#e6edf3', 'font-size': 11, 'text-anchor': 'middle'}, v.toFixed(0))); });
+  });
+  for (let i = 0; i < N; i++) sa.appendChild(el('path', {d: `M${70+i*44} 202 V240`, stroke: '#5b9dff', 'stroke-dasharray': '3 3'}));
+  sa.appendChild(el('text', {x: 50, y: 222, fill: '#5b9dff', 'font-size': 11}, '+'));
+
+  try { HB.hierarchy('#hier', ['host','hbm','reg'], {hbm: 'd_a, d_b, d_c — 40 B each (N=10 floats)', reg: 'A[i], B[i], i live in registers of each thread'}); } catch(e){}
+
+  // stepper
+  const rows = {A: document.getElementById('rowA'), B: document.getElementById('rowB'), C: document.getElementById('rowC')};
+  const cells = {A: [], B: [], C: []};
+  for (const k of ['A','B','C']) for (let i = 0; i < N; i++) { const d = document.createElement('div'); d.className = 'cell'; d.textContent = k === 'C' ? '?' : (k==='A'?A[i]:B[i]).toFixed(1); rows[k].appendChild(d); cells[k].push(d); }
+  const thr = document.getElementById('thr'), tc = [];
+  for (let t = 0; t < 256; t++) { const d = document.createElement('i'); d.title = 'thread ' + t; thr.appendChild(d); tc.push(d); }
+  const steps = [{title: 'Launch', text: '1 block × 256 threads start. All 256 compute <code>i = 0*256 + threadIdx.x</code> in a register.'}];
+  for (let i = 0; i < N; i++) steps.push({title: 'Thread ' + i, text: `loads A[${i}]=${A[i]} and B[${i}]=${B[i]} from <b style="color:var(--hbm)">global memory</b> into registers, adds them, stores C[${i}]=${A[i]+B[i]} back to global. (In reality all ten run at the same time, inside warp 0.)`});
+  steps.push({title: 'Threads 10–255', text: 'fail <code>i &lt; N</code> and exit immediately. Warp 0 ran with 10/32 lanes active; warps 1–7 did nothing.'});
+  steps.push({title: 'Copy back', text: '<code>cudaMemcpy</code> D→H waits for the kernel, then moves 40 B of C to host RAM.'});
+  HB.stepper('#step', steps, i => {
+    for (let t = 0; t < 256; t++) tc[t].className = i === 0 ? 'on' : '';
+    for (let j = 0; j < N; j++) { const done = i - 1 > j || i > N; cells.C[j].textContent = done ? (A[j]+B[j]).toFixed(1) : '?';
+      cells.A[j].className = cells.B[j].className = 'cell'; cells.C[j].className = 'cell' + (done ? ' wr' : ''); if (done) tc[j].className = 'on'; }
+    if (i >= 1 && i <= N) { const j = i - 1; cells.A[j].className = cells.B[j].className = 'cell rd'; cells.C[j].className = 'cell wr'; cells.C[j].textContent = (A[j]+B[j]).toFixed(1); tc[j].className = 'cur'; }
+    if (i >= N + 1) for (let t = N; t < 256; t++) tc[t].className = 'idle';
+  });
+
+  // perf
+  const s = document.getElementById('nS');
+  function fmtB(b){ const u = ['B','KB','MB','GB']; let k = 0; while (b >= 1024 && k < 3) { b /= 1024; k++; } return b.toFixed(b < 10 ? 2 : 0) + ' ' + u[k]; }
+  function fmtT(sec){ if (!isFinite(sec)) return '–'; if (sec < 1e-3) return (sec*1e6).toFixed(2) + ' µs'; if (sec < 1) return (sec*1e3).toFixed(2) + ' ms'; return sec.toFixed(2) + ' s'; }
+  function upd(){ const p = Math.max(4, Math.min(28, parseInt(s.value, 10) || 20)), n = Math.pow(2, p);
+    document.getElementById('nO').textContent = p;
+    document.getElementById('sB').textContent = fmtB(12*n);
+    document.getElementById('sF').textContent = n.toLocaleString();
+    document.getElementById('sK').textContent = fmtT(12*n/900e9) + (12*n/900e9 < 5e-6 ? ' (launch ~5 µs dominates)' : '');
+    document.getElementById('sP').textContent = fmtT(12*n/25e9);
+    document.getElementById('sG').textContent = Math.ceil(n/256).toLocaleString(); }
+  s.addEventListener('input', upd); upd();
+  HB.realRun('#run', '001-Vector-Addition', 1);
+})();
+</script>
+</body>
+</html>

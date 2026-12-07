@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tensor Cores: WMMA, mma.sync and ldmatrix - CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../../handbook/handbook.css">
+<style>
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.ladder .box b{display:block;font:600 12px var(--mono);color:var(--accent)}
+.ladder .box span{font-size:12.5px;color:#c3cdd9}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin-top:12px}
+.flow .box{flex:1 1 150px;font-size:13px}
+.flow .arr{align-self:center;color:var(--mute);font:12px var(--mono);text-align:center;min-width:60px}
+.cellgrid{display:grid;gap:2px;margin:10px 0}
+.cell{background:#222b38;border-radius:3px;font:10px var(--mono);color:#9fb0c3;display:flex;align-items:center;justify-content:center;min-height:20px;transition:background .25s}
+.cell.r{background:var(--hbm-bg);outline:1px solid var(--hbm);color:var(--ink)}
+.cell.s{background:var(--smem-bg);outline:1px solid var(--smem);color:var(--ink)}
+.cell.g{background:var(--reg-bg);outline:1px solid var(--reg);color:var(--ink)}
+.cell.w{background:var(--accent-bg);outline:1px solid var(--accent);color:var(--ink)}
+.cell.x{background:var(--bad-bg);outline:1px solid var(--bad);color:var(--ink)}
+svg{max-width:100%;height:auto;display:block}
+.small{font-size:12.5px;color:var(--mute)}
+footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font-size:12px}
+
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../23-gemm-ladder/index.html">&larr; 23 GEMM ladder</a>
+<a class="nav" href="../25-cublas-and-cublaslt/index.html">25 cuBLAS &amp; cuBLASLt &rarr;</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Module 24 · Tensor cores</div>
+<h1>Tensor Cores: WMMA, mma.sync and ldmatrix</h1>
+<p class="lede">One warp-wide instruction multiplies whole 16x16 tiles in low precision and accumulates in FP32; this module shows exactly which lane holds which element.</p>
+<div class="chips"><span class="chip hbm">A/B tiles in global</span><span class="chip smem">ldmatrix source</span><span class="chip reg">fragments</span><span class="chip l2">tile re-reads</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>A tensor core executes a whole small matrix multiply-accumulate <b>D = A&middot;B + C</b> as one warp-wide instruction, so the instruction-issue and register-file energy of thousands of scalar FMAs is paid once. The price is low-precision inputs; the protection is <b>high-precision (FP32) accumulation</b>. This module goes from the friendly WMMA API (16&times;16&times;16 tiles) down to raw <code>mma.sync.m16n8k16</code> PTX and <code>ldmatrix</code>.</p>
+<svg viewBox="0 0 760 210" role="img" aria-label="Bit layouts of number formats"><text x="0" y="33" fill="#c3cdd9" font-size="12" font-family="monospace">FP32</text><rect x="110" y="20" width="13" height="16" rx="2" fill="var(--bad)" opacity=".8"/><rect x="125" y="20" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="140" y="20" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="155" y="20" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="170" y="20" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="185" y="20" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="200" y="20" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="215" y="20" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="230" y="20" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="245" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="260" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="275" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="290" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="305" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="320" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="335" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="350" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="365" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="380" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="395" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="410" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="425" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="440" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="455" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="470" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="485" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="500" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="515" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="530" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="545" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="560" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="575" y="20" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><text x="598" y="33" fill="#8b97a8" font-size="11">8 exp / 23 mantissa bits</text><text x="0" y="59" fill="#c3cdd9" font-size="12" font-family="monospace">TF32</text><rect x="110" y="46" width="13" height="16" rx="2" fill="var(--bad)" opacity=".8"/><rect x="125" y="46" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="140" y="46" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="155" y="46" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="170" y="46" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="185" y="46" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="200" y="46" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="215" y="46" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="230" y="46" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="245" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="260" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="275" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="290" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="305" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="320" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="335" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="350" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="365" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="380" y="46" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><text x="403" y="59" fill="#8b97a8" font-size="11">8 exp / 10 mantissa bits</text><text x="0" y="85" fill="#c3cdd9" font-size="12" font-family="monospace">FP16</text><rect x="110" y="72" width="13" height="16" rx="2" fill="var(--bad)" opacity=".8"/><rect x="125" y="72" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="140" y="72" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="155" y="72" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="170" y="72" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="185" y="72" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="200" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="215" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="230" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="245" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="260" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="275" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="290" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="305" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="320" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="335" y="72" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><text x="358" y="85" fill="#8b97a8" font-size="11">5 exp / 10 mantissa bits</text><text x="0" y="111" fill="#c3cdd9" font-size="12" font-family="monospace">BF16</text><rect x="110" y="98" width="13" height="16" rx="2" fill="var(--bad)" opacity=".8"/><rect x="125" y="98" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="140" y="98" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="155" y="98" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="170" y="98" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="185" y="98" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="200" y="98" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="215" y="98" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="230" y="98" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="245" y="98" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="260" y="98" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="275" y="98" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="290" y="98" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="305" y="98" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="320" y="98" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="335" y="98" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><text x="358" y="111" fill="#8b97a8" font-size="11">8 exp / 7 mantissa bits</text><text x="0" y="137" fill="#c3cdd9" font-size="12" font-family="monospace">FP8 E4M3</text><rect x="110" y="124" width="13" height="16" rx="2" fill="var(--bad)" opacity=".8"/><rect x="125" y="124" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="140" y="124" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="155" y="124" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="170" y="124" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="185" y="124" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="200" y="124" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="215" y="124" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><text x="238" y="137" fill="#8b97a8" font-size="11">4 exp / 3 mantissa bits</text><text x="0" y="163" fill="#c3cdd9" font-size="12" font-family="monospace">FP8 E5M2</text><rect x="110" y="150" width="13" height="16" rx="2" fill="var(--bad)" opacity=".8"/><rect x="125" y="150" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="140" y="150" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="155" y="150" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="170" y="150" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="185" y="150" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="200" y="150" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><rect x="215" y="150" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><text x="238" y="163" fill="#8b97a8" font-size="11">5 exp / 2 mantissa bits</text><text x="0" y="189" fill="#c3cdd9" font-size="12" font-family="monospace">FP4 E2M1</text><rect x="110" y="176" width="13" height="16" rx="2" fill="var(--bad)" opacity=".8"/><rect x="125" y="176" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="140" y="176" width="13" height="16" rx="2" fill="var(--l2)" opacity=".8"/><rect x="155" y="176" width="13" height="16" rx="2" fill="var(--reg)" opacity=".8"/><text x="178" y="189" fill="#8b97a8" font-size="11">2 exp / 1 mantissa bits</text></svg>
+<div class="legend"><span style="--c:var(--bad)">sign</span><span style="--c:var(--l2)">exponent (range)</span><span style="--c:var(--reg)">mantissa (precision)</span><span>TF32 is stored as 32 bits; tensor cores read 19 of them</span></div>
+<div class="ladder">
+<div class="box"><b>query_tensorcore.cu</b><span>compute capability &rarr; which tensor-core generation and formats you have.</span></div>
+<div class="box"><b>wmma_basic.cu</b><span>wmma_tile: one warp, one 16&times;16&times;16 FP16 tile, FP32 accumulator.</span></div>
+<div class="box"><b>wmma_gemm.cu</b><span>gemm_wmma: one warp per 16&times;16 C tile, loop over K. Correct, not fast.</span></div>
+<div class="box"><b>mma_ptx.cu</b><span>mma_16x8x16: hand-built fragments for mma.sync.aligned.m16n8k16 (sm_80+).</span></div>
+<div class="box"><b>ldmatrix_demo.cu</b><span>ldmatrix.x4 fills the A fragment straight from shared memory.</span></div>
+<div class="box"><b>precision_explorer.py</b><span>round-trips values through each format to show range vs precision loss.</span></div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<p>Key kernel: <code>gemm_wmma</code> (wmma_gemm.cu). Note what it lacks: <b>no shared memory</b>. Each warp loads its fragments straight from global memory, so tiles are re-read by every warp that needs them.</p>
+<div class="flow">
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM: A, B (half)</b><br>per k-step: A 16&times;16&times;2 B = <b>512 B</b>, B <b>512 B</b></div>
+<div class="arr">load_matrix_sync &rarr;</div>
+<div class="box" style="border-color:var(--reg)"><b style="color:var(--reg)">fragments in registers</b><br>a, b spread over 32 lanes (8 halves each); acc = 8 floats per lane</div>
+<div class="arr">mma_sync &rarr;</div>
+<div class="box" style="border-color:var(--accent)"><b style="color:var(--accent)">Tensor core</b><br>16&middot;16&middot;16&middot;2 = <b>8,192 FLOPs</b> per mma_sync</div>
+<div class="arr">store_matrix_sync &rarr;</div>
+<div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM: C (float)</b><br>16&times;16&times;4 = 1 KB per warp, once</div>
+</div>
+<p class="note" style="margin-top:12px">8,192 FLOPs per 1,024 bytes = <b>8 FLOP/B</b> from global: far below a tensor-core ridge, so this kernel is memory-bound. Real GEMMs stage tiles in shared memory (fed by <code>ldmatrix</code>, then <code>cp.async</code> on Ampere, TMA on Hopper) and reuse each tile across many MMAs.</p>
+<h3 style="margin:14px 0 4px;font-size:15px">Who holds what: m16n8k16 accumulator fragment</h3>
+<div class="controls"><label for="ln">lane <output id="lnv">0</output></label><input id="ln" type="range" min="0" max="31" value="0" aria-label="lane id"></div>
+<div class="cellgrid" id="frag" style="grid-template-columns:repeat(8,minmax(0,40px))"></div>
+<p class="small">PTX ISA fragment layout: lane l holds c0,c1 at row l/4, columns 2&middot;(l%4)+{0,1}, and c2,c3 at row l/4 + 8. Four floats per lane &times; 32 lanes = the 16&times;8 tile.</p></div></section>
+
+<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+<div><div class="small">A row strip (16 x K), K = 64</div><div class="cellgrid" id="sa" style="grid-template-columns:repeat(4,46px)"></div></div>
+<div><div class="small">B column strip (K x 16)</div><div class="cellgrid" id="sb" style="grid-template-columns:46px"></div></div>
+<div><div class="small">acc fragment (16 x 16, FP32)</div><div class="cellgrid" id="sc" style="grid-template-columns:72px"></div></div>
+</div><div id="st"></div></div></section>
+
+<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">gemm_wmma</span>(<span class="k">const</span> <span class="k">half</span>* A, <span class="k">const</span> <span class="k">half</span>* B, <span class="k">float</span>* C, <span class="k">int</span> M, <span class="k">int</span> N, <span class="k">int</span> K) {
+    <span class="k">int</span> tileN = blockIdx.x, tileM = blockIdx.y;       <span class="c">// one block = one warp = one tile</span>
+<span class="hl">    wmma::fragment&lt;wmma::matrix_a, 16,16,16, <span class="k">half</span>, wmma::row_major&gt; a;</span>
+    wmma::fragment&lt;wmma::matrix_b, 16,16,16, <span class="k">half</span>, wmma::row_major&gt; b;
+<span class="hl">    wmma::fragment&lt;wmma::accumulator, 16,16,16, <span class="k">float</span>&gt; acc;</span>
+    wmma::<span class="f">fill_fragment</span>(acc, 0.f);
+    <span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; K; k += 16) {
+<span class="hl">        wmma::<span class="f">load_matrix_sync</span>(a, A + tileM*16*K + k, K);   <span class="c">// 16x16 block at (tileM*16, k)</span></span>
+        wmma::<span class="f">load_matrix_sync</span>(b, B + k*N + tileN*16, N);   <span class="c">// 16x16 block at (k, tileN*16)</span>
+<span class="hl">        wmma::<span class="f">mma_sync</span>(acc, a, b, acc);</span>
+    }
+<span class="hl">    wmma::<span class="f">store_matrix_sync</span>(C + tileM*16*N + tileN*16, acc, N, wmma::mem_row_major);</span>
+}
+<span class="c">// launch: dim3 grid(N/16, M/16);  gemm_wmma&lt;&lt;&lt;grid, 32&gt;&gt;&gt;(dA, dB, dC, M, N, K);</span></pre></div><div class="side">
+<h3>Reading it</h3>
+<p><b>Fragments</b> are opaque per-warp register tiles; which lane holds which element is unspecified in WMMA (unlike raw mma.sync).</p>
+<p><b>FP32 accumulator</b>: inputs are FP16, sums are FP32: mixed precision.</p>
+<p><b>_sync</b>: all 32 lanes must call these together; the block is exactly one warp.</p>
+<p><b>Dims must be multiples of 16</b>; main() checks and refuses otherwise.</p>
+<p class="tip">Needs compute capability &ge; 7.0 for WMMA, &ge; 8.0 for mma_ptx/ldmatrix/BF16. Hopper adds warp-group <code>wgmma</code> + TMA; Blackwell adds <code>tcgen05</code> and tensor memory.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="ns">M = N = K = <output id="nsv">4096</output></label><input id="ns" type="range" min="4" max="14" step="1" value="12" aria-label="log2 size">
+<label for="dt">input type</label><select id="dt" aria-label="input precision"><option value="4">FP32 / TF32 (4 B)</option><option value="2" selected>FP16 / BF16 (2 B)</option><option value="1">FP8 (1 B)</option><option value="0.5">FP4 (0.5 B)</option></select></div>
+<div class="grid3" style="margin-top:12px"><div class="stat reg"><div class="v" id="t_fl">-</div><div class="k">FLOPs (2N^3)</div></div><div class="stat hbm"><div class="v" id="t_b">-</div><div class="k">min bytes: A,B in + C FP32 out</div></div><div class="stat ok"><div class="v" id="t_ai">-</div><div class="k">ideal AI (FLOP/B)</div></div><div class="stat hbm"><div class="v" id="t_w">-</div><div class="k">gemm_wmma AI from global</div></div><div class="stat reg"><div class="v" id="t_mma">-</div><div class="k">16x16x16 mma_sync calls</div></div><div class="stat smem"><div class="v" id="t_tile">-</div><div class="k">A+B tile bytes per k-step</div></div></div>
+<p class="small" style="margin-top:10px">Halving input bytes doubles intensity and halves memory footprint, which is why decode-time inference loves FP8/FP4 weights. gemm_wmma's global AI is 2&middot;16&middot;16&middot;16 / (2&middot;16&middot;16&middot;bytes) = 16/bytes FLOP/B regardless of N, because it never reuses a tile.</p></div></section>
+
+<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+
+<nav class="pager" aria-label="Pager"><a class="prev" href="../23-gemm-ladder/index.html"><small>Previous</small>23 GEMM ladder</a><a class="next" href="../25-cublas-and-cublaslt/index.html"><small>Next</small>25 cuBLAS &amp; cuBLASLt</a></nav>
+</main>
+<footer>Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</footer>
+<script src="../../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+function $(s){return document.querySelector(s);}
+function fmt(x,d){if(!isFinite(x))return "-";d=d===undefined?2:d;var a=Math.abs(x);
+ if(a>=1e12)return (x/1e12).toFixed(d)+" T";if(a>=1e9)return (x/1e9).toFixed(d)+" G";if(a>=1e6)return (x/1e6).toFixed(d)+" M";if(a>=1e3)return (x/1e3).toFixed(d)+" K";return x.toFixed(d);}
+function setT(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+try{ HB.hierarchy("#mh", ['hbm','l2','smem','reg'], {hbm:'A, B half-precision; C float. gemm_wmma reads tiles straight from here', l2:'absorbs the repeated tile reads of the naive kernel', smem:'ldmatrix_demo: sA[16*16] feeds the A fragment (real GEMMs always stage here)', reg:'fragments: 8 halves of A, 8 floats of acc per lane; tensor cores read/write registers'}); }catch(e){console.error(e);}
+try{
+
+var F=[];for(var r=0;r<16;r++)for(var c=0;c<8;c++){var d=document.createElement('div');d.className='cell';$('#frag').appendChild(d);F.push(d);}
+function frag(){var l=parseInt($('#ln').value,10);if(!(l>=0&&l<32))l=0;setT('lnv',l);
+  var g=l>>2,c0=2*(l%4);
+  F.forEach(function(d,k){var r=(k/8)|0,c=k%8,lab='';
+    if(r===g&&c===c0)lab='c0';else if(r===g&&c===c0+1)lab='c1';else if(r===g+8&&c===c0)lab='c2';else if(r===g+8&&c===c0+1)lab='c3';
+    d.textContent=lab||("L"+((r%8)*4+(c>>1))) ;d.className='cell'+(lab?' g':'');d.title='row '+r+', col '+c;});
+}
+$('#ln').addEventListener('input',frag);frag();
+var SA=[],SB=[],SC;
+for(var k=0;k<4;k++){var a=document.createElement('div');a.className='cell';a.style.minHeight='46px';a.textContent='k'+k*16;$('#sa').appendChild(a);SA.push(a);
+ var b=document.createElement('div');b.className='cell';b.textContent='k'+k*16;$('#sb').appendChild(b);SB.push(b);}
+SC=document.createElement('div');SC.className='cell';SC.style.minHeight='72px';$('#sc').appendChild(SC);
+function draw(i){
+  SA.forEach(function(d,k){d.className='cell'+(i>=1&&i<=4&&k===i-1?' g':(i>=1&&k<i-1?' s':''));});
+  SB.forEach(function(d,k){d.className='cell'+(i>=1&&i<=4&&k===i-1?' g':(i>=1&&k<i-1?' s':''));});
+  var terms=Math.min(Math.max(i,0),4)*16;
+  SC.className='cell'+(i===0?' g':(i===5?' r':' w'));SC.textContent=i===5?'stored':('sum of '+terms+' k');
+}
+var ST=[{title:'fill_fragment',text:'acc (a 16&times;16 FP32 fragment spread across the warp\'s registers, 8 floats per lane) is set to zero.'},
+ {title:'k = 0',text:'load_matrix_sync pulls A[16&times;16] and B[16&times;16] (512 B each, FP16) from global memory into fragments a, b; mma_sync runs on the tensor core: 8,192 FLOPs in one warp instruction sequence.'},
+ {title:'k = 16',text:'Next slice. Nothing was kept in shared memory, so a neighbouring warp that needs the same A strip re-reads it from L2/HBM.'},
+ {title:'k = 32',text:'Accumulation stays in FP32: rounding error grows with K far more slowly than with an FP16 accumulator.'},
+ {title:'k = 48',text:'Last slice for K = 64: acc now holds the full dot products for this 16&times;16 tile of C.'},
+ {title:'store_matrix_sync',text:'The warp writes 16&times;16 floats (1 KB) to C in row-major order with leading dimension N.'}];
+HB.stepper('#st',ST,function(i){draw(i);});
+function perf(){
+  var e=parseInt($('#ns').value,10); if(!(e>=4&&e<=14)) e=12;
+  var by=parseFloat($('#dt').value); if(!(by>0)) by=2;
+  var n=Math.pow(2,e), fl=2*n*n*n, b=2*n*n*by+4*n*n;
+  setT('nsv',n); setT('t_fl',fmt(fl,2)); setT('t_b',fmt(b,2)+'B'); setT('t_ai',fmt(fl/b,1));
+  setT('t_w',(16/by).toFixed(0)+' FLOP/B'); setT('t_mma',fmt(Math.pow(n/16,3),2)); setT('t_tile',(2*256*by)+' B');
+}
+$('#ns').addEventListener('input',perf); $('#dt').addEventListener('change',perf); perf();
+}catch(e){console.error(e);}
+try{ HB.realRun("#run","curriculum/24-tensor-cores",2); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

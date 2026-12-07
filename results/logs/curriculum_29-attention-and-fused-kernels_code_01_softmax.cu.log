@@ -1,0 +1,4 @@
+3-pass block: 0.350 ms/iter
+softmax_3pass          max abs err = 1.863e-09
+online warp:  0.073 ms/iter
+softmax_online_warp    max abs err = 2.794e-09

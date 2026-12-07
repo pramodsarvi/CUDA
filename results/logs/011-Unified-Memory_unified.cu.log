@@ -1,0 +1,3 @@
+run 1 (data migrates to GPU): 144.760 ms
+run 2 (already resident)    : 0.556 ms
+correct (0 wrong)

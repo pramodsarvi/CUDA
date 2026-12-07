@@ -1,0 +1,3 @@
+elementwise ok: True
+reduction ok  : True
+rawkernel ok  : True
