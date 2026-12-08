@@ -1,0 +1,8 @@
+softmax over 16384 rows x 1024 cols (67 MB of logits)
+A 3-pass safe softmax        3 HBM read pass(es) + 1 write    1.288 ms    208.4 GB/s effective
+PASS A 3-pass safe softmax        max rel err 9.19e-07
+B 2-pass online softmax      2 HBM read pass(es) + 1 write    0.960 ms    209.8 GB/s effective
+PASS B 2-pass online softmax      max rel err 9.42e-07
+C 1-pass block/row shuffle   1 HBM read pass(es) + 1 write    0.585 ms    229.5 GB/s effective
+PASS C 1-pass block/row shuffle   max rel err 9.81e-07
+ALL PASS

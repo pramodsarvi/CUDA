@@ -45,7 +45,12 @@
 <div class="warn">In <code>MatrixAdd_B</code>, <code>i</code> (the <b>row</b>) comes from <code>threadIdx.x</code>. Threads of a warp differ in x, so they hit addresses N floats apart — <b>strided, not coalesced</b>. Swapping i/j would fix it.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>Element (i,j) of an N×N float matrix lives at <code>addr = (i·N + j)·4 B</code>. The launched kernel <code>MatrixAdd_B</code> maps <code>threadIdx.x → i</code> (the <em>row</em>), so the 32 threads of a warp read one <em>column</em>: addresses N·4 B apart → not coalesced (one sector per thread). No <code>__shared__</code>: loads go HBM → L2/L1 → registers. Shown: N=8, block (32,16) shown as a warp of 8; A=1.0, B=2.0 as in <code>MatrixAdd.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
 <div id="hier"></div>
 <p style="margin-top:12px">Addresses touched by <b>one warp's single load instruction</b> (first 50 floats of A, 200 B):</p>
@@ -59,7 +64,7 @@
 <p>Every element is read once and never reused, so shared memory cannot save any HBM traffic. The only lever is making each warp's accesses hit the fewest 32-byte sectors.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2>
+<section class="card"><h2><span class="n">04</span>Step through</h2>
 <div class="body">
 <div class="controls"><label for="sSel">Kernel to animate</label><select id="sSel" aria-label="Kernel to animate"><option value="B">MatrixAdd_B</option><option value="C">MatrixAdd_C</option><option value="D">MatrixAdd_D</option></select></div>
 <div id="step"></div>
@@ -70,7 +75,7 @@
 <div class="legend"><span style="--c:var(--hbm)">read this step</span><span style="--c:var(--accent)">written this step</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">MatrixAdd_B</span>(<span class="k">const float</span>* A, <span class="k">const float</span>* B, <span class="k">float</span>* C, <span class="k">int</span> N) {
 <span class="hl">    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;   <span class="c">// row</span></span>
@@ -97,7 +102,7 @@
 <p><b>Rule of thumb</b>: let <code>threadIdx.x</code> index the fastest-varying (contiguous) dimension.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
 <div class="body">
 <div class="controls"><label for="nS">N = <output id="nO">4096</output></label><input type="range" id="nS" min="4" max="14" value="12" aria-label="log2 of matrix side"></div>
 <div class="grid3">
@@ -111,7 +116,7 @@
 <p class="note">Strided access fetches a 32-byte sector for every 4-byte float (8× waste) unless L2/L1 caching rescues it. Memory-bound either way; layout decides how much of the bandwidth is useful.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
 <div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager"><a class="prev" href="../001-Vector-Addition/index.html"><small>◀ Previous</small>001 · Vector Addition</a><a class="next" href="../003-Matrix-Vector-Multiplication/index.html"><small>Next ▶</small>003 · Matrix-Vector Multiplication</a></nav>
@@ -192,6 +197,17 @@
     document.getElementById('sS').textContent = fmtT(8*12*e/900e9); }
   s.addEventListener('input', upd); upd();
   HB.realRun('#run', '002-Matrix-Addition', 1);
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=8,st=[];
+for(const j of [0,1]){
+ st.push({title:'Warp (j='+j+') loads column '+j+' of A',text:'Threads x=0..7 → rows i=0..7, same j. Addresses '+(j*4)+', '+((N+j)*4)+', '+((2*N+j)*4)+'… stride '+N*4+' B: 8 separate sectors.',load:{A:HB.col(j,0,N)},regs:'a = A[i*N+'+j+'] = 1.0 for i=0..7'});
+ st.push({title:'Warp (j='+j+') loads column '+j+' of B',text:'Same strided pattern for B.',load:{B:HB.col(j,0,N)},regs:'b = B[i*N+'+j+'] = 2.0'});
+ st.push({title:'Add and store column '+j,text:'One add per thread, then a strided (uncoalesced) store of column '+j+'.',use:{A:HB.col(j,0,N),B:HB.col(j,0,N)},regs:'C[i][' + j + '] = 1.0 + 2.0 = 3.0  (×8 threads)',write:HB.col(j,0,N)});}
+st.push({title:'Remaining warps',text:'Each warp (one per j) repeats the column pattern. Swapping the index mapping (threadIdx.x → j) would make every warp read a row: one coalesced 32 B request.',write:HB.rect(0,0,N,N),regs:'C = 3.0 everywhere'});
+HB.journey('#journey',{mats:[{name:'A',rows:N,cols:N},{name:'B',rows:N,cols:N}],out:{name:'C',rows:N,cols:N},steps:st});
 })();
 </script>
 </body>

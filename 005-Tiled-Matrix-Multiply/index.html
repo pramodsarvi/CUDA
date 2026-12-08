@@ -46,7 +46,12 @@
 <p>N = 100 is deliberately <b>not a multiple of 16</b>: out-of-range loads become 0, so the partial last tile adds nothing.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>A[r][c] lives at <code>(r·N + c)·4 B</code>. In <code>matmulTiled</code> threadIdx.x indexes the column, so a warp row loads TILE consecutive floats of A and of B → coalesced, into <code>__shared__ As/Bs</code>; the inner k-loop then reads only shared memory. Shown: N=8, TILE 16 shown as 4, block (0,0); values from <code>tiled_matmul.cu</code>: A[i]=(i%7)·0.5, B[i]=(i%5)·0.25.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
 <div id="hier"></div>
 <svg viewBox="0 0 640 250" width="100%" role="img" aria-label="Per phase each block reads 2 KB from global into shared tiles As and Bs, each thread then does 16 FMAs from shared into a register sum" style="margin-top:12px">
@@ -75,7 +80,7 @@
 <p><b>Loads</b>: <code>A[row*N + aCol]</code> — lanes along tx read consecutive columns → coalesced. Same for B.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2>
+<section class="card"><h2><span class="n">04</span>Step through</h2>
 <div class="body">
 <p style="color:var(--mute);font-size:13px">Follow block (blockIdx.y=1, blockIdx.x=2), which computes C rows 16–31, cols 32–47. Each square is one 16×16 tile; dashed tiles are partial (only 4 rows/cols are inside N=100).</p>
 <div id="step"></div>
@@ -88,7 +93,7 @@
 <div class="legend"><span style="--c:var(--hbm)">global → shared this phase</span><span style="--c:var(--smem)">already consumed</span><span style="--c:var(--reg)">accumulating in registers</span><span style="--c:var(--accent)">written to global</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="k">#define</span> TILE <span class="s">16</span>
 <span class="k">__global__</span> <span class="k">void</span> <span class="f">matmulTiled</span>(<span class="k">const float</span>* A, <span class="k">const float</span>* B, <span class="k">float</span>* C, <span class="k">int</span> N) {
@@ -120,7 +125,7 @@ dim3 grid((N + TILE - <span class="s">1</span>) / TILE, (N + TILE - <span class=
 <p><b>Inner loop</b>: 16 FMAs that only touch shared memory and one register.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
 <div class="body">
 <div class="controls"><label for="tS">TILE = <output id="tO">16</output></label><input type="range" id="tS" min="1" max="5" value="4" step="1" aria-label="tile size as power of two"><label for="nS">N = <output id="nO">1024</output></label><input type="range" id="nS" min="6" max="13" value="10" aria-label="log2 of N"></div>
 <div class="grid3">
@@ -134,7 +139,7 @@ dim3 grid((N + TILE - <span class="s">1</span>) / TILE, (N + TILE - <span class=
 <p class="note">Tiling multiplies arithmetic intensity (with respect to load instructions) by TILE. Caches already capture some of the naive version's reuse, so the real speedup is smaller than TILE× — see <a href="../006-Timing-With-Events/index.html">006</a> for a measurement. TILE = 32 gives 1024 threads/block — the hardware maximum.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
 <div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager"><a class="prev" href="../004-Reduction-Sum/index.html"><small>◀ Previous</small>004 · Reduction Sum</a><a class="next" href="../006-Timing-With-Events/index.html"><small>Next ▶</small>006 · Timing With Events</a></nav>
@@ -196,6 +201,22 @@ dim3 grid((N + TILE - <span class="s">1</span>) / TILE, (N + TILE - <span class=
     document.getElementById('sS').textContent = (2*T*T*4/1024).toFixed(T < 16 ? 3 : 0) + ' KB · ' + (T*T); }
   tS.addEventListener('input', upd); nS.addEventListener('input', upd); upd();
   HB.realRun('#run', '005-Tiled-Matrix-Multiply', 1);
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=8,T=4,A=(r,c)=>((r*N+c)%7)*0.5,Bv=(r,c)=>((r*N+c)%5)*0.25;
+const f=x=>(+x.toFixed(2)).toString();
+function dot(r,c,k0){let s=0,t=[];for(let k=k0;k<k0+T;k++){s+=A(r,k)*Bv(k,c);t.push(f(A(r,k))+'·'+f(Bv(k,c)));}return [s,t.join(' + ')];}
+const [s00,t00]=dot(0,0,0),[s12,t12]=dot(1,2,0),[s01,t01]=dot(0,0,4);
+const st=[
+ {title:'t=0: load tiles',text:'Each of the 16 threads loads As[ty][tx]=A[row*N+tx] and Bs[ty][tx]=B[ty*N+col]. A warp row reads 4 consecutive floats (coalesced); then __syncthreads().',load:{A:HB.rect(0,0,T,T),B:HB.rect(0,0,T,T)},regs:'As, Bs filled (32 loads, 128 B from HBM)'},
+ {title:'t=0: thread (0,0) computes',text:'Reads row 0 of As and column 0 of Bs from shared memory.',use:{A:HB.row(0,0,T),B:HB.col(0,0,T)},regs:'sum = '+t00+' = '+f(s00)},
+ {title:'t=0: thread (1,2) reuses the same tiles',text:'Every element in shared is read by 4 threads → 4× less HBM traffic than the naive kernel.',use:{A:HB.row(1,0,T),B:HB.col(2,0,T)},regs:'sum = '+t12+' = '+f(s12)},
+ {title:'t=1: load next tiles',text:'__syncthreads() first so nobody overwrites As/Bs while still reading. A tile moves right, B tile moves down.',load:{A:HB.rect(0,T,T,T),B:HB.rect(T,0,T,T)},regs:'As = A[0..3][4..7], Bs = B[4..7][0..3]'},
+ {title:'t=1: thread (0,0) accumulates',text:'Same shared reads, sum keeps growing in a register.',use:{A:HB.row(0,T,T),B:HB.col(0,T,T)},regs:'sum = '+f(s00)+' + '+t01+' = '+f(s00+s01)},
+ {title:'Store C tile',text:'Each thread writes C[row*N+col]; a warp row stores consecutive floats (coalesced).',write:HB.rect(0,0,T,T),regs:'C[0][0] = '+f(s00+s01)}];
+HB.journey('#journey',{mats:[{name:'A',rows:N,cols:N},{name:'B',rows:N,cols:N}],out:{name:'C',rows:N,cols:N},smem:{A:T*T,B:T*T},steps:st});
 })();
 </script>
 </body>

@@ -51,7 +51,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <div class="box"><b>cost_model.py / softmax_triton.py</b><span>bytes-and-bandwidth floor calculator; the same softmax in Triton.</span></div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>reduce_v6</code> (reduce_ladder.cu). Thread gid reads <code>in4[gid + k·stride]</code>, i.e. bytes <code>16·(gid + k·stride)</code>: neighbouring lanes read neighbouring 16 B vectors, so a warp pulls 512 contiguous bytes per float4 instruction. The input never touches shared memory; only the 32 per-warp totals (<code>warp_totals[32]</code>) do. Display: n = 32 (2 rows of 16), 256 threads shown as 4 in two "warps" of 2, in[i] = i.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="body"><div id="mh"></div>
 <p>Key kernel: <code>reduce_v6</code>. Data flows down the hierarchy and is never written back until one float per block remains.</p>
 <div class="flow">
 <div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM: in[n]</b><br>4n bytes, read exactly once as float4 (16 B / thread / iteration)</div>
@@ -66,11 +70,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 </div>
 <p class="note" style="margin-top:12px">Compare v0-v3: those stage all BLOCK values in shared memory (1 KB per block) and run log2(256) = 8 tree levels, each with a __syncthreads(). v6 replaces that with registers and shuffles: zero bank conflicts, one barrier.</p></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div class="cellgrid" id="arr" style="grid-template-columns:repeat(16,minmax(0,1fr));max-width:720px"></div>
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body"><div class="cellgrid" id="arr" style="grid-template-columns:repeat(16,minmax(0,1fr));max-width:720px"></div>
 <div class="cellgrid" id="sm" style="grid-template-columns:repeat(16,minmax(0,1fr));max-width:720px"></div>
 <div class="legend"><span style="--c:var(--hbm)">read from global</span><span style="--c:var(--smem)">shared memory s[]</span><span style="--c:var(--accent)">written this step</span><span style="--c:var(--reg)">register / shuffle</span></div><div id="st"></div></div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="c">// v3: first add during load; sequential-addressing tree in smem</span>
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div><pre class="code"><span class="c">// v3: first add during load; sequential-addressing tree in smem</span>
 <span class="k">__global__</span> <span class="k">void</span> <span class="f">reduce_v3</span>(<span class="k">const</span> <span class="k">float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> n) {
   extern <span class="k">__shared__</span> <span class="k">float</span> s[];
   <span class="k">int</span> tid = threadIdx.x;
@@ -105,12 +109,12 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <p class="tip">In production, <code>cub::DeviceReduce::Sum</code> already does all of this (see cub_equivalents.cu).</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="ln">n = 2^<output id="lnv">26</output></label><input id="ln" type="range" min="10" max="31" step="1" value="26" aria-label="log2 of element count">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body"><div class="controls"><label for="ln">n = 2^<output id="lnv">26</output></label><input id="ln" type="range" min="10" max="31" step="1" value="26" aria-label="log2 of element count">
 <label for="bw">DRAM GB/s <output id="bwv">800</output></label><input id="bw" type="range" min="100" max="4000" step="50" value="800" aria-label="bandwidth"></div>
 <div class="grid3" style="margin-top:12px"><div class="stat hbm"><div class="v" id="q_b">-</div><div class="k">bytes read (FP32)</div></div><div class="stat reg"><div class="v" id="q_f">-</div><div class="k">adds (n-1)</div></div><div class="stat hbm"><div class="v" id="q_ai">-</div><div class="k">FLOP / byte</div></div><div class="stat ok"><div class="v" id="q_t">-</div><div class="k">floor time (bytes / BW)</div></div><div class="stat smem"><div class="v" id="q_blk">-</div><div class="k">v3 blocks (2*256 per block)</div></div><div class="stat bad"><div class="v" id="q_lv">-</div><div class="k">smem tree levels in v0-v3</div></div></div>
 <p class="small" style="margin-top:10px">The floor ignores launch overhead (~a few µs), which dominates for small n: that is why tiny reductions never reach bandwidth. Same model as <code>cost_model.py</code>.</p></div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
 
 <nav class="pager" aria-label="Pager"><a class="prev" href="../21-memory-optimisation/index.html"><small>Previous</small>21 Memory optimisation</a><a class="next" href="../23-gemm-ladder/index.html"><small>Next</small>23 GEMM ladder</a></nav>
 </main>
@@ -163,6 +167,20 @@ function perf(){
 $('#ln').addEventListener('input',perf); $('#bw').addEventListener('input',perf); perf();
 }catch(e){console.error(e);}
 try{ HB.realRun("#run","curriculum/22-reduction-scan-ladder",2); }catch(e){console.error(e);}
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const inp=[...Array(32)].map((_,i)=>i),acc=[0,0,0,0],st=[];
+for(let p=0;p<2;p++){for(let t=0;t<4;t++){const b=p*16+t*4;acc[t]+=inp[b]+inp[b+1]+inp[b+2]+inp[b+3];}
+ st.push({title:'float4 pass '+p,text:'thread t loads in4['+(p*4)+'+t]: 4 threads × 16 B = 64 contiguous bytes (real: 32 × 16 B = 512 B per warp).',load:{in:R(p,0,1,16)},regs:acc.map((a,t)=>'t'+t+': acc += ('+(p*16+t*4)+'+'+(p*16+t*4+1)+')+('+(p*16+t*4+2)+'+'+(p*16+t*4+3)+') → '+a).join('\n')});}
+st.push({title:'warp_sum, warp 0',text:'__shfl_down_sync: lane 0 += lane 1 — registers only, no memory.',regs:'warp 0: '+acc[0]+' + '+acc[1]+' = '+(acc[0]+acc[1])});
+st.push({title:'warp_sum, warp 1',text:'same in warp 1; lane 0 of each warp then writes warp_totals[wid] (the only shared-memory traffic).',regs:'warp 1: '+acc[2]+' + '+acc[3]+' = '+(acc[2]+acc[3])+'\nwarp_totals = ['+(acc[0]+acc[1])+', '+(acc[2]+acc[3])+']'});
+const tot=acc.reduce((a,b)=>a+b);
+st.push({title:'warp 0 sums warp_totals',text:'after __syncthreads, warp 0 loads warp_totals[lane] and shuffles once more.',regs:'block sum = '+(acc[0]+acc[1])+' + '+(acc[2]+acc[3])+' = '+tot+'  (check: 0+…+31 = 496)'});
+st.push({title:'out[blockIdx.x] = acc',text:'thread 0 writes 4 bytes; a second launch reduces the per-block partials.',write:[[0,0]],regs:'out[0] = '+tot});
+HB.journey('#jr',{mats:[{name:'in',rows:2,cols:16}],out:{name:'out',rows:1,cols:1},steps:st});
 })();
 </script>
 </body>

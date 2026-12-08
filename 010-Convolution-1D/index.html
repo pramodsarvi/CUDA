@@ -35,7 +35,12 @@
 <div class="legend"><span style="--c:var(--hbm)">global memory</span><span style="--c:var(--bad)">halo (belongs to neighbour block)</span><span style="--c:var(--smem)">shared tile</span><span style="--c:var(--l2)">constant cache</span><span style="--c:var(--reg)">register</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>in[i] lives at <code>i·4 B</code>. Each block loads BLOCK consecutive floats (coalesced) plus a halo of R on each side into <code>__shared__ tile[BLOCK+2R]</code>; the 5 taps per output then come from shared memory and the filter from <code>__constant__</code>. Shown: BLOCK 256 shown as 8, block 1 (i=8..15), R=2, in[i]=(i·13)%17, filter {0.1,0.2,0.4,0.2,0.1} as in <code>conv1d.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
 <div id="mh"></div>
 </div><div class="side">
 <h3>Byte budget per block (BLOCK = 256, R = 2)</h3>
@@ -47,13 +52,13 @@
 <div class="note">Without the tile each thread would issue 5 global loads (1,280 per block instead of 260). L1/L2 would catch most of the repeats, which is why for a tiny R=2 the win is modest; it grows with the radius.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
 <p>A shrunk model: <b>BLOCK = 8</b>, R = 2, looking at block 1 (global indices 8…15). The real code does the same with 256 threads.</p>
 <div id="stepper"></div>
 <div class="viz" id="sviz"><div id="v10"></div></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
 <pre class="code"><span class="k">#define</span> BLOCK 256
 <span class="k">#define</span> R 2                <span class="c">// width 2R+1 = 5</span>
 <span class="hl"><span class="k">__constant__</span> <span class="k">float</span> c_filter[2 * R + 1];</span>
@@ -93,13 +98,13 @@ conv1d&lt;&lt;&lt;(N + BLOCK - 1) / BLOCK, BLOCK&gt;&gt;&gt;(d_in, d_out, N);  <
 <p>Grid: ⌈100000/256⌉ = <b>391</b> blocks.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
 <div class="controls"><label for="rr">Filter radius R <input type="range" id="rr" min="1" max="32" value="2"></label><output id="ro">2</output></div>
 <div class="grid3" id="p10"></div>
 <p class="note" id="pn10"></p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
 <p>Output of <code>010-Convolution-1D</code> from the repo's recorded GPU run.</p>
 <div class="run" id="run"></div>
 </div></section>
@@ -164,6 +169,21 @@ $('#rr').addEventListener('input',perf);perf();
 
 }catch(e){console.error(e);}
 try{ HB.realRun('#run','010-Convolution-1D',1); }catch(e){console.error(e);}
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=24,R=2,B=8,b0=8,x=i=>(i*13)%17,F=[0.1,0.2,0.4,0.2,0.1],f=v=>(+v.toFixed(2)).toString();
+function out(i){let s=0,t=[];for(let k=-R;k<=R;k++){s+=F[k+R]*x(i+k);t.push(F[k+R]+'·'+x(i+k));}return [s,t.join(' + ')];}
+const [s8,t8]=out(8),[s11,t11]=out(11);
+const st=[
+ {title:'Load centre in[8..15]',text:'tile[tid+R] = in[i]: one coalesced 32 B read.',load:{in:HB.row(0,b0,B)},regs:'tile[2..9] = '+[...Array(B)].map((_,t)=>x(b0+t)).join(',')},
+ {title:'Left halo in[6..7]',text:'Threads tid < R also load in[i-R] into tile[0..1].',load:{in:HB.row(0,b0-R,R)},regs:'tile[0..1] = '+x(6)+','+x(7)},
+ {title:'Right halo in[16..17]',text:'Threads tid ≥ BLOCK-R load in[i+R] into tile[10..11]; then __syncthreads().',load:{in:HB.row(0,b0+B,R)},regs:'tile[10..11] = '+x(16)+','+x(17)},
+ {title:'Thread 0 (i=8) convolves',text:'5 shared reads, filter from constant cache.',use:{in:HB.row(0,6,5)},regs:'out[8] = '+t8+' = '+f(s8),write:[[0,8]]},
+ {title:'Thread 3 (i=11) convolves',text:'Neighbours overlap: each tile element is read by up to 5 threads but loaded from HBM once.',use:{in:HB.row(0,9,5)},regs:'out[11] = '+t11+' = '+f(s11),write:[[0,11]]},
+ {title:'Store out[8..15]',text:'Coalesced 32 B write.',write:HB.row(0,b0,B),regs:'out[i] = Σ filter[k]·tile[tid+R+k]'}];
+HB.journey('#journey',{mats:[{name:'in',rows:1,cols:N}],out:{name:'out',rows:1,cols:N},smem:{in:B+2*R},steps:st});
 })();
 </script>
 </body>

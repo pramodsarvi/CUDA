@@ -72,7 +72,11 @@ table.st tr.cur td{background:var(--accent-bg)}
   </svg>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>flash_fwd</code> (05_flash_attention_fwd.cu). The K/V tile load uses <code>idx = threadIdx.x + i·BR</code>, <code>K[(j0 + idx/D)·D + idx%D]</code>: consecutive threads read consecutive floats of a contiguous BC×D block, fully coalesced. Each thread owns one query row in registers (q[D], o[D], m, l); all threads read the same Ks[r][c] at once (broadcast, no bank conflict). Display: N = 4, D = 64 shown as 4, BR = 64 shown as 2, BC = 32 shown as 2, block 0, non-causal; following row 0.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
   <p><code>flash_fwd</code> as written in <code>05_flash_attention_fwd.cu</code> (fp32 teaching version, one thread per query row, 64 threads per block):</p>
   <svg viewBox="0 0 620 290" role="img" aria-labelledby="t2"><title id="t2">Flash forward data path with byte counts for HBM, shared memory and registers</title>
@@ -104,14 +108,14 @@ table.st tr.cur td{background:var(--accent-bg)}
   <div id="mh"></div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through: online softmax for one query row</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through: online softmax for one query row</h2><div class="body">
   <p>Eight scores arrive in four tiles of two (a tiny BC). Watch the running max <i>m</i>, denominator <i>l</i>, and the correction factor <i>c</i> rescale old work. Values: V is a scalar per key here for readability.</p>
   <svg viewBox="0 0 640 120" role="img" aria-labelledby="t3"><title id="t3">Eight scores in four tiles with the current tile highlighted</title><g id="tiles"></g></svg>
   <div id="st"></div>
   <table class="st" aria-label="running state"><thead><tr><th>after tile</th><th>tile max</th><th>m</th><th>c = e^(m_old−m)</th><th>l</th><th>o (unnormalised)</th><th>o / l</th></tr></thead><tbody id="tb"></tbody></table>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="c">// 05_flash_attention_fwd.cu (excerpt)</span>
 <span class="k">constexpr int</span> D  = <span class="s">64</span>;   <span class="c">// head dim (q[] and o[] stay in registers)</span>
@@ -146,7 +150,7 @@ table.st tr.cur td{background:var(--accent-bg)}
   <p class="warn">Teaching version: no tensor cores. FlashAttention-2/3, cuDNN and CUTLASS map QKᵀ and PV onto MMA with a Q tile per warp group; FA3 adds TMA, warp specialisation, ping-pong and FP8 on Hopper.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
   <div class="controls">
     <label>seq N <input type="range" id="n" min="8" max="17" value="12" aria-label="sequence length power of two"><output id="no"></output></label>
     <label>head dim d <select id="d" aria-label="head dim"><option>64</option><option selected>128</option></select></label>
@@ -165,7 +169,7 @@ table.st tr.cur td{background:var(--accent-bg)}
   <p class="tip">Decode: one query against N keys is ≈1 FLOP/B (fp16); with GQA group g = 32/H<sub>kv</sub> query heads share each K/V read, so ≈ g FLOP/B. Still far below the ~300 FLOP/B ridge — decode attention is bandwidth-bound, which is why split-KV just tries to get every SM streaming.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager">
   <a class="prev" href="../28-triton-and-kernel-dsls/index.html"><small>◀ Previous</small>28 · Triton and kernel DSLs</a>
@@ -217,6 +221,21 @@ table.st tr.cur td{background:var(--accent-bg)}
   }
   ['n','d','L','hkv','bw'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
   HB.realRun('#run','curriculum/29-attention-and-fused-kernels',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const Q=(r,c)=>((r+c)%3-1)*0.5,K=(r,c)=>((r*2+c)%4-1.5)*0.5,V=(r,c)=>r+c*0.1,sc=0.5,st=[];
+let m=-Infinity,l=0,o=[0,0,0,0];
+st.push({title:'q[] ← Q rows 0..1',text:'each thread loads its own query row (4 floats here, 64 real) straight into registers: no shared copy.',load:{Q:R(0,0,2,4)},regs:'q(row 0) = ['+[0,1,2,3].map(c=>Q(0,c))+']\nm = -inf, l = 0, o = 0'});
+for(let j0=0;j0<4;j0+=2){st.push({title:'load K, V tile j0 = '+j0,text:'BR threads cooperatively copy Ks[BC][D], Vs[BC][D] from HBM; __syncthreads().',load:{K:R(j0,0,2,4),V:R(j0,0,2,4)},regs:'Ks ← K['+j0+'..'+(j0+1)+'],  Vs ← V['+j0+'..'+(j0+1)+']'});
+ const s=[0,1].map(r=>[0,1,2,3].reduce((a,c)=>a+Q(0,c)*K(j0+r,c),0)*sc),tm=Math.max(...s),mn=Math.max(m,tm),corr=m===-Infinity?0:Math.exp(m-mn);
+ st.push({title:'scores s = q·Ksᵀ · scale',text:'row 0 reads Ks rows from shared memory; scores never leave registers.',use:{K:R(j0,0,2,4)},regs:'s = ['+s.map(f)+']  tile max = '+f(tm)+'\nm: '+f(m)+' → '+f(mn)+',  corr = '+f(corr)});
+ const p=s.map(v=>Math.exp(v-mn));l=l*corr+p[0]+p[1];o=o.map((v,c)=>v*corr+p[0]*V(j0,c)+p[1]*V(j0+1,c));m=mn;
+ st.push({title:'online softmax: o = o·corr + p·Vs',text:'p = exp(s − m_new); rescale old o and l, then accumulate p·V from shared memory.',use:{V:R(j0,0,2,4)},regs:'p = ['+p.map(f)+']  l = '+f(l)+'\no = ['+o.map(f)+']'});}
+st.push({title:'O[row] = o / l',text:'one write per output element: the N×N score matrix never existed in HBM.',write:R(0,0,2,4),regs:'O[0] = ['+o.map(v=>f(v/l))+']'});
+HB.journey('#jr',{mats:[{name:'Q',rows:4,cols:4},{name:'K',rows:4,cols:4},{name:'V',rows:4,cols:4}],out:{name:'O',rows:4,cols:4},smem:{K:8,V:8},steps:st});
 })();
 </script>
 </body>

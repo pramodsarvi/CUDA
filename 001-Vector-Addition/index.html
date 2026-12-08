@@ -50,7 +50,12 @@
 <p>No thread talks to any other thread: this is an <b>embarrassingly parallel</b> map.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>A and B are 1-D float arrays, so the address is just <code>addr = i·4 B</code> (row-major with one row). Thread <code>i</code> reads <code>A[i]</code>: the 10 active threads of the warp touch 40 consecutive bytes, so each load is one fully coalesced transaction. The kernel uses no <code>__shared__</code> array: loads go HBM → L2/L1 → registers. Values are the real ones from <code>vectAdd.cu</code> (A[i]=i, B[i]=2i, N=10).</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
 <div id="hier"></div>
 <svg viewBox="0 0 640 230" width="100%" role="img" aria-label="Data movement: 80 bytes copied host to device for A and B, kernel reads 8 bytes per thread into registers and writes 4 bytes, 40 bytes copied back">
@@ -82,7 +87,7 @@
 <div class="warn">At N=10 the PCIe copies and the ~5 µs launch overhead dwarf the 30 bytes per element of work. GPUs only pay off for large N.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2>
+<section class="card"><h2><span class="n">04</span>Step through</h2>
 <div class="body">
 <div id="step"></div>
 <div class="row"><span class="lab">A</span><span id="rowA" class="row"></span></div>
@@ -92,7 +97,7 @@
 <div class="legend"><span style="--c:var(--hbm)">read from global</span><span style="--c:var(--reg)">in registers</span><span style="--c:var(--accent)">written to global</span><span style="--c:#252b35">idle thread (guard)</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">vectorAdd</span>(<span class="k">const float</span>* A, <span class="k">const float</span>* B, <span class="k">float</span>* C, <span class="k">int</span> N) {
 <span class="hl">    <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;</span>
@@ -114,7 +119,7 @@ cudaMemcpy(C, d_c, N*<span class="k">sizeof</span>(<span class="k">float</span>)
 <p><b><code>&lt;&lt;&lt;grid, block&gt;&gt;&gt;</code></b>: launch configuration. The launch is asynchronous; the following <code>cudaMemcpy</code> waits for it.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
 <div class="body">
 <div class="controls"><label for="nS">N = 2^<output id="nO">20</output></label><input type="range" id="nS" min="4" max="28" value="20" aria-label="log2 of vector length"></div>
 <div class="grid3">
@@ -128,7 +133,7 @@ cudaMemcpy(C, d_c, N*<span class="k">sizeof</span>(<span class="k">float</span>)
 <p class="note">Bottleneck: <b>memory bandwidth</b> (and, end-to-end, PCIe). A GPU doing 50+ TFLOP/s needs ~60 FLOPs per byte to be compute-bound; vector add has 1/12.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
 <div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager"><a class="prev" href="../index.html"><small>◀ Previous</small>Handbook home</a><a class="next" href="../002-Matrix-Addition/index.html"><small>Next ▶</small>002 · Matrix Addition</a></nav>
@@ -188,6 +193,19 @@ cudaMemcpy(C, d_c, N*<span class="k">sizeof</span>(<span class="k">float</span>)
     document.getElementById('sG').textContent = Math.ceil(n/256).toLocaleString(); }
   s.addEventListener('input', upd); upd();
   HB.realRun('#run', '001-Vector-Addition', 1);
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=10,A=i=>i,B=i=>2*i;
+const st=[
+ {title:'Warp loads A[0..9]',text:'Threads 0..9 each issue A[i]; the addresses 0,4,…,36 are consecutive → one coalesced 40 B request.',load:{A:HB.row(0,0,N)},regs:'a_i = A[i] for i=0..9 → 0,1,…,9'},
+ {title:'Warp loads B[0..9]',text:'Same pattern for B: one coalesced request, straight into registers (no shared tile).',load:{B:HB.row(0,0,N)},regs:'b_i = B[i] → 0,2,4,…,18'},
+ {title:'Thread 0 adds',text:'Register arithmetic, no memory traffic.',use:{A:[[0,0]],B:[[0,0]]},regs:'C[0] = A[0] + B[0] = 0.0 + 0.0 = 0.0',write:[[0,0]]},
+ {title:'Thread 3 adds',text:'Every thread does exactly one add.',use:{A:[[0,3]],B:[[0,3]]},regs:'C[3] = A[3] + B[3] = 3.0 + 6.0 = 9.0',write:[[0,3]]},
+ {title:'Thread 9 adds',text:'Last active thread; threads 10..255 fail i < N and do nothing.',use:{A:[[0,9]],B:[[0,9]]},regs:'C[9] = A[9] + B[9] = 9.0 + 18.0 = 27.0',write:[[0,9]]},
+ {title:'Warp stores C[0..9]',text:'The stores are also consecutive → one coalesced 40 B write back to HBM.',write:HB.row(0,0,N),regs:'C = 0,3,6,…,27  (C[i] = 3i)'}];
+HB.journey('#journey',{mats:[{name:'A',rows:1,cols:N},{name:'B',rows:1,cols:N}],out:{name:'C',rows:1,cols:N},steps:st});
 })();
 </script>
 </body>

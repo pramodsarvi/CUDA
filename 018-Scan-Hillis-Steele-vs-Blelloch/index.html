@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scan: Hillis-Steele vs Blelloch · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.cell{display:inline-flex;align-items:center;justify-content:center;width:34px;height:30px;border:1px solid var(--line);border-radius:5px;font:11px var(--mono);background:var(--panel2);transition:.2s}
+.cell.s{background:var(--smem-bg);border-color:var(--smem)} .cell.a{background:var(--accent-bg);border-color:var(--accent)}
+.cell.r{background:var(--reg-bg);border-color:var(--reg)} .cell.p{background:var(--bad-bg);border-color:var(--bad);color:var(--bad)} .cell.d{opacity:.35}
+.row{display:flex;gap:3px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.row .lab{width:120px;font:11px var(--mono);color:var(--mute)}
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+table.t{border-collapse:collapse;font:12px var(--mono);margin:8px 0} table.t td,table.t th{border:1px solid var(--line);padding:4px 8px;text-align:right}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../017-Game-of-Life/index.html">← 017 Game of Life</a>
+<a class="nav" href="../019-Convolution-1D-Naive-vs-Tiled/index.html">019 Convolution 1D: Naive vs Tiled →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 018 · Parallel scan</div>
+<h1>Scan: Hillis-Steele vs Blelloch</h1>
+<p class="lede">Two classic block-level prefix sums. Hillis-Steele is short and simple but does O(n log n) adds. Blelloch does O(n) adds with an up-sweep and a down-sweep, and pads shared memory to avoid bank conflicts. Both scale to any n with "scan blocks → scan block sums → add offsets".</p>
+<div class="chips"><span class="chip hbm">in/out in global</span><span class="chip smem">tile in shared (double buffer / padded)</span><span class="chip reg">per-thread partials</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p><b>Hillis-Steele</b> (left): at level <i>d</i> every element adds the value 2<sup>d</sup> places to its left. After log<sub>2</sub>n levels each slot holds an <b>inclusive</b> sum. Reads and writes of one level would race, so the kernel <b>double-buffers</b> shared memory and ping-pongs between the halves. <b>Blelloch</b> (right): the up-sweep builds a reduction tree in place (n−1 adds); the root is set to 0; the down-sweep walks back down, and each node passes its value to its left child and value+left to its right child (n−1 adds). The result is <b>exclusive</b>.</p>
+<div class="viz" id="idea"></div>
+<div class="legend"><span style="--c:var(--smem)">shared memory slot</span><span style="--c:var(--accent)">add performed this level</span><span style="--c:var(--bad)">padding word (CONFLICT_FREE_OFFSET)</span><span style="--c:var(--reg)">block total → sums[]</span></div>
+<div class="note">Multi-block: each block scans its own 1024-element tile and writes its total to <code>sums[blockIdx.x]</code>; <code>sums[]</code> is scanned with the same kernel (recursively); a third kernel adds <code>scanned_sums[b]</code> to every element of block b.</div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>The 16-element array <code>x = [3 1 7 0 4 1 6 3 2 5 1 4 0 2 3 1]</code> scanned by one Blelloch block of 8 threads (each thread owns 2 elements, <code>ai = tid</code> and <code>bi = tid + 8</code>). With 32 banks, <code>CONFLICT_FREE_OFFSET(i) = i &gt;&gt; 5</code> is 0 for i &lt; 32, so a 16-element tile needs no pad words; in the real 1024-element tile 32 pad words are added.</p>
+<div id="jr"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Bytes per block</h3>
+<p><b style="color:var(--hbm)">Hillis-Steele:</b> 1024 threads, 1 int each. HBM read 4 KB, write 4 KB. Shared <code>buf[2][1024]</code> = <b>8 KB</b>; 10 levels × ~1 read + 1 write per thread.</p>
+<p><b style="color:var(--smem)">Blelloch:</b> 512 threads, 2 ints each. HBM read 4 KB, write 4 KB. Shared <code>t[1024 + 32]</code> = <b>4,224 B</b> (128 B of padding). 2×10 tree levels.</p>
+<p><b style="color:var(--reg)">Registers:</b> <code>tid, ai, bi, offset, a, b, x</code> — a handful per thread.</p>
+<p><b style="color:var(--hbm)">Multi-block extra:</b> sums[] (4 B per block) is written and scanned; the add-offsets pass reads and writes the array once more, so total HBM traffic is about 4·n·4 bytes rather than the ideal 2·n·4.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
+<p>Both trees on the same 16 numbers. Green cells are written at this level; the counter tracks the adds done so far.</p>
+<div id="stepper"></div>
+<div class="viz" id="sv"></div>
+<h3>Why the padding</h3>
+<p>Bank conflicts in the real 1024-element up-sweep, for the first warp (32 threads) at each level. Index <code>b = offset·(2·tid+2)−1</code>; bank = (index) mod 32.</p>
+<div id="bk"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="c">// Hillis-Steele: inclusive, double-buffered</span>
+<span class="k">__shared__ int</span> buf[2][HS_BLOCK];
+<span class="k">int</span> pout = 0, pin = 1;
+buf[pout][tid] = (i &lt; n) ? in[i] : 0;   __syncthreads();
+<span class="k">for</span> (<span class="k">int</span> off = 1; off &lt; HS_BLOCK; off &lt;&lt;= 1) {
+<span class="hl">    pout = 1 - pout; pin = 1 - pout;          <span class="c">// ping-pong</span></span>
+    <span class="k">int</span> v = buf[pin][tid];
+<span class="hl">    <span class="k">if</span> (tid &gt;= off) v += buf[pin][tid - off];</span>
+    buf[pout][tid] = v;   __syncthreads();
+}
+
+<span class="c">// Blelloch: exclusive, padded</span>
+<span class="hl"><span class="k">#define</span> CONFLICT_FREE_OFFSET(i) ((i) &gt;&gt; LOG_NUM_BANKS)</span>
+<span class="k">__shared__ int</span> t[BL_ELEMS + BL_ELEMS / 32];
+t[ai + CFO(ai)] = in[base + ai];  t[bi + CFO(bi)] = in[base + bi];
+<span class="k">for</span> (<span class="k">int</span> d = BL_ELEMS &gt;&gt; 1; d &gt; 0; d &gt;&gt;= 1) {   <span class="c">// up-sweep</span>
+    __syncthreads();
+    <span class="k">if</span> (tid &lt; d) { <span class="k">int</span> a = offset*(2*tid+1)-1, b = offset*(2*tid+2)-1;
+        a += CFO(a); b += CFO(b);
+<span class="hl">        t[b] += t[a]; }</span>
+    offset &lt;&lt;= 1;
+}
+<span class="hl"><span class="k">if</span> (tid == 0) { sums[blockIdx.x] = t[last]; t[last] = 0; }</span>
+<span class="k">for</span> (<span class="k">int</span> d = 1; d &lt; BL_ELEMS; d &lt;&lt;= 1) {        <span class="c">// down-sweep</span>
+    offset &gt;&gt;= 1;  __syncthreads();
+    <span class="k">if</span> (tid &lt; d) { ...
+<span class="hl">        <span class="k">int</span> x = t[a]; t[a] = t[b]; t[b] += x; }</span>
+}
+
+<span class="c">// host, any n</span>
+blelloch&lt;PAD&gt;&lt;&lt;&lt;nb, 512&gt;&gt;&gt;(in, out, sums, n);
+<span class="hl">blellochScan&lt;PAD&gt;(sums, scanned, nb);         <span class="c">// recurse</span></span>
+addOffsets&lt;&lt;&lt;nb, 256&gt;&gt;&gt;(out, scanned, n, 1024);</pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>Double buffer</b>: without it, thread 5 could overwrite <code>buf[5]</code> before thread 7 (off=2) reads it. Two halves make each level read-old / write-new.</p>
+<p><b>Work</b>: Hillis-Steele does Σ(n − 2<sup>d</sup>) ≈ n·log n − n adds; Blelloch does 2(n−1). For n = 1024: 9,217 vs 2,046.</p>
+<p><b>Idle threads</b>: Blelloch halves its active threads each up-sweep level, so its depth is 2·log n but most levels use few warps. That's the price of work efficiency.</p>
+<p><b>Padding</b>: at offset 32 the 32 lanes hit indices 63, 127, 191 … — all the same bank (31). One extra word per 32 shifts them onto different banks.</p>
+<p><b>Exclusive vs inclusive</b>: inclusive[i] = exclusive[i] + x[i].</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
+<div class="controls"><label for="ln">log<sub>2</sub> n <input type="range" id="ln" min="10" max="28" value="24"></label><output id="lno">24</output></div>
+<div class="grid3" id="pf"></div>
+<p class="note" id="pn"></p>
+</div></section>
+
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>018-Scan-Hillis-Steele-vs-Blelloch</code> from the repo's recorded GPU run. On an RTX 4070 Laptop (n = 16 M ints): Hillis-Steele 1.76 ms, Blelloch 1.54 ms, Blelloch + padding 1.38 ms.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../017-Game-of-Life/index.html"><small>← Previous</small>017 Game of Life</a>
+<a class="next" href="../019-Convolution-1D-Naive-vs-Tiled/index.html"><small>Next →</small>019 Convolution 1D: Naive vs Tiled</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+const X=[3,1,7,0,4,1,6,3,2,5,1,4,0,2,3,1], N=16;
+/* ---------- simulations ---------- */
+function hsLevels(){const L=[{a:X.slice(),act:[],off:0}];let cur=X.slice();for(let off=1;off<N;off*=2){const nx=cur.map((v,i)=>i>=off?v+cur[i-off]:v);L.push({a:nx,act:nx.map((_,i)=>i).filter(i=>i>=off),off,pairs:nx.map((_,i)=>i).filter(i=>i>=off).map(i=>[i-off,i])});cur=nx;}return L;}
+function blLevels(){const t=X.slice(),L=[];let off=1;
+  for(let d=N>>1;d>0;d>>=1){const pairs=[];for(let tid=0;tid<d;tid++){const a=off*(2*tid+1)-1,b=off*(2*tid+2)-1;t[b]+=t[a];pairs.push([a,b]);}L.push({ph:'up',d,off,a:t.slice(),pairs});off*=2;}
+  const tot=t[N-1];t[N-1]=0;L.push({ph:'clear',a:t.slice(),pairs:[],tot});
+  for(let d=1;d<N;d*=2){off>>=1;const pairs=[];for(let tid=0;tid<d;tid++){const a=off*(2*tid+1)-1,b=off*(2*tid+2)-1;const x=t[a];t[a]=t[b];t[b]+=x;pairs.push([a,b]);}L.push({ph:'down',d,off,a:t.slice(),pairs});}
+  return L;}
+const HS=hsLevels(), BL=blLevels();
+/* ---------- idea SVG ---------- */
+try{
+  const cw=26,gap=3,W=1000;let s='<svg viewBox="0 0 '+W+' 520" role="img" aria-label="Hillis-Steele levels on the left, Blelloch up-sweep and down-sweep on the right, for 16 numbers">';
+  s+='<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#76b900"/></marker></defs>';
+  const box=(x,y,v,cls)=>{const st={n:['rgba(47,182,124,.12)','#2fb67c'],a:['rgba(118,185,0,.25)','#76b900'],r:['rgba(91,157,255,.2)','#5b9dff']}[cls||'n'];return '<rect x="'+x+'" y="'+y+'" width="'+cw+'" height="22" rx="3" fill="'+st[0]+'" stroke="'+st[1]+'"/><text x="'+(x+cw/2)+'" y="'+(y+15)+'" fill="#e6edf3" font-size="10" text-anchor="middle">'+v+'</text>';};
+  const X0=10,X1=520,cx=(x0,i)=>x0+i*(cw+gap);
+  s+='<text x="'+X0+'" y="18" fill="#76b900" font-size="13" font-weight="600">Hillis-Steele — inclusive, 4 levels, 49 adds</text>';
+  HS.forEach((L,k)=>{const y=34+k*62;s+='<text x="'+X0+'" y="'+(y-4)+'" fill="#8b97a8" font-size="10">'+(k?'offset '+L.off+' → buf['+(k%2)+']':'load → buf[0]')+'</text>';
+    if(k){L.pairs.forEach(([a,b])=>{s+='<path d="M'+(cx(X0,a)+cw/2)+' '+(y-40)+' L'+(cx(X0,b)+cw/2)+' '+(y-2)+'" stroke="#76b900" stroke-width=".8" opacity=".6" marker-end="url(#ah)"/>';});}
+    L.a.forEach((v,i)=>s+=box(cx(X0,i),y,v,k&&L.act.includes(i)?'a':'n'));});
+  s+='<text x="'+X1+'" y="18" fill="#76b900" font-size="13" font-weight="600">Blelloch — exclusive, 2×4 levels, 30 adds</text>';
+  const rows=[{a:X,pairs:[],lab:'load'}].concat(BL.map(L=>({a:L.a,pairs:L.pairs,lab:L.ph==='clear'?'root := 0 (total '+L.tot+' → sums[])':L.ph+'-sweep offset '+L.off})));
+  rows.forEach((L,k)=>{const y=34+k*52;s+='<text x="'+X1+'" y="'+(y-4)+'" fill="#8b97a8" font-size="10">'+L.lab+'</text>';
+    const act=new Set(L.pairs.flatMap(p=>[p[1]]));L.pairs.forEach(([a,b])=>{s+='<path d="M'+(cx(X1,a)+cw/2)+' '+(y-30)+' L'+(cx(X1,b)+cw/2)+' '+(y-2)+'" stroke="#76b900" stroke-width="1" marker-end="url(#ah)"/>';});
+    L.a.forEach((v,i)=>s+=box(cx(X1,i),y,v,L.lab.startsWith('root')&&i===15?'r':act.has(i)||(L.lab.startsWith('down')&&L.pairs.some(p=>p[0]===i))?'a':'n'));});
+  s+='<text x="'+X0+'" y="360" fill="#8b97a8" font-size="11">Every slot is active almost every level: n·log n work,</text><text x="'+X0+'" y="376" fill="#8b97a8" font-size="11">but only log n barriers and all lanes busy.</text>';
+  s+='<text x="'+X0+'" y="420" fill="#f06b5b" font-size="11">Padded layout for 1024 elements: index i stored at i + (i &gt;&gt; 5)</text>';
+  for(let i=0;i<20;i++){const idx=i<16?i+16:i+16;const pad=(i===16);s+='<rect x="'+(X0+i*24)+'" y="430" width="22" height="20" rx="3" fill="'+(pad?'rgba(240,107,91,.25)':'rgba(47,182,124,.12)')+'" stroke="'+(pad?'#f06b5b':'#2fb67c')+'"/><text x="'+(X0+i*24+11)+'" y="444" fill="#e6edf3" font-size="8" text-anchor="middle">'+(pad?'pad':i<16?16+i:15+i)+'</text>';}
+  s+='<text x="'+X0+'" y="470" fill="#8b97a8" font-size="10">slots 16 … 35 of t[]: element 32 lands in slot 33, one pad word after every 32 elements</text>';
+  s+='</svg>';$('#idea').innerHTML=s;
+}catch(e){console.error(e);}
+/* ---------- journey ---------- */
+try{
+  const steps=[];const all=Array.from({length:16},(_,i)=>[0,i]);
+  steps.push({title:'Load',text:'Each of the 8 threads loads <code>in[base+tid]</code> and <code>in[base+tid+8]</code>: two coalesced 32 B sectors from HBM into <code>t[]</code> in shared memory. Then __syncthreads().',load:{x:all},regs:'t[ai] = in[ai]; t[bi] = in[bi];   // ai = tid, bi = tid + 8'});
+  BL.forEach(L=>{
+    if(L.ph==='clear'){steps.push({title:'Root ← 0',text:'Thread 0 copies the tile total t[15] = '+L.tot+' to <code>sums[blockIdx.x]</code> (used by the multi-block pass) and sets t[15] = 0.',use:{x:[[0,15]]},regs:'sums[b] = t[15] = '+L.tot+';  t[15] = 0'});return;}
+    const prev=L.ph==='up'?null:null;
+    const ex=L.pairs.map(([a,b])=>{if(L.ph==='up')return 't['+b+'] += t['+a+']  → '+L.a[b];return 'x=t['+a+']; t['+a+']=t['+b+']='+L.a[a]+'; t['+b+']+=x → '+L.a[b];}).join('\n');
+    steps.push({title:(L.ph==='up'?'Up-sweep':'Down-sweep')+' offset '+L.off,text:L.pairs.length+' thread(s) active (tid &lt; '+L.d+'), each reads t[a] and t[b] from shared memory into registers, combines them and writes back. Barrier before the next level.',use:{x:L.pairs.flatMap(([a,b])=>[[0,a],[0,b]])},regs:ex});
+  });
+  steps.push({title:'Store',text:'Each thread writes its two results back to HBM: <code>out[ai]</code>, <code>out[bi]</code>. The output is the exclusive scan; in a multi-block run a later pass adds the scanned block total.',use:{x:all},write:all,regs:'out = ['+BL[BL.length-1].a.join(' ')+']'});
+  HB.journey('#jr',{mats:[{name:'x',rows:1,cols:16,elt:4}],out:{name:'out',rows:1,cols:16},smem:{x:16},banks:32,steps});
+}catch(e){console.error(e);}
+/* ---------- hierarchy ---------- */
+try{HB.hierarchy('#mh',['hbm','l2','smem','reg'],{hbm:'in[] / out[]: 16 M ints = 64 MB each; sums[] per level',smem:'HS: buf[2][1024] 8 KB · Blelloch: t[1056] 4,224 B',reg:'tid, ai, bi, offset, a, b, x'});}catch(e){console.error(e);}
+/* ---------- stepper ---------- */
+try{
+  const st=[];let hw=0,bw=0;
+  const row=(lab,arr,cls)=>'<div class="row"><span class="lab">'+lab+'</span>'+arr.map((v,i)=>'<span class="cell '+(cls(i)||'')+'">'+v+'</span>').join('')+'</div>';
+  const n=Math.max(HS.length,BL.length);
+  const hsW=[0],blW=[];HS.forEach((L,k)=>{if(k)hsW.push(hsW[k-1]+L.act.length);});
+  let c=0;BL.forEach(L=>{c+=L.ph==='clear'?0:L.pairs.length;blW.push(c);});
+  for(let k=0;k<=BL.length;k++){
+    const hk=Math.min(k,HS.length-1),H=HS[hk],B=k?BL[k-1]:{a:X,pairs:[],ph:'load'};
+    const bAct=new Set(B.pairs.flatMap(p=>B.ph==='down'?p:[p[1]]));
+    const title=k===0?'Load':'Level '+k;
+    const text='Hillis-Steele: '+(k===0?'buffer filled from HBM':k<HS.length?'offset '+H.off+', '+H.act.length+' adds':'done after 4 levels (inclusive)')+' — total '+hsW[hk]+' adds. Blelloch: '+(k===0?'tile filled':B.ph==='clear'?'root cleared (total '+B.tot+')':B.ph+'-sweep offset '+B.off+', '+B.pairs.length+' adds')+' — total '+(k?blW[k-1]:0)+' adds.';
+    st.push({title,text,h:H,hk,b:B,bAct});
+  }
+  HB.stepper('#stepper',st.map(s=>({title:s.title,text:s.text})),i=>{const s=st[i];
+    $('#sv').innerHTML=row('HS buf['+(s.hk%2)+']',s.h.a,j=>s.hk&&i<HS.length&&s.h.act.includes(j)?'a':'s')+row('Blelloch t[]',s.b.a,j=>s.b.ph==='clear'&&j===15?'r':s.bAct.has(j)?'a':'s')+row('index',X.map((_,j)=>j),()=>'d');});
+  // bank-conflict table for real 1024 tile
+  let tb='<table class="t"><tr><th>offset</th><th>active</th><th>ways, no pad</th><th>ways, padded</th></tr>';
+  for(let off=1,d=512;d>0;d>>=1,off*=2){const lanes=Math.min(32,d);const cnt=(pad)=>{const m={};for(let t=0;t<lanes;t++){let b=off*(2*t+2)-1;if(pad)b+=b>>5;m[b%32]=(m[b%32]||0)+1;}return Math.max(...Object.values(m));};
+    tb+='<tr><td>'+off+'</td><td>'+d+'</td><td>'+cnt(false)+'</td><td>'+cnt(true)+'</td></tr>';}
+  $('#bk').innerHTML=tb+'</table><p class="note">"ways" = largest number of lanes in the first warp that hit the same bank for <code>t[b]</code> (an n-way conflict serializes into n shared-memory transactions).</p>';
+}catch(e){console.error(e);}
+/* ---------- perf ---------- */
+try{
+  function perf(){let L=parseInt($('#ln').value,10);if(!(L>=10&&L<=28))L=24;$('#lno').textContent=L;
+    const n=2**L,hsAdds=n*10-1023*(n/1024),blAdds=2*(n-1),bytes=4*n*4,ideal=2*n*4,lv=Math.max(1,Math.ceil(L/10));
+    const f=x=>x>=1e9?(x/1e9).toFixed(2)+' G':x>=1e6?(x/1e6).toFixed(2)+' M':x>=1e3?(x/1e3).toFixed(1)+' K':String(Math.round(x));
+    const t=[['hbm','HBM traffic (multi-block)',f(bytes)+'B'],['ok','Ideal traffic (read+write)',f(ideal)+'B'],['bad','HS adds (1024-tiles)',f(hsAdds)],
+      ['smem','Blelloch adds',f(blAdds)],['reg','Recursion levels',String(lv)],['hbm','Time @ 256 GB/s',(bytes/256e9*1e3).toFixed(3)+' ms']];
+    $('#pf').innerHTML=t.map(x=>'<div class="stat '+x[0]+'"><div class="v">'+x[2]+'</div><div class="k">'+x[1]+'</div></div>').join('');
+    $('#pn').innerHTML='Arithmetic intensity is about '+(blAdds/bytes).toFixed(3)+' adds/byte: scan is purely memory-bound. Hillis-Steele does '+(hsAdds/blAdds).toFixed(1)+'× more adds, but on a GPU the gap shows up mostly as extra shared-memory traffic and barriers — which is why the measured difference (1.76 vs 1.38 ms at n = 2<sup>24</sup>) is far smaller than the work ratio.';}
+  $('#ln').addEventListener('input',perf);perf();
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','018-Scan-Hillis-Steele-vs-Blelloch',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

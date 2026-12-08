@@ -1,3 +1,3 @@
-[WRONG] host-clock around async launch: 3.0555 ms (this is launch overhead, not kernel time)
-[WARM   ] median 6.502 ms  min 2.713  max 6.978  -> effective BW (median) 82.6 GB/s
-[COLD L2] median 6.900 ms  min 2.770  max 7.042  -> effective BW (median) 77.8 GB/s
+[WRONG] host-clock around async launch: 1.0816 ms (this is launch overhead, not kernel time)
+[WARM   ] median 2.684 ms  min 2.340  max 2.866  -> effective BW (median) 200.0 GB/s
+[COLD L2] median 2.354 ms  min 2.345  max 2.371  -> effective BW (median) 228.1 GB/s

@@ -39,7 +39,12 @@
 <div class="legend"><span style="--c:var(--reg)">register value in a lane</span><span style="--c:var(--smem)">shared warpSums</span><span style="--c:var(--hbm)">global atomic</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>in[i] lives at <code>i·4 B</code>; with the grid-stride loop a warp reads 32 consecutive floats per iteration → coalesced. <code>in</code> has no shared tile: HBM → L2/L1 → registers, and the warp reduction moves values register-to-register with <code>__shfl_down_sync</code>. Only the tiny <code>warpSums[32]</code> (one float per warp) uses shared memory. Shown: grid 128 → 1 block, BLOCK 256 shown as 8 threads, warp 32 shown as 4, n=16, in=1.0 as in <code>shuffle.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
 <div id="mh"></div>
 </div><div class="side">
 <h3>Traffic for N = 2<sup>22</sup>, grid 128 × 256</h3>
@@ -49,13 +54,13 @@
 <p><b style="color:var(--hbm)">Global atomics:</b> 128 <code>atomicAdd</code>s (one per block) on one 4-byte address, resolved in L2.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
 <p>Watch warp 0 of block 0. Input is all 1.0, and each thread first sums 4,194,304 / 32,768 = <b>128</b> elements.</p>
 <div id="stepper"></div>
 <div class="viz" id="sviz"><div id="v12"></div></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
 <pre class="code"><span class="k">__device__</span> <span class="k">float</span> <span class="f">warpReduce</span>(<span class="k">float</span> v) {
     <span class="k">for</span> (<span class="k">int</span> offset = 16; offset &gt; 0; offset /= 2)
 <span class="hl">        v += <span class="f">__shfl_down_sync</span>(0xffffffff, v, offset);</span>
@@ -88,13 +93,13 @@ sumShuffle&lt;&lt;&lt;128, BLOCK&gt;&gt;&gt;(d_in, d_out, N);  <span class="c">/
 <p><b>Exactness</b>: floats hold integers up to 2<sup>24</sup>, so summing 2<sup>22</sup> ones is exact and the check <code>result == N</code> is safe.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
 <div class="controls"><label for="g12">Grid size (blocks) <input type="range" id="g12" min="1" max="2048" value="128"></label><output id="go12">128</output></div>
 <div class="grid3" id="p12"></div>
 <p class="note">A reduction does 1 add per 4-byte load: intensity 0.25 FLOP/B, so it is firmly memory-bound. The goal is simply to keep enough loads in flight to saturate HBM while making the tail (shuffles, barrier, atomics) negligible.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
 <p>Output of <code>012-Warp-Shuffle</code> from the repo's recorded GPU run.</p>
 <div class="run" id="run"></div>
 </div></section>
@@ -149,6 +154,18 @@ $('#g12').addEventListener('input',perf);perf();
 
 }catch(e){console.error(e);}
 try{ HB.realRun('#run','012-Warp-Shuffle',1); }catch(e){console.error(e);}
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=16,st=[
+ {title:'Grid-stride pass 0',text:'Threads 0..7 load in[0..7] (coalesced) into register v.',load:{in:HB.row(0,0,8)},regs:'v = 0 + 1.0 = 1.0'},
+ {title:'Grid-stride pass 1',text:'i += gridDim.x·blockDim.x → in[8..15].',load:{in:HB.row(0,8,8)},regs:'v = 1.0 + 1.0 = 2.0'},
+ {title:'Shuffle offset 2',text:'v += __shfl_down_sync(v, 2): lane l reads lane l+2’s register. No memory at all.',regs:'lane 0: v = 2.0 + 2.0 = 4.0'},
+ {title:'Shuffle offset 1',text:'v += __shfl_down_sync(v, 1).',regs:'lane 0: v = 4.0 + 4.0 = 8.0 (warp total)'},
+ {title:'warpSums[warp] = v',text:'Lane 0 of each warp stores one float to shared, __syncthreads(); warp 0 reloads and reduces them by shuffle.',regs:'warpSums = [8.0, 8.0] → v = 16.0'},
+ {title:'atomicAdd(out, v)',text:'One atomic per block to HBM.',write:[[0,0]],regs:'out = 16.0'}];
+HB.journey('#journey',{mats:[{name:'in',rows:1,cols:N}],out:{name:'out',rows:1,cols:1},steps:st});
 })();
 </script>
 </body>

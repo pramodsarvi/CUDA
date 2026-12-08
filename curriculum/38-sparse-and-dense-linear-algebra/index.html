@@ -95,7 +95,11 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>csr_vector</code> (spmv_formats.cu): one warp per row, lane reads <code>val[ptr[r] + lane + 32·i]</code> and <code>col[…]</code>, so consecutive lanes touch consecutive non-zeros (coalesced 8 B doubles), unlike csr_scalar where each thread walks its own row. <code>x[col[k]]</code> stays a gather; the partial sums meet via <code>__shfl_down_sync</code> and lane 0 stores y[r]. No shared memory. Display: n = 100000 shown as 2 rows of a 8-column matrix, 32 lanes shown as 4; x[i] = 1 + (i % 7)·0.25 as in main().</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
   <div class="split"><div class="body">
     <svg viewBox="0 0 620 270" width="100%" role="img" aria-labelledby="dmT">
       <title id="dmT">CSR-vector SpMV data flow: val and col streamed from HBM, x gathered through L2, warp partial sums in registers, shuffle reduction, y written</title>
@@ -125,7 +129,7 @@
   <div class="side"><div id="mh"></div></div></div>
 </section>
 
-<section class="card"><h2><span class="n">03</span>Step through: CSR-vector SpMV, one warp per row</h2>
+<section class="card"><h2><span class="n">04</span>Step through: CSR-vector SpMV, one warp per row</h2>
   <div class="body">
     <div id="st"></div>
     <div class="grid2">
@@ -146,7 +150,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
   <div class="split"><div class="body">
 <pre class="code"><span class="c">// (2) CSR vector: one WARP per row. Lanes read consecutive nnz (coalesced), then warp-shuffle reduce.</span>
 <span class="k">__global__ void</span> <span class="f">csr_vector</span>(<span class="k">int</span> n, <span class="k">const int</span>* ptr, <span class="k">const int</span>* col, <span class="k">const double</span>* val,
@@ -175,7 +179,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
   <div class="body">
     <div class="controls">
       <label for="ln">rows n = 2^<output id="lnO"></output></label><input id="ln" type="range" min="10" max="26" value="17">
@@ -189,7 +193,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
   <div class="body"><div class="run" id="run"></div></div>
 </section>
 
@@ -257,6 +261,19 @@
   }
   ['ln','nz','mx','nb','bw'].forEach(id=>$(id).addEventListener('input',calc));calc();
   HB.realRun('#run','curriculum/38-sparse-and-dense-linear-algebra',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const ptr=[0,6,8],col=[0,1,3,4,6,7,2,5],val=[1,2,3,4,5,6,7,8],x=i=>1+(i%7)*0.25,st=[];
+for(let r=0;r<2;r++){const a=ptr[r],b=ptr[r+1],acc=[0,0,0,0];
+ st.push({title:'warp '+r+': ptr['+r+'], ptr['+(r+1)+']',text:'every lane reads the same two row pointers (broadcast).',load:{ptr:ROW(0,r,2)},regs:'row '+r+': k = '+a+'..'+(b-1)+' ('+(b-a)+' non-zeros)'});
+ for(let k0=a;k0<b;k0+=4){const ks=[];for(let k=k0;k<Math.min(b,k0+4);k++){ks.push(k);acc[k-k0]+=val[k]*x(col[k]);}
+  st.push({title:'warp '+r+': lanes read k = '+k0+'..'+ks[ks.length-1],text:'lane l takes non-zero ptr[r] + l + 4·i: contiguous val/col, then gathers x[col].',load:{col:ks.map(k=>[0,k]),val:ks.map(k=>[0,k]),x:ks.map(k=>[0,col[k]])},regs:ks.map(k=>'lane '+(k-k0)+': '+val[k]+'·x['+col[k]+']='+f(val[k]*x(col[k]))+'  s='+f(acc[k-k0])).join('\n')});}
+ const y=acc.reduce((p,q)=>p+q);
+ st.push({title:'warp '+r+': shuffle, y['+r+']',text:'5 shuffle steps (2 shown) sum the lane partials; lane 0 writes 8 B.',write:[[0,r]],regs:'y['+r+'] = '+acc.map(f).join(' + ')+' = '+f(y)});}
+HB.journey('#jr',{mats:[{name:'ptr',rows:1,cols:3},{name:'col',rows:1,cols:8},{name:'val',rows:1,cols:8,elt:8},{name:'x',rows:1,cols:8,elt:8}],out:{name:'y',rows:1,cols:2},steps:st});
 })();
 </script>
 </body>

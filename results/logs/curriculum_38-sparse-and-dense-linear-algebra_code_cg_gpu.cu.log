@@ -1,2 +1,2 @@
-n=16384  CPU iters=239  GPU iters=239  true rel.residual=9.24e-09  max|x_gpu-x_cpu|=1.81e-10  PASS
+n=16384  CPU iters=239  GPU iters=239  true rel.residual=9.24e-09  max|x_gpu-x_cpu|=1.85e-10  PASS
 Note: iterations grow ~ O(m) = O(sqrt(cond)); each iteration = 1 SpMV + 2 dots + 3 vector updates.

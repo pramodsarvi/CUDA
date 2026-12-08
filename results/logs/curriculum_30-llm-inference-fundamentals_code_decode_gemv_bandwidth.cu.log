@@ -1,5 +1,5 @@
-D2D copy  :    0.776 ms  ->    86.5 GB/s (read+write traffic)
-GEMV fp16 :    0.136 ms  ->   247.0 GB/s (weight read traffic), 247.04 GFLOP/s
+D2D copy  :    0.341 ms  ->   196.7 GB/s (read+write traffic)
+GEMV fp16 :    0.031 ms  ->  1097.3 GB/s (weight read traffic), 1097.34 GFLOP/s
 max abs err on sampled rows: 0.00000 (fp16 inputs, fp32 accumulate; small expected)
 Arithmetic intensity = 1.00 FLOP/byte  => memory-bound.
 Model-level: step_time ~= total_weight_bytes / achieved_bandwidth. Try: 8e9 params * 2 B = 16 GB.

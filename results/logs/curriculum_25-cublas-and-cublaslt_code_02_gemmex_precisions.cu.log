@@ -1,6 +1,6 @@
-FP32             35.158 ms      3.9 TFLOP/s
-TF32 (fast)      22.784 ms      6.0 TFLOP/s
+FP32             16.742 ms      8.2 TFLOP/s
+TF32 (fast)       9.106 ms     15.1 TFLOP/s
    TF32 mean rel err vs FP32: 0.0101442
-FP16 (acc32)     10.860 ms     12.7 TFLOP/s
-BF16 (acc32)     11.067 ms     12.4 TFLOP/s
+FP16 (acc32)      4.264 ms     32.2 TFLOP/s
+BF16 (acc32)      4.146 ms     33.1 TFLOP/s
 Reminder: TFLOP/s above are measured on YOUR gpu; compare against the datasheet peak to get % of peak.

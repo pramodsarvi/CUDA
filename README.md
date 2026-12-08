@@ -16,6 +16,7 @@ Each folder's `index.html` explains its own code with:
 | Part | Folders |
 |---|---|
 | I · Foundations | `001`–`017` (vector add → Game of Life) |
+| I-B · Core algorithms & DL kernels | `018`–`026` (Blelloch/Hillis-Steele scan, 1D conv, coalesced matmul, online softmax, Batch/Instance/LayerNorm, kernel fusion, FlashAttention 1·2·3, Winograd, im2col) |
 | II · Performance engineering | `curriculum/20`–`27` (profiling, memory, GEMM, tensor cores, cuBLAS, CUTLASS, libraries) |
 | III · LLM inference | `curriculum/28`–`34` (Triton, attention, KV cache, quantization, serving, multi-GPU, capstones) |
 | IV · Parallel algorithms | `curriculum/35`–`40` (design, sorting, graphs, sparse/dense LA, scientific, inference algorithms) |

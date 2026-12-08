@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kernel Fusion: GEMM + bias + GELU + residual + LayerNorm · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.cell{display:inline-flex;align-items:center;justify-content:center;min-width:48px;height:30px;padding:0 3px;border:1px solid var(--line);border-radius:5px;font:11px var(--mono);background:var(--panel2);transition:.2s}
+.cell.h{background:var(--hbm-bg);border-color:var(--hbm)} .cell.r{background:var(--reg-bg);border-color:var(--reg)} .cell.a{background:var(--accent-bg);border-color:var(--accent)} .cell.d{opacity:.3}
+.row{display:flex;gap:3px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.row .lab{width:150px;font:11px var(--mono);color:var(--mute)}
+.md{font:13px/1.7 var(--mono);color:#c3cdd9;background:#0a0d12;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-top:8px;white-space:pre-wrap}
+h3.j{font-size:14px;margin:16px 0 6px}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../022-Normalization-Batch-Instance-Layer/index.html">← 022 Normalization</a>
+<a class="nav" href="../024-FlashAttention-1-2-3/index.html">024 FlashAttention →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 023 · Kernel Fusion</div>
+<h1>Kernel Fusion: keep the tile in registers</h1>
+<p class="lede"><code>out = LayerNorm(GELU(X·W + b) + R)</code> as five kernels, as a GEMM with a fused epilogue plus LayerNorm, and as one kernel. Same FLOPs; the HBM traffic drops from 176 MB to 42 MB and the time from 0.69 ms to 0.33 ms.</p>
+<div class="chips"><span class="chip hbm">intermediates 16.8 MB each</span><span class="chip smem">X tile 16×32 in shared</span><span class="chip reg">16 accumulators / thread</span><span class="chip reg">epilogue in registers</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>Elementwise ops after a GEMM (bias, activation, residual) cost almost no arithmetic, but as separate kernels each one reads the whole tensor from HBM and writes it back. Fusing them into the GEMM's <b>epilogue</b> applies them while the accumulators are still in registers. LayerNorm needs a whole row, so it fuses too if one block owns entire rows.</p>
+<div class="viz"><svg viewBox="0 0 900 400" role="img" aria-label="Unfused: five kernels with four intermediate tensors round-tripping HBM. Fused epilogue: two kernels, one intermediate. Fully fused: one kernel, no intermediate.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8b97a8"/></marker></defs>
+<g font-size="11">
+<text x="20" y="22" fill="#e6edf3" font-size="13" font-weight="700">V1 · unfused: 5 kernels</text>
+<rect x="20" y="34" width="110" height="34" rx="6" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="75" y="55" fill="#e6edf3" text-anchor="middle">GEMM</text>
+<rect x="196" y="34" width="90" height="34" rx="6" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="241" y="55" fill="#e6edf3" text-anchor="middle">+ bias</text>
+<rect x="352" y="34" width="90" height="34" rx="6" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="397" y="55" fill="#e6edf3" text-anchor="middle">GELU</text>
+<rect x="508" y="34" width="90" height="34" rx="6" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="553" y="55" fill="#e6edf3" text-anchor="middle">+ R</text>
+<rect x="664" y="34" width="110" height="34" rx="6" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="719" y="55" fill="#e6edf3" text-anchor="middle">LayerNorm</text>
+<path d="M75 70 L75 96" stroke="#e0823d" marker-end="url(#ar)"/><path d="M241 96 L241 70" stroke="#e0823d" marker-end="url(#ar)"/><path d="M241 70 L241 96" stroke="#e0823d" stroke-dasharray="3 2"/>
+<path d="M397 96 L397 70" stroke="#e0823d" marker-end="url(#ar)"/><path d="M553 96 L553 70" stroke="#e0823d" marker-end="url(#ar)"/><path d="M719 96 L719 70" stroke="#e0823d" marker-end="url(#ar)"/>
+<rect x="20" y="98" width="860" height="30" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/>
+<text x="75" y="117" fill="#e6edf3" text-anchor="middle">T1 ↓</text><text x="160" y="117" fill="#e6edf3" text-anchor="middle">T1↑ T2↓</text><text x="320" y="117" fill="#e6edf3" text-anchor="middle">T2↑ T3↓</text><text x="475" y="117" fill="#e6edf3" text-anchor="middle">T3↑ R↑ T4↓</text><text x="640" y="117" fill="#e6edf3" text-anchor="middle">T4↑ out↓</text><text x="830" y="117" fill="#e0823d" text-anchor="end">HBM</text>
+<text x="20" y="148" fill="#e0823d">X+W + 10 × 16.8 MB = 176 MB of HBM traffic · measured 0.687 ms</text>
+<text x="20" y="190" fill="#e6edf3" font-size="13" font-weight="700">V2 · fused epilogue: 2 kernels</text>
+<rect x="20" y="202" width="420" height="34" rx="6" fill="rgba(118,185,0,.12)" stroke="#76b900"/><text x="230" y="223" fill="#e6edf3" text-anchor="middle">GEMM → acc (regs) → +b → GELU → +R  (epilogue)</text>
+<rect x="664" y="202" width="110" height="34" rx="6" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="719" y="223" fill="#e6edf3" text-anchor="middle">LayerNorm</text>
+<path d="M300 238 L300 264" stroke="#e0823d" marker-end="url(#ar)"/><path d="M719 264 L719 238" stroke="#e0823d" marker-end="url(#ar)"/>
+<rect x="20" y="266" width="860" height="30" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="300" y="285" fill="#e6edf3" text-anchor="middle">R↑ Y↓</text><text x="640" y="285" fill="#e6edf3" text-anchor="middle">Y↑ out↓</text>
+<text x="20" y="314" fill="#e0823d">X+W + 4 × 16.8 MB = 76 MB · measured 0.401 ms</text>
+<text x="20" y="350" fill="#e6edf3" font-size="13" font-weight="700">V3 · fully fused: 1 kernel</text>
+<rect x="250" y="336" width="630" height="34" rx="6" fill="rgba(118,185,0,.12)" stroke="#76b900"/><text x="565" y="357" fill="#e6edf3" text-anchor="middle">GEMM → +b → GELU → +R → row sum/sumsq (shuffle + smem) → LayerNorm → out</text>
+<text x="20" y="390" fill="#e0823d">X+W + R↑ + out↓ = 42 MB · measured 0.327 ms (2.1× faster than V1)</text>
+</g>
+</svg></div>
+<div class="legend"><span style="--c:var(--hbm)">HBM round trip</span><span style="--c:var(--reg)">separate kernel</span><span style="--c:var(--accent)">fused in registers</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>A display-sized problem: X is 4×4 (M=4, K=4), W is 4×4 (N=4), one block of 4 threads (thread t = column t) owning all 4 rows, BK = 2. Like the real kernel, the X tile goes through <b>shared memory</b> (<code>xs[4][2]</code>) while each thread streams its column of W straight into registers (no shared buffer for W). First the unfused chain — watch the intermediate T get written and read back by every kernel — then the fully fused kernel.</p>
+<h3 class="j">V1 · unfused (output panel = intermediate T1…T4, then out)</h3>
+<div><div id="j1"></div></div>
+<h3 class="j">V3 · fully fused (output panel = out only)</h3>
+<div><div id="j2"></div></div>
+</div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Bytes (M=16384, K=128, N=256; Y = 16.8 MB)</h3>
+<p><b style="color:var(--hbm)">Inputs:</b> X 8.4 MB, W 128 KB, R 16.8 MB, b/γ/β 3 KB.</p>
+<p><b style="color:var(--hbm)">V1:</b> X+W + T1 w + (T1 r, T2 w) + (T2 r, T3 w) + (T3 r, R r, T4 w) + (T4 r, out w) = 8.5 + 10 × 16.8 = <b>176 MB</b>.</p>
+<p><b style="color:var(--hbm)">V2:</b> X+W + R r + Y w + Y r + out w = <b>76 MB</b>.</p>
+<p><b style="color:var(--hbm)">V3:</b> X+W + R r + out w = <b>42 MB</b>.</p>
+<p><b style="color:var(--smem)">Shared:</b> <code>xs[16][32]</code> = 2 KB + LayerNorm partials <code>float2 red[16][8]</code> = 1 KB per block.</p>
+<p><b style="color:var(--reg)">Registers:</b> <code>acc[16]</code> per thread = the block's 16×256 output tile (16 KB) lives entirely in registers until the epilogue.</p>
+<div class="note">W (128 KB) is re-read by all 1024 blocks but stays in L2, so it costs L2 bandwidth, not HBM.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
+<p>The fused epilogue on row 0 of the journey example, value by value: what happens to the 4 accumulators of a row before anything is stored.</p>
+<div id="stepper"></div>
+<div class="viz"><div id="sv"></div></div>
+</div></section>
+
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="k">template</span> &lt;<span class="k">int</span> EPI&gt;   <span class="c">// EPI_NONE (V1), EPI_BGR (V2), EPI_FULL (V3)</span>
+<span class="k">__global__ void</span> <span class="f">gemm_rows</span>(X, Wt, b, R, gam, bet, out) {
+    <span class="k">__shared__ float</span> xs[BM][BK];  <span class="k">__shared__</span> float2 red[BM][NC/32];
+    <span class="k">int</span> t = threadIdx.x, row0 = blockIdx.x * BM;
+<span class="hl">    <span class="k">float</span> acc[BM] = {};                    <span class="c">// 16 outputs of column t</span></span>
+    <span class="k">for</span> (<span class="k">int</span> k0 = 0; k0 &lt; K; k0 += BK) {
+<span class="hl">        <span class="k">for</span> (i = t; i &lt; BM*BK; i += NC) xs[i/BK][i%BK] = X[(row0+i/BK)*K + k0+i%BK];</span>
+        __syncthreads();
+        <span class="k">for</span> (<span class="k">int</span> kk = 0; kk &lt; BK; kk++) {
+            <span class="k">float</span> w = Wt[(k0+kk)*NC + t];       <span class="c">// coalesced, L2</span>
+            <span class="k">for</span> (<span class="k">int</span> r = 0; r &lt; BM; r++) acc[r] += xs[r][kk] * w;
+        }
+        __syncthreads();
+    }
+    <span class="k">if</span> (EPI == EPI_NONE) { store acc → T1; <span class="k">return</span>; }   <span class="c">// V1: 4 more kernels follow</span>
+<span class="hl">    <span class="k">for</span> (r…) acc[r] = gelu(acc[r] + b[t]) + R[(row0+r)*NC + t];</span>
+    <span class="k">if</span> (EPI == EPI_BGR) { store acc → Y; <span class="k">return</span>; }      <span class="c">// V2: LayerNorm kernel follows</span>
+    <span class="k">for</span> (r…) { s = acc[r], q = acc[r]*acc[r];
+<span class="hl">        warp-shuffle s, q;  <span class="k">if</span> (lane==0) red[r][warp] = {s, q}; }</span>
+    __syncthreads();
+    <span class="k">for</span> (r…) { sum the 8 partials of row r → mean, inv;
+<span class="hl">        out[(row0+r)*NC + t] = (acc[r]-mean)*inv*gam[t] + bet[t]; }</span>
+}</pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>One template, three kernels.</b> The main loop is identical, so the timing difference is pure memory traffic and launch count.</p>
+<p><b>Block shape:</b> 256 threads × BM=16 rows covers all NC=256 columns, which is what makes the LayerNorm fusion legal — a block sees complete rows. A square-tiled GEMM (e.g. 128×128 tiles) would need a cross-block reduction or a second kernel (V2).</p>
+<p><b>GELU</b> = 0.5·v·(1 + erf(v/√2)), exact form; <code>erff</code> is a few dozen instructions, still negligible next to the memory it saves.</p>
+<p><b>LayerNorm stats</b>: per row, each warp shuffles (s, q) over its 32 columns; the 8 warps' partials meet in <code>red[r][8]</code>.</p>
+<p>This is what cuBLASLt epilogues (<code>CUBLASLT_EPILOGUE_GELU_BIAS</code>) and CUTLASS epilogue visitors do, and what compilers like <code>torch.compile</code> automate.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
+<div class="controls">
+<label for="pM">M (rows) <input type="range" id="pM" min="10" max="17" value="14"></label><output id="oM"></output>
+<label for="pK">K <input type="range" id="pK" min="5" max="12" value="7"></label><output id="oK"></output>
+<label for="pB">HBM GB/s <input type="range" id="pB" min="100" max="3000" step="50" value="250"></label><output id="oB"></output>
+<label for="pF">GEMM TFLOP/s <input type="range" id="pF" min="1" max="60" value="4"></label><output id="oF"></output>
+</div>
+<div class="grid3" id="pf"></div>
+<p class="note" id="pn"></p>
+</div></section>
+
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>023-Kernel-Fusion</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../022-Normalization-Batch-Instance-Layer/index.html"><small>← Previous</small>022 Normalization</a>
+<a class="next" href="../024-FlashAttention-1-2-3/index.html"><small>Next →</small>024 FlashAttention 1-2-3</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+const f=v=>v.toFixed(2);
+const X=[[1,0,2,1],[0,1,1,2],[2,1,0,0],[1,2,1,1]];
+const Wm=[[0.5,-1,0,1],[1,0.5,-0.5,0],[0,1,0.5,-1],[-0.5,0,1,0.5]];
+const b=[0.1,-0.2,0.3,0], R=[[0.5,0,-0.5,1],[0,1,0,-1],[1,0.5,0,0],[-1,0,0.5,0.5]];
+const erf=x=>{const s=Math.sign(x);x=Math.abs(x);const t=1/(1+0.3275911*x);return s*(1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-0.284496736)*t+0.254829592)*t*Math.exp(-x*x));};
+const gelu=v=>0.5*v*(1+erf(v/Math.SQRT2));
+const acc=X.map(r=>[0,1,2,3].map(n=>r.reduce((a,x,k)=>a+x*Wm[k][n],0)));
+const half=(r,k0)=>[0,1,2,3].map(n=>X[r][k0]*Wm[k0][n]+X[r][k0+1]*Wm[k0+1][n]);
+const pre=acc.map(r=>r.map((v,n)=>v+b[n])), ge=pre.map(r=>r.map(gelu)), y=ge.map((r,i)=>r.map((v,n)=>v+R[i][n]));
+const ln=y.map(r=>{const m=r.reduce((a,v)=>a+v,0)/4,va=r.reduce((a,v)=>a+(v-m)*(v-m),0)/4;return {m,va,o:r.map(v=>(v-m)/Math.sqrt(va+1e-5))};});
+const rowS=a=>'['+a.map(f).join(', ')+']';
+try{ HB.hierarchy('#mh',['hbm','l2','smem','reg'],{hbm:'X, R, out (+ T1…T4 in V1, Y in V2): 16.8 MB tensors',l2:'W (128 KB) re-read by every block stays here',smem:'xs[16][32] X tile + red[16][8] LayerNorm partials',reg:'acc[16]: the whole 16×256 output tile, plus the epilogue'}); }catch(e){console.error(e);}
+try{
+  const all=HB.rect(0,0,4,4), mats=[{name:'X',rows:4,cols:4},{name:'W',rows:4,cols:4},{name:'R',rows:4,cols:4},{name:'T',rows:4,cols:4}];
+  const gemm=[
+    {title:'GEMM · k-tile 0',text:'X[:,0:2] → shared xs[4][2] (32 B); each thread t streams W[0..1][t] into registers (W has no shared buffer).',load:{X:HB.rect(0,0,4,2),W:HB.rect(0,0,2,4)},use:{X:HB.rect(0,0,4,2)},regs:'acc (row 0) = '+rowS(half(0,0))+'\nacc (row 1) = '+rowS(half(1,0))},
+    {title:'GEMM · k-tile 1',text:'Next tile X[:,2:4]; accumulators keep growing in registers.',load:{X:HB.rect(0,2,4,2),W:HB.rect(2,0,2,4)},use:{X:HB.rect(0,2,4,2)},regs:acc.map((r,i)=>'acc row '+i+' = '+rowS(r)).join('\n')},
+  ];
+  const s1=gemm.concat([
+    {title:'GEMM stores T1',text:'Kernel 1 ends: the 4×4 accumulators are written to HBM as T1 (64 B). Running HBM total: 128 B in + 64 B out.',regs:'T1 = acc  →  HBM',write:all},
+    {title:'Kernel 2: + bias',text:'Reads T1 back (64 B), adds b, writes T2 (64 B). No shared memory, 1 FLOP per 8 B.',load:{T:all},regs:'T2 row 0 = '+rowS(acc[0])+' + '+rowS(b)+'\n         = '+rowS(pre[0]),write:all},
+    {title:'Kernel 3: GELU',text:'Reads T2, writes T3 — another 128 B of HBM traffic.',load:{T:all},regs:'T3 row 0 = GELU'+rowS(pre[0])+'\n         = '+rowS(ge[0]),write:all},
+    {title:'Kernel 4: + residual',text:'Reads T3 and R, writes T4: 192 B.',load:{T:all,R:all},regs:'T4 row 0 = '+rowS(ge[0])+' + '+rowS(R[0])+'\n         = '+rowS(y[0]),write:all},
+    {title:'Kernel 5: LayerNorm',text:'Reads T4, reduces each row, writes out. V1 total: 128 (X,W) + 64 (R) + 8×64 (T1…T4 writes and reads) + 64 (out) = 768 B.',load:{T:all},regs:'row 0: mean = '+f(ln[0].m)+', var = '+f(ln[0].va)+'\nout row 0 = '+rowS(ln[0].o),write:all},
+  ]);
+  HB.journey('#j1',{mats,out:{name:'T→out',rows:4,cols:4},smem:{X:8},steps:s1});
+  const s2=gemm.concat([
+    {title:'Epilogue: + b, GELU',text:'Same accumulators, still in registers: bias and GELU cost zero HBM bytes.',regs:'row 0: GELU('+rowS(acc[0])+' + b)\n     = '+rowS(ge[0])},
+    {title:'Epilogue: + R',text:'The only extra HBM read: the residual tile R (64 B), loaded straight into registers.',load:{R:all},regs:'row 0: '+rowS(ge[0])+' + '+rowS(R[0])+' = '+rowS(y[0])},
+    {title:'Fused LayerNorm + store',text:'Row sums via shuffle + shared red[][], normalise in registers, ONE store. V3 total: 128 (X,W) + 64 (R) + 64 (out) = 256 B — 3× less than V1.',regs:ln.map((l,i)=>'row '+i+': mean '+f(l.m)+' var '+f(l.va)+' → '+rowS(l.o)).join('\n'),write:all},
+  ]);
+  HB.journey('#j2',{mats:mats.slice(0,3),out:{name:'out',rows:4,cols:4},smem:{X:8},steps:s2});
+}catch(e){console.error(e);}
+try{
+  const v=$('#sv'),S=[],st=[];
+  const push=(t,x,s)=>{S.push({title:t,text:x});st.push(s);};
+  push('Accumulators','After the K loop, row 0 of the tile is 4 floats in 4 threads\' registers.',{lab:'acc',v:acc[0]});
+  push('+ bias','b[t] is loaded once per thread (one float) and added.',{lab:'acc + b',v:pre[0]});
+  push('GELU','GELU(v) = 0.5·v·(1 + erf(v/√2)): negative values are squashed toward 0, positive pass almost unchanged.',{lab:'GELU',v:ge[0]});
+  push('+ residual','R row 0 = '+rowS(R[0])+' comes from HBM directly into registers.',{lab:'+ R',v:y[0]});
+  push('Row statistics','Each thread contributes v and v² to the row sum (shuffle across lanes): mean = '+f(ln[0].m)+', var = '+f(ln[0].va)+'.',{lab:'+ R',v:y[0],m:true});
+  push('Normalise + store','(v − mean)/√(var+ε)·γ + β (γ=1, β=0). This is the first and only store of row 0.',{lab:'out',v:ln[0].o,m:true,out:true});
+  function draw(i){const s=st[i];
+    let h='<div class="row"><span class="lab">thread</span>'+[0,1,2,3].map(t=>'<span class="cell d">t'+t+'</span>').join('')+'</div>';
+    h+='<div class="row"><span class="lab">'+s.lab+' (registers)</span>'+s.v.map(x=>'<span class="cell '+(s.out?'h':'r')+'">'+f(x)+'</span>').join('')+'</div>';
+    h+='<div class="md">'+(s.m?'mean = ('+y[0].map(f).join(' + ')+')/4 = '+f(ln[0].m)+'\nvar = '+f(ln[0].va)+'   inv = '+(1/Math.sqrt(ln[0].va+1e-5)).toFixed(3):'HBM bytes so far for this row: '+(i>=3?'16 B (R)':'0 B'))+(s.out?'\nstore 16 B → out (HBM)':'')+'</div>';
+    v.innerHTML=h;}
+  HB.stepper('#stepper',S,draw);
+}catch(e){console.error(e);}
+try{
+  function perf(){
+    const M=2**(+$('#pM').value),K=2**(+$('#pK').value),N=256,bw=+$('#pB').value,tf=+$('#pF').value;
+    $('#oM').textContent=M;$('#oK').textContent=K;$('#oB').textContent=bw;$('#oF').textContent=tf;
+    const Y=M*N*4,inp=(M*K+K*N)*4,fl=2*M*K*N,mb=x=>(x/1e6).toFixed(1)+' MB';
+    const by=[inp+10*Y,inp+4*Y,inp+2*Y],launch=[5,2,1].map(k=>k*0.003);
+    const gem=fl/tf/1e9; // ms
+    const t=by.map((B,i)=>Math.max(gem,inp/bw/1e6)+(B-inp)/bw/1e6+launch[i]);
+    $('#pf').innerHTML=[['hbm','V1 unfused HBM',mb(by[0])],['hbm','V2 epilogue HBM',mb(by[1])],['ok','V3 fused HBM',mb(by[2])],
+      ['reg','Est. ms V1 / V2 / V3',t.map(x=>x.toFixed(3)).join(' / ')],['smem','GEMM FLOPs',(fl/1e9).toFixed(2)+' G'],['bad','AI V1 → V3',(fl/by[0]).toFixed(1)+' → '+(fl/by[2]).toFixed(1)+' FLOP/B']]
+      .map(s=>'<div class="stat '+s[0]+'"><div class="v">'+s[2]+'</div><div class="k">'+s[1]+'</div></div>').join('');
+    $('#pn').innerHTML='Estimate = GEMM time (FLOPs / peak) + epilogue traffic / bandwidth + ~3 µs per launch. Fusion saves '+mb(by[0]-by[2])+' ('+(by[0]/by[2]).toFixed(1)+'× less traffic). The saving is largest when K is small: the GEMM is cheap and the elementwise traffic dominates. At K='+K+' the GEMM alone takes ~'+gem.toFixed(3)+' ms, the extra V1 traffic ~'+((by[0]-by[2])/bw/1e6).toFixed(3)+' ms.';
+  }
+  ['pM','pK','pB','pF'].forEach(id=>$('#'+id).addEventListener('input',perf));perf();
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','023-Kernel-Fusion',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

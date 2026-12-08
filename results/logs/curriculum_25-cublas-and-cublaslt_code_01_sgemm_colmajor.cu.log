@@ -1,3 +1,3 @@
 row-major trick   max abs err = 0
 explicit op=T     max abs err = 0
-Sgemm 4096^3 FP32: 47.058 ms, 2.9 TFLOP/s (compare with your example 005 kernel!)
+Sgemm 4096^3 FP32: 14.452 ms, 9.5 TFLOP/s (compare with your example 005 kernel!)

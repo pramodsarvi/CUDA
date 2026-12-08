@@ -61,7 +61,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <div class="box"><b>07_cublas_python_check</b><span>check results from Python against NumPy / PyTorch.</span></div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>cuBLAS is column-major: element (i, j) of a matrix with leading dimension ld lives at <code>i + j·ld</code>. A row-major A[M×K] is therefore the bytes of a column-major Aᵀ (ld = K), so 01_sgemm_colmajor.cu computes <code>Cᵀ = Bᵀ·Aᵀ</code> with <code>cublasSgemm(N, N, n=N, m=M, k=K, B, ldb=N, A, lda=K, C, ldc=N)</code> and gets row-major C for free. The library stages tiles internally; this view shows the logical operand reads per output. Display: M = 2, N = 3, K = 2.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="body"><div id="mh"></div>
 <p>Key call: cuBLASLt with <code>CUBLASLT_EPILOGUE_RELU_BIAS</code> (04). The epilogue runs on the accumulator <i>while it is still in registers</i>, so D makes one trip to memory instead of three.</p>
 <div class="grid2" style="margin-top:10px">
 <div class="box"><b style="color:var(--bad)">Unfused: GEMM, then bias_relu&lt;&lt;&lt;&gt;&gt;&gt;</b>
@@ -71,12 +75,12 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 </div>
 <p class="note" style="margin-top:12px">The heuristic is told how much <b>workspace</b> it may use (04 allocates 32 MiB = 33,554,432 B in global memory); some algorithms (split-K) need it for partial sums. Workspace must not be shared by concurrent calls on different streams.</p></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div style="display:flex;gap:18px;flex-wrap:wrap">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body"><div style="display:flex;gap:18px;flex-wrap:wrap">
 <div><div class="small">memory (6 floats)</div><div class="cellgrid" id="mem" style="grid-template-columns:repeat(6,38px)"></div></div>
 <div><div class="small" id="lbl">view</div><div class="cellgrid" id="view" style="grid-template-columns:repeat(3,38px)"></div></div>
 </div><pre class="code" id="call"></pre><div id="st"></div></div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="c">// 01_sgemm_colmajor.cu -- row-major C = A*B via C^T = B^T * A^T</span>
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div><pre class="code"><span class="c">// 01_sgemm_colmajor.cu -- row-major C = A*B via C^T = B^T * A^T</span>
 <span class="hl"><span class="f">CUBLAS_CHECK</span>(<span class="f">cublasSgemm</span>(h, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K,</span>
 <span class="hl">                         &amp;alpha, dB, N, dA, K, &amp;beta, dC, N));</span>
 
@@ -98,12 +102,12 @@ cublasLtMatmulDesc_t op;
 <p class="tip">Create the handle once and reuse it; cublasCreate is expensive. Set the stream with cublasSetStream.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="tk">tokens M = <output id="tkv">1</output></label><input id="tk" type="range" min="0" max="14" step="1" value="0" aria-label="log2 tokens">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body"><div class="controls"><label for="tk">tokens M = <output id="tkv">1</output></label><input id="tk" type="range" min="0" max="14" step="1" value="0" aria-label="log2 tokens">
 <span class="small">linear layer N = K = 4096, FP16 in/out, FP32 accumulate</span></div>
 <div class="grid3" style="margin-top:12px"><div class="stat reg"><div class="v" id="c_fl">-</div><div class="k">FLOPs 2MNK</div></div><div class="stat hbm"><div class="v" id="c_b">-</div><div class="k">bytes A + B + D</div></div><div class="stat ok"><div class="v" id="c_ai">-</div><div class="k">arithmetic intensity</div></div><div class="stat hbm"><div class="v" id="c_save">-</div><div class="k">bytes saved by fused epilogue</div></div><div class="stat ok"><div class="v" id="c_reg">-</div><div class="k">regime (ridge ~200 FLOP/B)</div></div><div class="stat smem"><div class="v" id="c_w">-</div><div class="k">weight bytes (K x N)</div></div></div>
 <p class="small" style="margin-top:10px">Decode (M = 1) is a GEMV: AI &asymp; 1 FLOP/B, purely bandwidth-bound; prefill (M in the thousands) is compute-bound. The ridge used here (200 FLOP/B) is an illustrative FP16 tensor-core value, not a specific product. Unfused epilogue costs 2&middot;M&middot;N&middot;2 extra bytes.</p></div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
 
 <nav class="pager" aria-label="Pager"><a class="prev" href="../24-tensor-cores/index.html"><small>Previous</small>24 Tensor cores</a><a class="next" href="../26-cutlass-and-cute/index.html"><small>Next</small>26 CUTLASS &amp; CuTe</a></nav>
 </main>
@@ -156,6 +160,15 @@ function perf(){
 $('#tk').addEventListener('input',perf); perf();
 }catch(e){console.error(e);}
 try{ HB.realRun("#run","curriculum/25-cublas-and-cublaslt",2); }catch(e){console.error(e);}
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const Av=[[1,2],[3,4]],Bv=[[1,0,2],[-1,3,1]],st=[];
+for(let m=0;m<2;m++)for(let n=0;n<3;n++){const s=Av[m][0]*Bv[0][n]+Av[m][1]*Bv[1][n];
+ st.push({title:'Cᵀ('+n+','+m+')',text:'cuBLAS reads column '+m+' of Aᵀ (= row '+m+' of A, ld = K) and row '+n+' of Bᵀ (= column '+n+' of B, ld = N); it writes Cᵀ at '+n+' + '+m+'·ldc = byte '+(4*(n+3*m))+' = row-major C['+m+']['+n+'].',load:{A:ROW(m,0,2),B:COL(n,0,2)},write:[[m,n]],regs:'Cᵀ('+n+','+m+') = '+Av[m][0]+'·'+Bv[0][n]+' + '+Av[m][1]+'·'+Bv[1][n]+' = '+s});}
+HB.journey('#jr',{mats:[{name:'A',rows:2,cols:2},{name:'B',rows:2,cols:3}],out:{name:'C',rows:2,cols:3},steps:st});
 })();
 </script>
 </body>

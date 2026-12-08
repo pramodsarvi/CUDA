@@ -1,6 +1,6 @@
 N=2048  max abs diff vs cuBLAS: 4.196e-05
-cuBLAS :    6.230 ms    2757.6 GFLOP/s
-mine   :   11.282 ms    1522.7 GFLOP/s
-mine is 55.2% of cuBLAS
+cuBLAS :    1.950 ms    8809.5 GFLOP/s
+mine   :    3.512 ms    4892.2 GFLOP/s
+mine is 55.5% of cuBLAS
 NOTE: cuBLAS may use TF32 tensor cores if the math mode enables it (default Sgemm: fp32);
       for a fair fp32 comparison check cublasSetMathMode in the docs.

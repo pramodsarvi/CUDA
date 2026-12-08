@@ -1,0 +1,9 @@
+N = 1024, 2.15 GFLOP per multiply
+sectors (32 B) touched per warp per k-step:  bad A=32 B=1 | coalesced A=1 B=4 | C store: bad 32, coalesced 4
+bad map (x->row)           19.502 ms     110.1 GFLOP/s
+PASS bad map (x->row)         (max abs err 1.91e-05)
+coalesced (x->col)          1.993 ms    1077.7 GFLOP/s
+PASS coalesced (x->col)       (max abs err 1.91e-05)
+smem tiled TILE=32          1.589 ms    1351.1 GFLOP/s
+PASS smem tiled TILE=32       (max abs err 1.91e-05)
+ALL PASS

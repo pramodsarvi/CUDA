@@ -56,7 +56,12 @@
 <p>Every thread reads <b>all of B</b>. Ten threads ask for the same <code>B[j]</code> at the same moment, which the hardware serves as one broadcast.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>A[i][j] lives at <code>(i·N + j)·4 B</code>; thread <code>i</code> walks its own row. In loop iteration j the warp reads A[0][j], A[1][j], … — a <em>column</em>, N·4 B apart, so every A load is uncoalesced, while <code>B[j]</code> is the same address for all threads (a broadcast). No <code>__shared__</code>: HBM → L2/L1 → registers. Shown: N=8, one warp of 8 threads; A=1.0, B=2.0 as in <code>matrix_vec_mult.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
 <div id="hier"></div>
 <svg viewBox="0 0 620 200" width="100%" role="img" aria-label="Data flow: A 400 bytes and B 40 bytes in global memory flow to registers; C 40 bytes written back" style="margin-top:12px">
@@ -87,7 +92,7 @@
 <div class="tip">With shared memory, a block would cooperatively load a chunk of B once into <code>__shared__ float xs[256]</code> (1 KB), then every thread reads it from on-chip memory. A warp-per-row layout (lanes stride along j, then a shuffle reduce) fixes coalescing of A.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2>
+<section class="card"><h2><span class="n">04</span>Step through</h2>
 <div class="body">
 <div id="step"></div>
 <div class="mv">
@@ -101,7 +106,7 @@
 <div class="legend"><span style="--c:var(--hbm)">read from HBM</span><span style="--c:var(--l2)">same address for all threads (cache broadcast)</span><span style="--c:var(--accent)">written</span><span style="--c:var(--reg)">register sum per thread</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">vectorMatrixMult</span>(<span class="k">const float</span>* A, <span class="k">const float</span>* B, <span class="k">float</span>* C, <span class="k">int</span> N) {
     <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -124,7 +129,7 @@ cudaDeviceSynchronize();</pre>
 <p><b>Same <code>j</code> for every lane</b> at each iteration → B[j] is a uniform (broadcast) load, while A[i*N+j] is strided by N.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
 <div class="body">
 <div class="controls"><label for="nS">N = <output id="nO">4096</output></label><input type="range" id="nS" min="4" max="15" value="12" aria-label="log2 of matrix size"></div>
 <div class="grid3">
@@ -138,7 +143,7 @@ cudaDeviceSynchronize();</pre>
 <p class="note">Every element of A is used exactly once, so matrix-vector is always memory-bound (~0.5 FLOP/byte). Note also: with one thread per row, only N threads exist — at N=4096 that is just 16 blocks, too few to fill a large GPU.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
 <div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager"><a class="prev" href="../002-Matrix-Addition/index.html"><small>◀ Previous</small>002 · Matrix Addition</a><a class="next" href="../004-Reduction-Sum/index.html"><small>Next ▶</small>004 · Reduction Sum</a></nav>
@@ -187,6 +192,17 @@ cudaDeviceSynchronize();</pre>
     document.getElementById('sW').textContent = n.toLocaleString() + ' (' + Math.ceil(n/256) + ' blk)'; }
   s.addEventListener('input', upd); upd();
   HB.realRun('#run', '003-Matrix-Vector-Multiplication', 1);
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=8,st=[];
+for(const j of [0,1,2]){
+ st.push({title:'Iteration j='+j+': load',text:'Each thread i loads A[i*N+'+j+'] (stride '+N*4+' B) and the shared broadcast B['+j+'].',load:{A:HB.col(j,0,N),B:[[0,j]]},regs:'a_i = A[i]['+j+'] = 1.0 ; b = B['+j+'] = 2.0'});
+ st.push({title:'Iteration j='+j+': multiply-add',text:'sum stays in a register across the loop.',use:{A:HB.col(j,0,N),B:[[0,j]]},regs:'sum += 1.0·2.0 → sum = '+(2*(j+1)).toFixed(1)});}
+st.push({title:'Iterations j=3..7',text:'Same pattern for the remaining columns.',load:{A:HB.rect(0,3,N,5),B:HB.row(0,3,5)},regs:'sum = 2.0·8 = 16.0 after j=7'});
+st.push({title:'Store C[0..7]',text:'The final stores are consecutive → one coalesced write.',write:HB.row(0,0,N),regs:'C[i] = 16.0 for all i'});
+HB.journey('#journey',{mats:[{name:'A',rows:N,cols:N},{name:'B',rows:1,cols:N}],out:{name:'C',rows:1,cols:N},steps:st});
 })();
 </script>
 </body>

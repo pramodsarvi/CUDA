@@ -35,7 +35,12 @@
 <p>With this input pattern exactly 49 of every 100 values exceed 50, so the run keeps <b>490,000 of 1,000,000</b>.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>in, flags and pos are 1-D int arrays: element i at <code>i·4 B</code>, so every read in makeFlags and scatter is coalesced. The scatter <em>write</em> <code>out[pos[i]]</code> is data-dependent — still mostly contiguous because pos is increasing. No <code>__shared__</code>: HBM → L2/L1 → registers. Shown: n=10<sup>6</sup> shown as 16, in[i]=(i·37+11)%100, threshold 50 as in <code>compact.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
 <div id="mh"></div>
 </div><div class="side">
 <h3>Three kernels, four arrays in HBM</h3>
@@ -48,13 +53,13 @@
 <div class="tip">Fusing (flag inside a single-pass decoupled-lookback scan, as <code>cub::DeviceSelect::If</code> does) cuts the traffic to ≈ read 4 MB + write the kept 2 MB.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
 <p>16 elements, real input formula. Each colour shows which kernel is writing.</p>
 <div id="stepper"></div>
 <div class="viz" id="sviz"><div id="v16"></div></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
 <pre class="code"><span class="c">// Step 1: 1 if kept, else 0</span>
 <span class="k">__global__</span> <span class="k">void</span> <span class="f">makeFlags</span>(<span class="k">const int</span>* in, <span class="k">int</span>* flags, <span class="k">int</span> n, <span class="k">int</span> threshold) {
     <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -82,12 +87,12 @@ scatter&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_in, d_flags, d_pos, d_out, n);
 <p>The same pattern underlies filtering, removing dead particles, building sparse lists and radix-sort partitioning.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
 <div class="controls"><label for="t16">threshold <input type="range" id="t16" min="0" max="99" value="50"></label><output id="to16">50</output></div>
 <div class="grid3" id="p16"></div>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
 <p>Output of <code>016-Stream-Compaction</code> from the repo's recorded GPU run.</p>
 <div class="run" id="run"></div>
 </div></section>
@@ -139,6 +144,20 @@ $('#t16').addEventListener('input',perf);perf();
 
 }catch(e){console.error(e);}
 try{ HB.realRun('#run','016-Stream-Compaction',1); }catch(e){console.error(e);}
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const n=16,x=[...Array(n)].map((_,i)=>(i*37+11)%100),fl=x.map(v=>v>50?1:0),pos=[];let s=0;fl.forEach(f=>{pos.push(s);s+=f;});
+const keep=[...Array(n).keys()].filter(i=>fl[i]);
+const st=[
+ {title:'makeFlags: load in[]',text:'Coalesced 64 B read into registers.',load:{in:HB.row(0,0,n)},regs:'in = ['+x.join(',')+']'},
+ {title:'makeFlags: compare, store flags',text:'flags[i] = in[i] > 50 — a coalesced store.',use:{in:HB.row(0,0,n)},regs:'flags = ['+fl.join(',')+']',load:{flags:HB.row(0,0,n)}},
+ {title:'thrust::exclusive_scan',text:'flags → pos (see 009).',load:{pos:HB.row(0,0,n)},regs:'pos = ['+pos.join(',')+']'},
+ {title:'scatter: load flags, pos, in',text:'Three coalesced reads per thread.',use:{flags:HB.row(0,0,n),pos:HB.row(0,0,n),in:HB.row(0,0,n)},regs:'thread '+keep[0]+': flags=1, pos='+pos[keep[0]]+', in='+x[keep[0]]},
+ {title:'scatter: thread '+keep[0]+' writes',text:'out[pos[i]] = in[i].',use:{in:[[0,keep[0]]]},regs:'out['+pos[keep[0]]+'] = in['+keep[0]+'] = '+x[keep[0]],write:[[0,pos[keep[0]]]]},
+ {title:'scatter: all kept elements',text:s+' of 16 survive; flagged-out threads write nothing.',use:{in:keep.map(i=>[0,i])},regs:'out = ['+keep.map(i=>x[i]).join(',')+']',write:keep.map(i=>[0,pos[i]])}];
+HB.journey('#journey',{mats:[{name:'in',rows:1,cols:n},{name:'flags',rows:1,cols:n},{name:'pos',rows:1,cols:n}],out:{name:'out',rows:1,cols:s},steps:st});
 })();
 </script>
 </body>

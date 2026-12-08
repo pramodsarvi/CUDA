@@ -70,7 +70,11 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>td_thread</code> (bfs.cu), top-down level-synchronous BFS on CSR: thread i reads <code>u = fin[i]</code>, then the contiguous edge range <code>col[row[u] .. row[u+1])</code>, then the scattered <code>dist[v]</code> for each neighbour; the winner of <code>atomicCAS(&amp;dist[v], −1, level+1)</code> appends v to the next frontier. Only fin and the edge lists are contiguous; dist is a random gather, which is why BFS is latency-bound. No shared memory. Display: a 6-vertex graph (0–1, 0–2, 1–3, 2–3, 2–4, 3–5, 4–5).</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
   <div class="split"><div class="body">
     <svg viewBox="0 0 620 260" width="100%" role="img" aria-labelledby="dmT">
       <title id="dmT">Top-down BFS level: frontier and CSR in HBM, warp lanes in registers, random dist reads, atomic writes to next frontier</title>
@@ -97,7 +101,7 @@
   <div class="side"><div id="mh"></div></div></div>
 </section>
 
-<section class="card"><h2><span class="n">03</span>Step through: level-synchronous BFS from vertex 0</h2>
+<section class="card"><h2><span class="n">04</span>Step through: level-synchronous BFS from vertex 0</h2>
   <div class="body">
     <div id="st"></div>
     <div class="grid2">
@@ -124,7 +128,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
   <div class="split"><div class="body">
 <pre class="code"><span class="k">__global__ void</span> <span class="f">td_warp</span>(<span class="k">const int</span>* row, <span class="k">const int</span>* col, <span class="k">int</span>* dist, <span class="k">const int</span>* fin,
                         <span class="k">int</span> fsize, <span class="k">int</span>* fout, <span class="k">int</span>* fout_n, <span class="k">int</span>* mf_out, <span class="k">int</span> level) {
@@ -150,7 +154,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
   <div class="body">
     <div class="controls">
       <label for="sk">deg-1 vertices per warp <output id="skO"></output></label><input id="sk" type="range" min="0" max="31" value="31">
@@ -164,7 +168,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
   <div class="body"><div class="run" id="run"></div></div>
 </section>
 
@@ -254,6 +258,19 @@
   }
   ['sk','hub','ln','dg','bw'].forEach(id=>$(id).addEventListener('input',calc));calc();
   HB.realRun('#run','curriculum/37-graph-algorithms',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const row=[0,2,4,7,10,12,14],col=[1,2,0,3,0,3,4,1,2,5,2,5,3,4],dist=[0,-1,-1,-1,-1,-1],st=[];let fr=[0];
+for(let lv=0;fr.length;lv++){const nx=[],touched=[],eds=[];
+ fr.forEach(u=>{for(let e=row[u];e<row[u+1];e++){const v=col[e];eds.push([0,e]);touched.push([0,v]);if(dist[v]===-1){dist[v]=lv+1;nx.push(v);}}});
+ if(!eds.length)break;
+ st.push({title:'level '+lv+': frontier '+JSON.stringify(fr),text:'thread i loads fin[i] and row[u], row[u+1] (the edge range).',load:{fin:fr.map((_,i)=>[0,i]),row:[].concat(...fr.map(u=>[[0,u],[0,u+1]]))},regs:fr.map((u,i)=>'t'+i+': u='+u+', edges '+row[u]+'..'+(row[u+1]-1)).join('\n')});
+ st.push({title:'level '+lv+': scan edges, CAS dist',text:'col[e] reads are contiguous per vertex; dist[v] reads are scattered. CAS winners write dist = '+(lv+1)+'.',load:{col:eds,dist:touched},write:nx.map(v=>[0,v]),regs:'next frontier = '+JSON.stringify(nx)+'\ndist = '+JSON.stringify(dist)});
+ fr=nx;if(!nx.length)break;}
+HB.journey('#jr',{mats:[{name:'fin',rows:1,cols:6},{name:'row',rows:1,cols:7},{name:'col',rows:1,cols:14},{name:'dist',rows:1,cols:6}],out:{name:'dist_new',rows:1,cols:6},steps:st});
 })();
 </script>
 </body>

@@ -53,7 +53,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <div class="box"><b>07_reduction_ladder</b><span>v0..v4: the ladder from naive to float4 + shuffles near bandwidth limit.</span></div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>t_smem_pad</code> (03_transpose_bank_conflicts.cu). The load reads <code>in[(y+j)·N + x]</code> with x = threadIdx.x fastest, so each tile row is one coalesced segment; the store writes <code>out[(y+j)·N + x]</code> with swapped block coordinates, also coalesced. The transpose happens in shared memory: lane t reads <code>tile[t][ty+j]</code>, word t·33 + ty + j, bank (t + ty + j) mod 32, all different thanks to the +1 pad. Display: N = 4096 shown as 8, TILE 32 shown as 4, ROWS 8 shown as 2, block (bx=1, by=0), in[i] = i as in main().</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="body"><div id="mh"></div>
 <p>Key kernel: <code>t_smem_pad</code>. Each 32&times;8 thread block moves one 32&times;32 float tile (4 KB) through shared memory so both the global read and the global write are coalesced.</p>
 <div class="flow">
 <div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM: in (N&times;N)</b><br>row-wise reads: each warp reads 32 consecutive floats = 128 B = 4 sectors</div>
@@ -65,11 +69,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <p class="note" style="margin-top:12px"><b>Bank rule:</b> shared memory has 32 banks, each 4 bytes wide; word address <code>w</code> lives in bank <code>w % 32</code>. In <code>tile[32][32]</code>, element (r, c) is word 32r + c &rarr; bank c, so a column (fixed c) is 32 accesses to one bank = a 32-way conflict, serialised. With 33 columns it is word 33r + c &rarr; bank (r + c) % 32: all distinct.</p>
 <p class="small">t_naive skips shared memory entirely: its reads are coalesced but <code>out[x*N + (y+j)]</code> writes with stride N, so every thread's 4 B write costs a full 32 B sector.</p></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div class="controls"><label><input type="checkbox" id="pad" checked> padded tile[32][33]</label><span class="small">cell colour = bank number; outline = accesses this step</span></div>
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body"><div class="controls"><label><input type="checkbox" id="pad" checked> padded tile[32][33]</label><span class="small">cell colour = bank number; outline = accesses this step</span></div>
 <div class="cellgrid" id="tile" style="grid-template-columns:repeat(32,minmax(0,1fr));max-width:720px"></div>
 <div class="stat bad" style="max-width:320px"><div class="v" id="conf">-</div><div class="k">shared-memory wavefronts for this warp access</div></div><div id="st"></div></div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code">#define TILE 32
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div><pre class="code">#define TILE 32
 #define ROWS 8   <span class="c">// 32x8 threads handle a 32x32 tile (4 rows/thread)</span>
 
 <span class="k">__global__</span> <span class="k">void</span> <span class="f">t_smem_pad</span>(<span class="k">const</span> <span class="k">float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> N){
@@ -92,12 +96,12 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <p class="warn">Remove the <code>+1</code> and the code is still correct, just slower: <code>t_smem</code> in the same file measures exactly that.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="sd">stride = <output id="sdv">1</output></label><input id="sd" type="range" min="1" max="64" step="1" value="1" aria-label="access stride in floats">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body"><div class="controls"><label for="sd">stride = <output id="sdv">1</output></label><input id="sd" type="range" min="1" max="64" step="1" value="1" aria-label="access stride in floats">
 <label for="pb">peak GB/s <output id="pbv">800</output></label><input id="pb" type="range" min="100" max="4000" step="50" value="800" aria-label="peak bandwidth"></div>
 <div class="grid3" style="margin-top:12px"><div class="stat reg"><div class="v" id="r_sec">-</div><div class="k">32 B sectors per warp load</div></div><div class="stat hbm"><div class="v" id="r_moved">-</div><div class="k">bytes moved per 128 B used</div></div><div class="stat ok"><div class="v" id="r_eff">-</div><div class="k">sector efficiency</div></div><div class="stat ok"><div class="v" id="r_bw">-</div><div class="k">effective useful GB/s</div></div><div class="stat hbm"><div class="v" id="r_vec">-</div><div class="k">float4 copy: load instrs per 4 KB</div></div><div class="stat smem"><div class="v" id="r_pad">-</div><div class="k">transpose tile smem bytes (padded)</div></div></div>
 <p class="small" style="margin-top:10px">Model for <code>copy_strided</code>: thread t reads float index t &times; stride. Sectors touched per warp = min(32, ceil(32 &times; 4 &times; stride / 32)). Real GPUs add L2 and DRAM-burst effects; measure with <code>ncu --metrics l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum</code>.</p></div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
 
 <nav class="pager" aria-label="Pager"><a class="prev" href="../20-profiling-and-roofline/index.html"><small>Previous</small>20 Profiling &amp; roofline</a><a class="next" href="../22-reduction-scan-ladder/index.html"><small>Next</small>22 Reduction &amp; scan</a></nav>
 </main>
@@ -153,6 +157,15 @@ function perf(){
 $('#sd').addEventListener('input',perf); $('#pb').addEventListener('input',perf); perf();
 }catch(e){console.error(e);}
 try{ HB.realRun("#run","curriculum/21-memory-optimisation",2); }catch(e){console.error(e);}
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const N=8,T=4,v=(r,c)=>r*N+c,st=[];
+for(let j=0;j<T;j+=2)st.push({title:'load rows '+j+'..'+(j+1)+' of the tile',text:'tile[ty+'+j+'][tx] = in[(y+'+j+')·N + x], x = 4..7: each row is a contiguous run in HBM (coalesced). ROWS = 2 threads rows, so the j-loop runs twice.',load:{in:R(j,4,2,T)},regs:[0,1].map(t=>'ty='+t+': tile['+(t+j)+'][0..3] = '+[0,1,2,3].map(c=>v(t+j,4+c)).join(', ')).join('\n')});
+for(let c=0;c<T;c++)st.push({title:'write out row '+(4+c),text:'__syncthreads(), then lane t reads tile[t]['+c+'] (a COLUMN of the tile) and writes out[('+(4+c)+')·N + t]: contiguous, coalesced.',use:{in:COL(4+c,0,T)},write:ROW(4+c,0,T),regs:[0,1,2,3].map(t=>'lane '+t+': tile['+t+']['+c+'] = '+v(t,4+c)+'  word '+t+'·33+'+c+' → bank '+((t*33+c)%32)).join('\n')});
+HB.journey('#jr',{mats:[{name:'in',rows:8,cols:8}],out:{name:'out',rows:8,cols:8},smem:{in:16},steps:st});
 })();
 </script>
 </body>

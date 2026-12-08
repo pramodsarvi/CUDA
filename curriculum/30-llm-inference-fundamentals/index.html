@@ -55,7 +55,11 @@ svg{max-width:100%;height:auto;display:block}
   </div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>gemv_fp16</code> (decode_gemv_bandwidth.cu): one warp per output row, lane l reads <code>row[l + 32·i]</code> as <code>__half2</code>, byte address <code>4·(warp·K/2 + l + 32·i)</code>, so a warp reads 128 contiguous bytes of W per iteration and every weight byte is read exactly once: the kernel is pure weight streaming. x is tiny and re-read by every warp (L1/L2 hits). No shared memory. Display: M = 4096 shown as 2, K = 4096 shown as 16, 32 lanes shown as 4; W and x use main()'s formulas.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
   <p>One decode step for a batch of B sequences: weights are read once and shared by the batch; KV is per-sequence.</p>
   <svg viewBox="0 0 620 300" role="img" aria-labelledby="t2"><title id="t2">Decode step data movement from host to HBM weights and KV cache to shared memory and registers</title>
@@ -79,13 +83,13 @@ svg{max-width:100%;height:auto;display:block}
   <p class="note">gemv_fp16 does 2·M·K FLOPs on 2·M·K bytes: <b>1 FLOP/B</b>. An H100-class part needs ~300 FLOP/B to be compute-bound, so the tensor cores idle and time ≈ bytes / bandwidth.</p>
 </div><div class="side"><div id="mh"></div></div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through: paged KV + continuous batching</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through: paged KV + continuous batching</h2><div class="body">
   <p>Three requests, a pool of 12 KV blocks (4 tokens per block for display; vLLM uses 16). Batch membership changes every step; blocks are allocated on demand and freed on finish.</p>
   <svg viewBox="0 0 700 200" role="img" aria-labelledby="t3"><title id="t3">KV block pool with blocks colored by owning request</title><g id="pool"></g></svg>
   <div id="st"></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="c">// decode_gemv_bandwidth.cu — y = W x, batch 1</span>
 <span class="c">// One warp per output row. Each lane strides with __half2 (4-byte) loads.</span>
@@ -114,7 +118,7 @@ svg{max-width:100%;height:auto;display:block}
   <p class="warn">Hardware numbers on this page are spec-sheet-class illustrations (H100-class: 3.35 TB/s, ~990 TFLOP/s dense FP16). Watch GB vs GiB and "with sparsity" FLOP figures.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition: decode roofline calculator</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition: decode roofline calculator</h2><div class="body">
   <div class="controls">
     <label>model <select id="mdl" aria-label="model"><option value="0">Llama-2-7B (MHA)</option><option value="1" selected>Llama-3-8B (GQA 8)</option><option value="2">Llama-3-70B (GQA 8)</option></select></label>
     <label>bytes/param <select id="bpp" aria-label="bytes per parameter"><option value="2" selected>FP16 2</option><option value="1">FP8/INT8 1</option><option value="0.5">4-bit 0.5</option></select></label>
@@ -133,7 +137,7 @@ svg{max-width:100%;height:auto;display:block}
   <p class="tip">Step ≈ max((W + B·S·kv)/BW, B·2N/peak) with peak = 990 TFLOP/s. Slide B up: aggregate throughput climbs almost linearly while per-sequence speed barely moves — until KV bytes dominate or the step goes compute-bound.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager">
   <a class="prev" href="../29-attention-and-fused-kernels/index.html"><small>◀ Previous</small>29 · Attention and fused kernels</a>
@@ -193,6 +197,18 @@ svg{max-width:100%;height:auto;display:block}
   }
   ['mdl','bpp','B','S','bw'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
   HB.realRun('#run','curriculum/30-llm-inference-fundamentals',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const K=16,W=(r,k)=>(((r*K+k)*7)%13-6)*0.01,x=k=>((k*3)%5-2)*0.1,st=[];
+for(let r=0;r<2;r++){const acc=[0,0,0,0];
+ for(let it=0;it<2;it++){const c0=it*8;for(let l=0;l<4;l++){const k=c0+2*l;acc[l]+=W(r,k)*x(k)+W(r,k+1)*x(k+1);}
+  st.push({title:'warp '+r+', iteration '+it,text:'lane l loads half2 W['+r+']['+c0+'+2l..+1] and x['+c0+'+2l..+1]: 4 lanes × 4 B = 16 contiguous bytes (real 128 B).',load:{W:ROW(r,c0,8),x:ROW(0,c0,8)},regs:acc.map((a,l)=>'lane '+l+': acc = '+f(a)).join('\n')});}
+ const y=acc.reduce((a,b)=>a+b);
+ st.push({title:'warp '+r+': shuffle reduce, store y['+r+']',text:'__shfl_down_sync tree in registers, lane 0 writes 4 B.',write:[[0,r]],regs:'y['+r+'] = '+acc.map(f).join(' + ')+' = '+f(y)});}
+HB.journey('#jr',{mats:[{name:'W',rows:2,cols:16,elt:2},{name:'x',rows:1,cols:16,elt:2}],out:{name:'y',rows:1,cols:2},steps:st});
 })();
 </script>
 </body>

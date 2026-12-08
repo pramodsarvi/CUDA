@@ -91,7 +91,11 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>reduce_seq</code> (01_reduction.cu): thread tid reads <code>in[blockIdx.x·blockDim.x + tid]</code> (+ grid stride), so a warp's loads are 128 contiguous bytes, and the tree <code>s[tid] += s[tid + st]</code> with st = blockDim/2, /4, … keeps active threads at the low tids and the shared-memory accesses contiguous (no bank conflicts). Display: n = 16, blockDim = 256 shown as 8, 2 blocks, in[i] = i+1; shared slots are reused by block 1.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
   <div class="split"><div class="body">
     <svg viewBox="0 0 620 250" width="100%" role="img" aria-labelledby="dmT">
       <title id="dmT">Reduction data flow from HBM through registers into shared memory and back</title>
@@ -114,7 +118,7 @@
   <div class="side"><div id="mh"></div></div></div>
 </section>
 
-<section class="card"><h2><span class="n">03</span>Step through: tree reduce, then Blelloch scan</h2>
+<section class="card"><h2><span class="n">04</span>Step through: tree reduce, then Blelloch scan</h2>
   <div class="body">
     <div id="st"></div>
     <div class="rowlab">shared memory s[ ] (8 slots)</div>
@@ -138,7 +142,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
   <div class="split"><div class="body">
 <pre class="code"><span class="k">__global__ void</span> <span class="f">reduce_seq</span>(<span class="k">const int</span>* in, <span class="k">int</span>* out, <span class="k">int</span> n) {
   <span class="k">extern __shared__ int</span> s[];
@@ -163,7 +167,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
   <div class="body">
     <div class="controls">
       <label for="ln">n = 2^<output id="lnO"></output></label><input id="ln" type="range" min="10" max="30" value="22">
@@ -176,7 +180,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
   <div class="body"><div class="run" id="run"></div></div>
 </section>
 
@@ -293,6 +297,18 @@
   }
   ['ln','lp','lf','lbw'].forEach(id=>$(id).addEventListener('input',calc));calc();
   HB.realRun('#run','curriculum/35-parallel-algorithm-design',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const st=[];let total=0;
+for(let b=0;b<2;b++){let s=[...Array(8)].map((_,t)=>b*8+t+1);
+ st.push({title:'block '+b+': s[tid] = in[i]',text:'8 threads load 8 contiguous ints (32 B) into shared memory; __syncthreads().',load:{in:ROW(0,b*8,8)},regs:'s = ['+s+']'});
+ for(let w=4;w>0;w>>=1){const prev=s.slice();for(let t=0;t<w;t++)s[t]+=s[t+w];
+  st.push({title:'block '+b+': st = '+w,text:'threads 0..'+(w-1)+' add s[tid + '+w+'] (shared → register → shared).',use:{in:ROW(0,b*8,2*w)},regs:[...Array(w)].map((_,t)=>'s['+t+'] = '+prev[t]+' + '+prev[t+w]+' = '+s[t]).join('\n')});}
+ total+=s[0];st.push({title:'block '+b+': atomicAdd(out, s[0])',text:'one 4 B atomic per block; int addition is exact in any order.',write:[[0,0]],regs:'out = '+total});}
+HB.journey('#jr',{mats:[{name:'in',rows:1,cols:16}],out:{name:'out',rows:1,cols:1},smem:{in:8},steps:st});
 })();
 </script>
 </body>

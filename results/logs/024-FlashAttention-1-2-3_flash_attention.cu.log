@@ -1,0 +1,9 @@
+Attention: BH=8 heads, N=1024, d=64, fp32. Br=64, Bc=32
+PASS naive  max|gpu-cpu| = 1.15e-07
+  naive     2.939 ms    730.8 GFLOP/s  ~  243.3 MB HBM traffic    82.8 GB/s
+PASS FA1    max|gpu-cpu| = 3.35e-08
+  FA1       3.015 ms    712.2 GFLOP/s  ~  272.6 MB HBM traffic    90.4 GB/s
+PASS FA2    max|gpu-cpu| = 1.86e-07
+  FA2       0.529 ms   4055.7 GFLOP/s  ~   71.3 MB HBM traffic   134.7 GB/s
+FlashAttention-3 needs sm_90 (TMA + WGMMA + FP8); this GPU is not Hopper, so it is explained, not run.
+ALL PASS

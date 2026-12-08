@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Winograd F(2×2,3×3) Convolution · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+table.mt{border-collapse:collapse;font:12px var(--mono);margin:4px 14px 8px 0;display:inline-table;vertical-align:top}
+table.mt td{border:1px solid var(--line);padding:3px 7px;text-align:right;min-width:2.6em}
+table.mt caption{font:11px var(--mono);color:var(--mute);text-align:left;padding-bottom:2px;caption-side:top}
+table.mt.on td{background:var(--reg-bg);border-color:var(--reg)} table.mt.s td{background:var(--smem-bg)} table.mt.c td{background:rgba(201,162,39,.14)} table.mt.o td{background:var(--accent-bg);border-color:var(--accent)}
+.mats{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:flex-start}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../024-FlashAttention-1-2-3/index.html">← 024 FlashAttention</a>
+<a class="nav" href="../026-im2col-Convolution/index.html">026 im2col Convolution →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 025 · Convolution</div>
+<h1>Winograd F(2×2, 3×3) Convolution</h1>
+<p class="lede">A 2×2 block of 3×3 convolution outputs normally costs 36 multiplies. Winograd's minimal-filtering algorithm gets the same four outputs with 16, by moving the filter and a 4×4 input tile into a transformed space where convolution becomes an element-wise product. We compare it with direct convolution on one channel and on 64→64 channels.</p>
+<div class="chips"><span class="chip hbm">input x, output y</span><span class="chip l2">U = G g Gᵀ (precomputed)</span><span class="chip smem">input patch + V tiles in shared</span><span class="chip reg">4×4 d, V, M in registers</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>For each 2×2 output tile, take the 4×4 input tile <b>d</b> that covers it. Neighbouring tiles start 2 apart, so their input tiles <b>overlap by 2</b>. Then compute <b>Y = Aᵀ [ (G g Gᵀ) ⊙ (Bᵀ d B) ] A</b>. The filter transform U = G g Gᵀ depends only on the weights, so it is computed once. With C input channels, the element-wise products are summed over c <i>before</i> the inverse transform, so Aᵀ·A runs once per output tile, not once per channel.</p>
+<div class="viz"><svg viewBox="0 0 1000 330" role="img" aria-label="Winograd pipeline: 4x4 input tile d is transformed by B transpose d B, filter g by G g G transpose, element-wise product of 16, inverse transform A transpose M A gives 2x2 output">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8b97a8"/></marker></defs>
+<text x="20" y="20" fill="#8b97a8" font-size="12">input x (HBM): tiles of 4×4, stride 2 (overlap 2)</text>
+<g stroke="#e0823d" fill="rgba(224,130,61,.10)"><rect x="20" y="32" width="150" height="150"/></g>
+<g stroke="#2a3342">
+<line x1="45" y1="32" x2="45" y2="182"/><line x1="70" y1="32" x2="70" y2="182"/><line x1="95" y1="32" x2="95" y2="182"/><line x1="120" y1="32" x2="120" y2="182"/><line x1="145" y1="32" x2="145" y2="182"/>
+<line x1="20" y1="57" x2="170" y2="57"/><line x1="20" y1="82" x2="170" y2="82"/><line x1="20" y1="107" x2="170" y2="107"/><line x1="20" y1="132" x2="170" y2="132"/><line x1="20" y1="157" x2="170" y2="157"/></g>
+<rect x="20" y="32" width="100" height="100" fill="none" stroke="#2fb67c" stroke-width="3"/>
+<rect x="70" y="32" width="100" height="100" fill="none" stroke="#5b9dff" stroke-width="2" stroke-dasharray="5 3"/>
+<text x="20" y="200" fill="#2fb67c" font-size="11">tile (0,0): rows 0-3, cols 0-3</text><text x="20" y="215" fill="#5b9dff" font-size="11">tile (0,1): cols 2-5 (shares 2 cols)</text>
+<path d="M175 82 L225 82" stroke="#8b97a8" marker-end="url(#ar)"/>
+<rect x="230" y="50" width="130" height="64" rx="6" fill="rgba(91,157,255,.12)" stroke="#5b9dff"/><text x="295" y="76" fill="#5b9dff" font-size="13" text-anchor="middle">V = Bᵀ d B</text><text x="295" y="96" fill="#8b97a8" font-size="10" text-anchor="middle">only adds/subs (32)</text>
+<rect x="230" y="150" width="130" height="64" rx="6" fill="rgba(201,162,39,.14)" stroke="#c9a227"/><text x="295" y="176" fill="#c9a227" font-size="13" text-anchor="middle">U = G g Gᵀ</text><text x="295" y="196" fill="#8b97a8" font-size="10" text-anchor="middle">once per filter (kernel)</text>
+<path d="M365 82 L420 120" stroke="#8b97a8" marker-end="url(#ar)"/><path d="M365 182 L420 140" stroke="#8b97a8" marker-end="url(#ar)"/>
+<rect x="425" y="96" width="150" height="70" rx="6" fill="rgba(118,185,0,.14)" stroke="#76b900" stroke-width="2"/><text x="500" y="124" fill="#76b900" font-size="13" text-anchor="middle">M = Σc U ⊙ V</text><text x="500" y="146" fill="#e6edf3" font-size="11" text-anchor="middle">16 mults / channel</text>
+<path d="M580 131 L630 131" stroke="#8b97a8" marker-end="url(#ar)"/>
+<rect x="635" y="96" width="130" height="70" rx="6" fill="rgba(91,157,255,.12)" stroke="#5b9dff"/><text x="700" y="124" fill="#5b9dff" font-size="13" text-anchor="middle">Y = Aᵀ M A</text><text x="700" y="146" fill="#8b97a8" font-size="10" text-anchor="middle">24 adds, 2×2 result</text>
+<path d="M770 131 L815 131" stroke="#8b97a8" marker-end="url(#ar)"/>
+<rect x="820" y="106" width="50" height="50" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><line x1="845" y1="106" x2="845" y2="156" stroke="#e0823d"/><line x1="820" y1="131" x2="870" y2="131" stroke="#e0823d"/><text x="845" y="176" fill="#e0823d" font-size="11" text-anchor="middle">y (HBM)</text>
+<text x="20" y="248" fill="#e6edf3" font-size="12">Bᵀ = [1 0 −1 0; 0 1 1 0; 0 −1 1 0; 0 1 0 −1]    G = [1 0 0; ½ ½ ½; ½ −½ ½; 0 0 1]    Aᵀ = [1 1 1 0; 0 1 −1 −1]</text>
+<text x="20" y="274" fill="#8b97a8" font-size="12">direct: 2×2 outputs × 9 taps = 36 multiplies per channel     Winograd: 16  →  2.25× fewer</text>
+<text x="20" y="298" fill="#8b97a8" font-size="12">cost: transforms (adds only), larger transformed filters (16 vs 9 floats), and less accuracy as tiles grow (F(4×4,3×3) and beyond)</text>
+</svg></div>
+<div class="legend"><span style="--c:var(--hbm)">HBM</span><span style="--c:var(--l2)">constant / precomputed U</span><span style="--c:var(--smem)">shared patch</span><span style="--c:var(--reg)">registers</span><span style="--c:var(--accent)">element-wise product</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>The single-channel kernel at display size: a <b>6×6 input</b> and a block of <b>2×2 threads</b> (one per 2×2 output tile) producing a <b>4×4 output</b>. The block's patch is (2·2+2)² = 6×6 (the real kernel uses 16×16 threads and a 34×34 patch). The patch is loaded into shared memory once. Each thread then copies its own 4×4 window into registers, so the 2-wide overlaps are read from shared memory and never reloaded from HBM. The transforms run in registers, and each thread writes its 2×2 outputs.</p>
+<div id="journey"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Bytes (multi-channel run: C = K = 64, 128×128 out)</h3>
+<p><b style="color:var(--hbm)">x</b>: 64 × 130² × 4 B = 4.3 MB. <b style="color:var(--hbm)">y</b>: 64 × 128² × 4 B = 4.2 MB.</p>
+<p><b style="color:var(--l2)">Weights</b>: g = 64·64·9·4 B = 147 KB, so <b>U = 64·64·16·4 B = 262 KB</b> (16/9 larger), produced once by <code>filter_tfC</code>.</p>
+<p><b style="color:var(--smem)">Shared, per block per channel</b>: patch[18][19] (1.4 KB) + Vs[16][64] (4 KB). V is computed once per tile and reused by the 4 output channels of the block.</p>
+<p><b style="color:var(--reg)">Registers</b>: d[16], V[16] (transform threads), M[16] accumulator, Y[4].</p>
+<p><b>Single channel</b>: direct reads 9 taps per output from global (L1 catches the reuse), while Winograd stages a 34×34 patch per 32×32 outputs. Both are bandwidth-bound at about 0.66 ms for 4096².</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
+<p>The transforms for tile (0,0) of the journey example, with real numbers. Each matrix is computed exactly as the kernel's <code>input_tf</code>, <code>filter_tf</code> and <code>output_tf</code> do it.</p>
+<div id="stepper"></div>
+<div id="sv" class="viz mats"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="k">__device__</span> <span class="k">void</span> <span class="f">input_tf</span>(<span class="k">const float</span> d[16], <span class="k">float</span> V[16]) {   <span class="c">// V = B^T d B</span>
+<span class="hl">    <span class="k">for</span> (c) { t[0][c]=d[0][c]-d[2][c]; t[1][c]=d[1][c]+d[2][c];</span>
+<span class="hl">              t[2][c]=d[2][c]-d[1][c]; t[3][c]=d[1][c]-d[3][c]; }</span>
+    <span class="k">for</span> (r) { V[r][0]=t[r][0]-t[r][2]; V[r][1]=t[r][1]+t[r][2];
+              V[r][2]=t[r][2]-t[r][1]; V[r][3]=t[r][1]-t[r][3]; }
+}
+<span class="c">// multi-channel: block = 64 tiles (x) x KB=4 output channels (y)</span>
+<span class="k">for</span> (<span class="k">int</span> c = 0; c &lt; C; c++) {
+<span class="hl">    patch[r][q] = x[c][oy+r][ox+q];            <span class="c">// 18x18, HBM -&gt; shared</span></span>
+    __syncthreads();
+<span class="hl">    <span class="k">if</span> (ky == 0) { d = 4x4 window at (2tr, 2tc); input_tf(d, V); Vs[e][t] = V[e]; }</span>
+    __syncthreads();
+    <span class="k">const float</span>* u = U + (k*C + c)*16;           <span class="c">// precomputed G g G^T</span>
+<span class="hl">    <span class="k">for</span> (<span class="k">int</span> e = 0; e &lt; 16; e++) M[e] += u[e] * Vs[e][t];   <span class="c">// 16 mults</span></span>
+    __syncthreads();
+}
+<span class="hl"><span class="f">output_tf</span>(M, Y);                              <span class="c">// A^T M A, once after all channels</span></span>
+y[k][i][j..j+1] = Y[0..1]; y[k][i+1][j..j+1] = Y[2..3];</pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>Overlap 2</b>: thread (tr, tc) reads <code>patch[2tr+r][2tc+q]</code> for r, q in 0..3. Neighbouring windows share 2 rows or columns, all served from shared memory.</p>
+<p><b>V reuse across K</b>: the input transform is the same for every output channel. It runs once (only the ky==0 threads), and the 4 output-channel threads all read it from <code>Vs</code>.</p>
+<p><b>Sum before inverse</b>: Aᵀ(Σ M_c)A = Σ Aᵀ M_c A, because the inverse transform is linear. So it runs once per tile.</p>
+<p><b>Filter transform</b>: <code>filter_tfC</code> is a separate kernel run once (7 µs). In inference the weights are fixed, so U can be cached forever.</p>
+<p><b>Accuracy</b>: F(2×2,3×3) only uses coefficients ±1 and ½, so the error is the same as direct here (max |err| ≈ 3e-6 vs the double CPU reference).</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
+<div class="controls"><label for="cc">channels C = K <input type="range" id="cc" min="0" max="9" value="6"></label><output id="co">64</output>
+<label for="hh">output H = W <input type="range" id="hh" min="3" max="10" value="7"></label><output id="ho">128</output></div>
+<div class="grid3" id="pf"></div>
+<p class="note" id="pn"></p>
+<p>Measured on the RTX 4070 Laptop: single channel 4096², direct <b>0.664 ms</b> vs Winograd <b>0.655 ms</b> (both near 200 GB/s, memory-bound). C = K = 64 at 128², direct <b>1.341 ms</b> vs Winograd <b>0.863 ms</b>, 1.55× faster (1.40 TFLOP/s direct-equivalent).</p>
+</div></section>
+
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>025-Winograd-Convolution</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../024-FlashAttention-1-2-3/index.html"><small>← Previous</small>024 FlashAttention</a>
+<a class="next" href="../026-im2col-Convolution/index.html"><small>Next →</small>026 im2col Convolution</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+const f=x=>(Math.abs(x)<5e-9?0:+x.toFixed(2)).toString();
+try{ HB.hierarchy('#mh',['hbm','l2','smem','reg'],{hbm:'x [C][H+2][W+2], y [K][H][W], U [K][C][16]',l2:'U = G g Gᵀ (single channel: __constant__ c_U[16], broadcast)',smem:'input patch (34×34 or 18×18) + Vs[16][64] transformed tiles',reg:'d[16], V[16], M[16], Y[4] per thread'}); }catch(e){console.error(e);}
+
+const X=[];for(let i=0;i<6;i++){X.push([]);for(let j=0;j<6;j++)X[i].push(((i*7+j*3)%9-4)/2);}
+const g=[[1,0,-1],[2,1,0],[0,-1,1]];
+const mm=(A,B)=>A.map(r=>B[0].map((_,j)=>r.reduce((s,a,k)=>s+a*B[k][j],0)));
+const tp=A=>A[0].map((_,j)=>A.map(r=>r[j]));
+const BT=[[1,0,-1,0],[0,1,1,0],[0,-1,1,0],[0,1,0,-1]],G=[[1,0,0],[.5,.5,.5],[.5,-.5,.5],[0,0,1]],AT=[[1,1,1,0],[0,1,-1,-1]];
+const U=mm(mm(G,g),tp(G));
+const tileOf=(r0,c0)=>[0,1,2,3].map(r=>[0,1,2,3].map(c=>X[r0+r][c0+c]));
+function wino(r0,c0){const d=tileOf(r0,c0),BTd=mm(BT,d),V=mm(BTd,tp(BT)),M=U.map((r,i)=>r.map((u,j)=>u*V[i][j])),ATM=mm(AT,M),Y=mm(ATM,tp(AT));return {d,BTd,V,M,ATM,Y};}
+const direct=(i,j)=>{let s=0;for(let u=0;u<3;u++)for(let v=0;v<3;v++)s+=X[i+u][j+v]*g[u][v];return s;};
+const ms=A=>'['+A.map(r=>r.map(f).join(' ')).join(' | ')+']';
+
+try{
+  const steps=[{title:'Filter transform (once)',text:'A separate kernel reads the 3×3 filter g (HBM → registers, no shared memory) and computes U = G g Gᵀ. Single channel: U is copied into __constant__ c_U[16].',load:{g:HB.rect(0,0,3,3)},regs:'U = '+ms(U)},
+   {title:'Load 6×6 patch → shared',text:'The 4 threads of the block cooperatively copy the 36 patch values into patch[][] (the real kernel uses 256 threads for 34×34 = 1156 values), then __syncthreads(). Every x element is read from HBM exactly once.',load:{x:HB.rect(0,0,6,6)},regs:'patch[6][6] filled: 36 × 4 B = 144 B from HBM'}];
+  [[0,0],[0,1],[1,0],[1,1]].forEach(([tr,tc])=>{const r0=2*tr,c0=2*tc,w=wino(r0,c0);
+    steps.push({title:'Thread ('+tr+','+tc+'): window at ('+r0+','+c0+')',text:'Reads its 4×4 window from shared memory into d[16] (overlapping its neighbours by 2), computes V = Bᵀ d B (adds only), multiplies by U element-wise (16 mults), applies Aᵀ M A, and writes 2×2 outputs y['+r0+'..'+(r0+1)+']['+c0+'..'+(c0+1)+'].',use:{x:HB.rect(r0,c0,4,4)},write:HB.rect(r0,c0,2,2),
+      regs:'V = '+ms(w.V)+'\nM = U⊙V = '+ms(w.M)+'\nY = AᵀMA = '+ms(w.Y)+'\ndirect check: '+[[0,0],[0,1],[1,0],[1,1]].map(([a,b])=>f(direct(r0+a,c0+b))).join(' ')});});
+  HB.journey('#journey',{mats:[{name:'x',rows:6,cols:6},{name:'g',rows:3,cols:3}],out:{name:'y',rows:4,cols:4},smem:{x:36},steps});
+}catch(e){console.error(e);}
+
+try{
+  const w=wino(0,0),sv=$('#sv');
+  const T=(cap,A,cls)=>'<table class="mt '+(cls||'')+'"><caption>'+cap+'</caption>'+A.map(r=>'<tr>'+r.map(x=>'<td>'+f(x)+'</td>').join('')+'</tr>').join('')+'</table>';
+  const dy=[[direct(0,0),direct(0,1)],[direct(1,0),direct(1,1)]];
+  const S=[
+   ['Input tile d','Thread (0,0) copies patch[0..3][0..3] into registers.',[['d (4×4, from shared)',w.d,'s']]],
+   ['Bᵀ d','Row combinations: row0−row2, row1+row2, row2−row1, row1−row3. Only additions.',[['Bᵀ',BT,''],['d',w.d,'s'],['Bᵀ d',w.BTd,'on']]],
+   ['V = (Bᵀ d) B','The same combinations applied to the columns.',[['Bᵀ d',w.BTd,''],['V = Bᵀ d B',w.V,'on']]],
+   ['U = G g Gᵀ','Precomputed once from the filter. G has entries ±½, so U has halves and quarters.',[['g',g,''],['G',G,''],['U = G g Gᵀ',U,'c']]],
+   ['M = U ⊙ V','The only multiplies: 16 of them, element by element. With many channels this is summed over c.',[['U',U,'c'],['V',w.V,'on'],['M = U⊙V',w.M,'o']]],
+   ['Aᵀ M','Inverse transform, rows: row0+row1+row2, row1−row2−row3.',[['Aᵀ',AT,''],['Aᵀ M',w.ATM,'on']]],
+   ['Y = (Aᵀ M) A','Same on the columns gives the 2×2 output. Compare with direct convolution (36 multiplies).',[['Y = Aᵀ M A',w.Y,'o'],['direct',dy,'s']]]];
+  HB.stepper('#stepper',S.map(s=>({title:s[0],text:s[1]})),i=>{sv.innerHTML=S[i][2].map(m=>T(m[0],m[1],m[2])).join('');});
+}catch(e){console.error(e);}
+
+try{
+  function perf(){
+    const C=2**(+$('#cc').value),H=2**(+$('#hh').value),K=C,HW=H*H,tiles=HW/4;$('#co').textContent=C;$('#ho').textContent=H;
+    const dmul=9*C*K*HW,wmul=16*C*K*tiles,adds=32*C*tiles+24*K*tiles;
+    const bx=4*C*(H+2)*(H+2),by=4*K*HW,bg=4*K*C*9,bu=4*K*C*16;
+    const t=[['hbm','direct multiplies',(dmul/1e6).toFixed(2)+' M'],['ok','Winograd multiplies',(wmul/1e6).toFixed(2)+' M'],['reg','transform adds',(adds/1e6).toFixed(2)+' M'],
+      ['smem','HBM direct (x+g+y)',((bx+by+bg)/1e6).toFixed(2)+' MB'],['smem','HBM Winograd (x+U+y)',((bx+by+bu)/1e6).toFixed(2)+' MB'],['ok','intensity (direct FLOPs)',(2*dmul/(bx+by+bu)).toFixed(1)+' FLOP/B']];
+    $('#pf').innerHTML=t.map(x=>'<div class="stat '+x[0]+'"><div class="v">'+x[2]+'</div><div class="k">'+x[1]+'</div></div>').join('');
+    $('#pn').innerHTML='Multiplies always drop by 36/16 = 2.25×. The transform overhead is '+(adds/wmul*100).toFixed(0)+'% of the multiply count. It is amortised over K for the input transform and over C for the output transform, so Winograd pays off when C and K are large and the layer is compute-bound. With C = '+C+' the layer is '+((2*dmul/(bx+by+bu))<20?'memory-bound, so the saved multiplies hardly matter':'compute-heavy, so the saved multiplies show up as time')+'.';
+  }
+  $('#cc').addEventListener('input',perf);$('#hh').addEventListener('input',perf);perf();
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','025-Winograd-Convolution',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

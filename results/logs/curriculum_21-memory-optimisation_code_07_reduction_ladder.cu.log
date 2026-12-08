@@ -1,5 +1,5 @@
-v0 interleaved      5.191 ms     51.7 GB/s  sum=67108864 ok
-v1 sequential       5.319 ms     50.5 GB/s  sum=67108864 ok
-v2 grid-stride      2.368 ms    113.3 GB/s  sum=67108864 ok
-v3 +shuffle         2.171 ms    123.7 GB/s  sum=67108864 ok
-v4 +float4          2.187 ms    122.7 GB/s  sum=67108864 ok
+v0 interleaved      1.434 ms    187.2 GB/s  sum=67108864 ok
+v1 sequential       1.411 ms    190.2 GB/s  sum=67108864 ok
+v2 grid-stride      1.259 ms    213.3 GB/s  sum=67108864 ok
+v3 +shuffle         1.169 ms    229.7 GB/s  sum=67108864 ok
+v4 +float4          1.075 ms    249.8 GB/s  sum=67108864 ok

@@ -51,7 +51,12 @@
 <p>The last block covers indices 999,936…1,000,191; the 192 out-of-range threads load <b>0</b> (the identity for +).</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>The input is 1-D: <code>in[i]</code> at <code>i·4 B</code>. Thread <code>tid</code> loads <code>in[blockIdx.x·blockDim.x + tid]</code>, so a block reads one contiguous run → perfectly coalesced, into the <code>__shared__ tile[BLOCK]</code>. All later tree steps work in shared memory; only one value per block goes back to HBM. Shown: BLOCK 256 shown as 16, in[i]=1.0 as in <code>reduce.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
 <div id="hier"></div>
 <svg viewBox="0 0 640 230" width="100%" role="img" aria-label="Data flow: 4 MB read once from global into shared memory, 1 KB tile per block across 32 banks, 4 bytes per block atomically added in L2" style="margin-top:12px">
@@ -86,7 +91,7 @@
 <div class="note">The input load <code>in[i]</code> is fully coalesced: warp reads 128 contiguous bytes.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2>
+<section class="card"><h2><span class="n">04</span>Step through</h2>
 <div class="body">
 <p class="lab">Miniature: one block of 16 threads (the real block has 256 and 8 levels; this one has 4). Values are block 0's slice of a toy input.</p>
 <div id="step"></div>
@@ -95,7 +100,7 @@
 <div class="legend"><span style="--c:var(--hbm)">loaded from global</span><span style="--c:var(--smem)">read from shared (tile[tid+stride])</span><span style="--c:var(--reg)">written by active thread</span><span style="--c:var(--accent)">atomicAdd to global</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="k">#define</span> BLOCK <span class="s">256</span>  <span class="c">// must be a power of two</span>
 <span class="k">__global__</span> <span class="k">void</span> <span class="f">reduceSum</span>(<span class="k">const float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> n) {
@@ -120,7 +125,7 @@
 <p><b><code>atomicAdd</code></b>: read-modify-write that cannot be interrupted, so 3907 blocks can safely update one float. Float addition order varies → tiny run-to-run rounding differences for general data (exact here: all ones).</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
 <div class="body">
 <div class="controls"><label for="nS">N = <output id="nO">1,000,000</output></label><input type="range" id="nS" min="10" max="28" value="20" aria-label="log2 of N"></div>
 <div class="grid3">
@@ -134,7 +139,7 @@
 <p class="note">Memory-bound: a good reduction should approach peak DRAM bandwidth. This version loses some because half the threads are idle after the first level; follow-ups (each thread sums several elements first, warp-shuffle the last 32 — see <a href="../012-Warp-Shuffle/index.html">012</a>) fix that.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
 <div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager"><a class="prev" href="../003-Matrix-Vector-Multiplication/index.html"><small>◀ Previous</small>003 · Matrix-Vector Multiplication</a><a class="next" href="../005-Tiled-Matrix-Multiply/index.html"><small>Next ▶</small>005 · Tiled Matrix Multiply</a></nav>
@@ -194,6 +199,14 @@
     document.getElementById('sG').textContent = Math.ceil(n/256).toLocaleString(); }
   s.addEventListener('input', upd); upd();
   HB.realRun('#run', '004-Reduction-Sum', 1);
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const B=16,st=[{title:'Load in[0..15] → tile[]',text:'tile[tid] = in[i]: one coalesced 64 B read, stored at shared slot tid (bank tid).',load:{in:HB.row(0,0,B)},regs:'tile[0..15] = 1.0'}];
+let v=1;for(let s=B/2;s>=1;s/=2){v*=2;st.push({title:'stride '+s,text:'Threads tid < '+s+' read tile[tid] and tile[tid+'+s+'] from shared, add in a register, write back to tile[tid]. Then __syncthreads().',use:{in:HB.row(0,0,2*s)},regs:'tile[tid] += tile[tid+'+s+'] → '+(v/2).toFixed(1)+' + '+(v/2).toFixed(1)+' = '+v.toFixed(1)});}
+st.push({title:'atomicAdd(out, tile[0])',text:'Thread 0 adds the block total into the single output float in HBM.',use:{in:[[0,0]]},regs:'out += 16.0',write:[[0,0]]});
+HB.journey('#journey',{mats:[{name:'in',rows:1,cols:B}],out:{name:'out',rows:1,cols:1},smem:{in:B},steps:st});
 })();
 </script>
 </body>

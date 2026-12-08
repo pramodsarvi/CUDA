@@ -1,0 +1,7 @@
+NCHW tensor N=8 C=32 H=16 W=16 (65536 floats, 256 KB)
+BatchNorm    (per c over N,H,W)    blocks= 32 elems/block= 2048   0.0057 ms   139.0 GB/s  PASS (max abs err 4.3e-05)
+InstanceNorm (per n,c over H,W)    blocks=256 elems/block=  256   0.0051 ms   153.0 GB/s  PASS (max abs err 7.4e-05)
+LayerNorm    (per n over C,H,W)    blocks=  8 elems/block= 8192   0.0155 ms    50.8 GB/s  PASS (max abs err 2.1e-06)
+GroupNorm G=8 (per n,g)            blocks= 64 elems/block= 1024   0.0046 ms   171.4 GB/s  PASS (max abs err 5.5e-05)
+RMSNorm      (per n over C,H,W)    blocks=  8 elems/block= 8192   0.0155 ms    50.8 GB/s  PASS (max abs err 2.9e-07)
+ALL PASS

@@ -36,7 +36,12 @@
 <p>n = 8 needs 6 stages. The example sorts n = 65,536 = 2<sup>16</sup> ints: 16·17/2 = <b>136 kernel launches</b>, each with 256 blocks × 256 threads.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>d[i] lives at <code>i·4 B</code>; thread i reads d[i] and its partner d[i ^ j], both from HBM. The i side is coalesced; partners are a fixed distance j away, so they are coalesced too (just a shifted run). No <code>__shared__</code>: every launch goes HBM → L2/L1 → registers and back. Shown: n=2<sup>16</sup> shown as 8, sample values (the real input is rand() % 100000).</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
 <div id="mh"></div>
 </div><div class="side">
 <h3>Every stage round-trips through HBM</h3>
@@ -46,13 +51,13 @@
 <p><b style="color:var(--smem)">Shared memory: not used.</b> The common optimisation: once <code>j &lt; blockDim</code> (j ≤ 128) partners are in the same block, so a block can load its 256 (or 2,048) elements into shared memory, run all the remaining small-j stages with <code>__syncthreads()</code> between them, and write back once — cutting launches from 136 to roughly a few dozen and moving most compare-exchanges to on-chip memory.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
 <p>n = 16, same index logic as the kernel. Green = compared and already in order, red = swapped this stage.</p>
 <div id="stepper"></div>
 <div class="viz" id="sviz"><div id="v15"></div></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
 <pre class="code"><span class="c">// k = size of the bitonic sequences being merged, j = partner distance</span>
 <span class="k">__global__</span> <span class="k">void</span> <span class="f">bitonicStep</span>(<span class="k">int</span>* d, <span class="k">int</span> j, <span class="k">int</span> k, <span class="k">int</span> n) {
     <span class="k">unsigned</span> i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -78,13 +83,13 @@
 <p><b>Power of two</b>: n must be 2<sup>m</sup>; otherwise pad with INT_MAX.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
 <div class="controls"><label for="m15">n = 2^m, m = <input type="range" id="m15" min="4" max="26" value="16"></label><output id="mo15">16</output></div>
 <div class="grid3" id="p15"></div>
 <p class="note">Work is O(n log² n) compare-exchanges versus O(n log n) for merge or radix sort, but every stage is perfectly parallel and branch-uniform. For large n a radix sort (e.g. CUB / Thrust) wins; bitonic shines for small, fixed-size sorts done entirely in shared memory or registers.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
 <p>Output of <code>015-Bitonic-Sort</code> from the repo's recorded GPU run.</p>
 <div class="run" id="run"></div>
 </div></section>
@@ -137,6 +142,15 @@ $('#m15').addEventListener('input',perf);perf();
 
 }catch(e){console.error(e);}
 try{ HB.realRun('#run','015-Bitonic-Sort',1); }catch(e){console.error(e);}
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const n=8;let d=[53,17,88,4,61,29,95,40];const st=[];
+for(let k=2;k<=n;k<<=1)for(let j=k>>1;j>0;j>>=1){const before=d.slice(),sw=[],use=[],wr=[];
+ for(let i=0;i<n;i++){const p=i^j;if(p>i){use.push([0,i],[0,p]);const asc=(i&k)==0;if((d[i]>d[p])==asc){[d[i],d[p]]=[d[p],d[i]];sw.push(i+'↔'+p);wr.push([0,i],[0,p]);}}}
+ st.push({title:'k='+k+', j='+j,text:'bitonicStep launch: thread i compares d[i] with d[i^'+j+'] ('+((k==n)?'ascending':'direction from bit k of i')+').',load:{d:HB.row(0,0,n)},use:{d:use},regs:'['+before.join(',')+'] → '+(sw.length?'swap '+sw.join(' '):'no swap')+' → ['+d.join(',')+']',write:wr});}
+HB.journey('#journey',{mats:[{name:'d',rows:1,cols:n}],out:{name:'d (after)',rows:1,cols:n},steps:st});
 })();
 </script>
 </body>

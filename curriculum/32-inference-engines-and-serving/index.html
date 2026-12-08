@@ -58,7 +58,11 @@ svg{max-width:100%;height:auto;display:block}
   </div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>apply_mask</code> (mask_logits.cu): thread v of batch row b reads word <code>mask[b·words_per_row + (v &gt;&gt; 5)]</code>, so all 32 lanes of a warp read the same 4-byte word (a broadcast), and writes <code>logits[b·V + v] = −inf</code> only where the bit is 0: the store is coalesced but predicated. Display: B = 4 shown as 2, V = 128256 shown as 16, 32 tokens per word shown as 8 per word; allowed tokens are every 7th (v % 7 == 0), as in main().</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
   <p>Structured output in <code>mask_logits.cu</code> (B = 4, V = 128 256): the CPU walks the grammar automaton, builds a packed bitmask, and the GPU applies it to logits already in HBM.</p>
   <svg viewBox="0 0 620 270" role="img" aria-labelledby="t2"><title id="t2">Bitmask built on host, copied over PCIe, applied by GPU threads to logits in HBM</title>
@@ -81,13 +85,13 @@ svg{max-width:100%;height:auto;display:block}
   <p class="note">Engines: vLLM (paged, general), SGLang (radix prefix tree, structured, agents), TensorRT-LLM (build step, max perf), llama.cpp (GGUF, edge), Triton Inference Server (multi-model), Dynamo (disaggregation, KV-aware routing).</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through: speculative decoding, one round</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through: speculative decoding, one round</h2><div class="body">
   <p>Draft length g = 4. The target model scores all draft positions in a single forward pass; the first rejection ends the round but still yields one corrected token, so the output distribution is exactly the target's.</p>
   <svg viewBox="0 0 700 170" role="img" aria-labelledby="t3"><title id="t3">Draft tokens with acceptance probability bars, accepted tokens green, rejected red</title><g id="sp"></g></svg>
   <div id="st"></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="c">// mask_logits.cu — grammar-constrained decoding, GPU side</span>
 <span class="c">// grid: (ceil(V/256), batch). One thread per vocab entry; coalesced loads.</span>
@@ -111,7 +115,7 @@ svg{max-width:100%;height:auto;display:block}
   <p class="tip">The GPU part is trivial; production engines (XGrammar, Outlines-style FSMs) work hard to precompute and cache masks per automaton state so the CPU keeps up with the decode step.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
   <div class="controls">
     <label>acceptance a <input type="range" id="acc" min="0" max="99" value="70" aria-label="acceptance rate percent"><output id="acco"></output></label>
     <label>draft length g <input type="range" id="g" min="1" max="10" value="4" aria-label="draft length"><output id="go"></output></label>
@@ -130,7 +134,7 @@ svg{max-width:100%;height:auto;display:block}
   <p class="warn">Speculation spends extra FLOPs to save bandwidth-bound passes. It shines at low/medium load; at high batch the step is already compute-heavy and speculation can hurt.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager">
   <a class="prev" href="../31-quantization/index.html"><small>◀ Previous</small>31 · Quantization</a>
@@ -180,6 +184,16 @@ svg{max-width:100%;height:auto;display:block}
   }
   ['acc','g','c','kv','ctx'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
   HB.realRun('#run','curriculum/32-inference-engines-and-serving',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const V=16,bits=(b,w)=>{let m=0;for(let i=0;i<8;i++)if((w*8+i)%7===0)m|=1<<i;return m;},st=[];
+for(let b=0;b<2;b++)for(let w=0;w<2;w++){const m=bits(b,w),dis=[];for(let i=0;i<8;i++)if(!((m>>i)&1))dis.push(w*8+i);
+ st.push({title:'b = '+b+', block '+w+': load mask word',text:'8 threads (real: a warp) all read mask['+b+']['+w+']: one 4 B broadcast.',load:{mask:[[b,w]]},regs:'w = 0b'+m.toString(2).padStart(8,'0')+'  (allowed: '+[...Array(8)].map((_,i)=>w*8+i).filter(v=>v%7===0).join(',')+')'});
+ st.push({title:'b = '+b+', block '+w+': predicated store',text:'allowed = (w >> (v & 7)) & 1; only disallowed tokens write −inf. Logits are never read.',write:dis.map(v=>[b,v]),regs:'logits['+b+']['+dis.join(',')+'] = -inf'});}
+HB.journey('#jr',{mats:[{name:'mask',rows:2,cols:2}],out:{name:'logits',rows:2,cols:16},steps:st});
 })();
 </script>
 </body>

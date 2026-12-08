@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>1D Convolution: Naive vs Tiled · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.cell{display:inline-flex;align-items:center;justify-content:center;width:34px;height:30px;border:1px solid var(--line);border-radius:5px;font:11px var(--mono);background:var(--panel2);transition:.2s}
+.cell.h{background:var(--hbm-bg);border-color:var(--hbm)} .cell.s{background:var(--smem-bg);border-color:var(--smem)}
+.cell.r{background:var(--reg-bg);border-color:var(--reg)} .cell.a{background:var(--accent-bg);border-color:var(--accent)}
+.cell.x{background:var(--bad-bg);border-color:var(--bad)} .cell.d{opacity:.35}
+.row{display:flex;gap:3px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.row .lab{width:130px;font:11px var(--mono);color:var(--mute)}
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../018-Scan-Hillis-Steele-vs-Blelloch/index.html">← 018 Scan: Hillis-Steele vs Blelloch</a>
+<a class="nav" href="../020-Coalesced-Matrix-Multiply/index.html">020 Coalesced Matrix Multiply →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 019 · Stencils</div>
+<h1>1D Convolution: Naive vs Tiled</h1>
+<p class="lede">Four versions of the same filter: every thread reading 2R+1 inputs from global memory; the same with the mask in <code>__constant__</code>; a shared tile with explicit left/right halo; and a tile of only the interior that reads its halo from global and lets L1/L2 catch it.</p>
+<div class="chips"><span class="chip hbm">in/out in global</span><span class="chip l2">__constant__ mask · L1/L2 halo</span><span class="chip smem">shared tile ± halo</span><span class="chip reg">per-thread sum</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p><code>out[i] = Σ<sub>k=−R..R</sub> M[k+R] · in[i+k]</code>, with zeros outside the array. Neighbouring outputs share 2R of their 2R+1 inputs, so a block of B threads needs only B + 2R distinct inputs. The variants differ in <b>who fetches those inputs and from where</b>.</p>
+<div class="viz" id="idea"></div>
+<div class="legend"><span style="--c:var(--hbm)">global load instruction</span><span style="--c:var(--bad)">halo (neighbour's data)</span><span style="--c:var(--smem)">shared tile</span><span style="--c:var(--l2)">constant / L1 cache</span><span style="--c:var(--reg)">register sum</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Input <code>in[16]</code>, R = 2 (mask M = [1 2 3 2 1]), block size 8, so 2 blocks. We follow <b>block 1</b> (outputs 8…15): its left halo in[6], in[7] belongs to block 0; its right halo in[16], in[17] is past the end and is filled with zeros without touching HBM.</p>
+<h3>A · Naive (no shared memory)</h3>
+<p>This variant keeps no shared tile: each thread issues its own 5 loads, HBM → L1/L2 → registers.</p>
+<div id="jn"></div>
+<h3>B · Tiled with halo in shared memory</h3>
+<div id="jt"></div>
+<p class="note">Variant C ("halo from cache") would load only in[8…15] into the tile; threads 8, 9 and 14, 15 fetch their out-of-tile neighbours with ordinary global loads, which hit L1/L2 because block 0 just read in[6], in[7].</p>
+</div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Per block (B = 256, R = 8, 17 taps)</h3>
+<p><b style="color:var(--hbm)">Naive:</b> 256 × 17 = 4,352 global load instructions (17 KB requested), plus 17 mask loads per thread from global.</p>
+<p><b style="color:var(--l2)">Const mask:</b> same input loads; mask reads are warp-uniform broadcasts from the 64 KB constant bank.</p>
+<p><b style="color:var(--smem)">Tiled + halo:</b> 272 global loads (1,088 B) into <code>tile[272]</code>, then 4,352 shared reads.</p>
+<p><b style="color:var(--l2)">L1-halo:</b> <code>tile[256]</code> = 1 KB; 2 × R(R+1)/2 = 72 extra global loads at the edges, almost all cache hits.</p>
+<p><b style="color:var(--hbm)">Output:</b> 1 KB per block for all variants.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
+<p>Every output of the 16-element example. For each thread you see its 5-wide window, where each value comes from in the two tiled variants, and the arithmetic.</p>
+<div id="stepper"></div>
+<div class="viz" id="sv"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="c">// 1) naive: 2R+1 global loads per thread</span>
+<span class="k">for</span> (<span class="k">int</span> k = -R; k &lt;= R; k++) { <span class="k">int</span> j = i + k;
+<span class="hl">    <span class="k">if</span> (j &gt;= 0 &amp;&amp; j &lt; n) s += mask[k + R] * in[j]; }</span>
+
+<span class="c">// 2) same, mask in constant memory</span>
+<span class="hl"><span class="k">__constant__ float</span> c_mask[2 * R + 1];</span>
+
+<span class="c">// 3) tiled + halo</span>
+<span class="k">__shared__ float</span> tile[BLOCK + 2 * R];
+<span class="hl">tile[tid + R] = (i &lt; n) ? in[i] : 0.f;</span>
+<span class="k">if</span> (tid &lt; R)          tile[tid]         = (i-R &gt;= 0) ? in[i-R] : 0.f;
+<span class="k">if</span> (tid &gt;= BLOCK - R) tile[tid + 2 * R] = (i+R &lt; n)  ? in[i+R] : 0.f;
+<span class="hl">__syncthreads();</span>
+<span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; W; k++) s += c_mask[k] * tile[tid + k];
+
+<span class="c">// 4) tile = interior only; halo from L1/L2</span>
+<span class="k">__shared__ float</span> tile[BLOCK];
+tile[tid] = (i &lt; n) ? in[i] : 0.f;   __syncthreads();
+<span class="k">for</span> (<span class="k">int</span> k = -R; k &lt;= R; k++) { <span class="k">int</span> t = tid + k, j = i + k;
+<span class="hl">    <span class="k">float</span> v = (t &gt;= 0 &amp;&amp; t &lt; BLOCK) ? tile[t]</span>
+<span class="hl">            : (j &gt;= 0 &amp;&amp; j &lt; n) ? in[j] : 0.f;</span>
+    s += c_mask[k + R] * v; }</pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>Constant memory</b> serves one address per warp per cycle: perfect for <code>c_mask[k]</code>, which is the same for all 32 lanes.</p>
+<p><b>Halo threads</b>: only the first and last R threads do a second load; for R &gt; B they would need a loop.</p>
+<p><b>Barrier</b>: required because thread t reads tile slots written by threads t−R … t+R.</p>
+<p><b>Variant 4</b> trades shared memory and halo branches for a divergent branch in the inner loop. On GPUs with large L1 (Ampere/Ada: up to 128 KB per SM, shared with smem) the halo almost always hits.</p>
+<p><b>Measured</b> (RTX 4070 Laptop, n = 16 M, R = 8): 0.673 / 0.661 / 0.659 / 0.645 ms — all ≈ 200 GB/s, i.e. all limited by DRAM; L1/L2 already caught the naive version's reuse.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
+<div class="controls"><label for="rr">Radius R <input type="range" id="rr" min="1" max="64" value="8"></label><output id="ro">8</output>
+<label for="bb">Block B <input type="range" id="bb" min="5" max="10" value="8"></label><output id="bo">256</output></div>
+<div class="grid3" id="pf"></div>
+<p class="note" id="pn"></p>
+</div></section>
+
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>019-Convolution-1D-Naive-vs-Tiled</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../018-Scan-Hillis-Steele-vs-Blelloch/index.html"><small>← Previous</small>018 Scan: Hillis-Steele vs Blelloch</a>
+<a class="next" href="../020-Coalesced-Matrix-Multiply/index.html"><small>Next →</small>020 Coalesced Matrix Multiply</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+const X=[2,5,1,4,3,0,6,2,7,1,3,5,2,4,6,1],N=16,R=2,B=8,M=[1,2,3,2,1];
+const at=j=>(j>=0&&j<N)?X[j]:0;
+const outv=i=>{let s=0;for(let k=-R;k<=R;k++)s+=M[k+R]*at(i+k);return s;};
+const expr=i=>{const p=[];for(let k=-R;k<=R;k++)p.push(M[k+R]+'·'+at(i+k));return p.join(' + ')+' = '+outv(i);};
+/* idea svg */
+try{
+  const cw=30;let s='<svg viewBox="0 0 900 470" role="img" aria-label="Comparison of global loads for naive, constant-mask, tiled with halo, and L1-halo 1D convolution">';
+  s+='<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f06b5b"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2fb67c"/></marker></defs>';
+  const rect=(x,y,f,st,t)=>'<rect x="'+x+'" y="'+y+'" width="'+(cw-3)+'" height="22" rx="3" fill="'+f+'" stroke="'+st+'"/>'+(t!=null?'<text x="'+(x+13)+'" y="'+(y+15)+'" font-size="10" fill="#e6edf3" text-anchor="middle">'+t+'</text>':'');
+  const panel=(y,title,sub,kind)=>{let o='<text x="10" y="'+y+'" fill="#76b900" font-size="13" font-weight="600">'+title+'</text><text x="10" y="'+(y+16)+'" fill="#8b97a8" font-size="11">'+sub+'</text>';
+    const y0=y+26;for(let j=0;j<16;j++){const x=240+j*cw;const halo=(j===6||j===7);o+=rect(x,y0,halo?'rgba(240,107,91,.15)':'rgba(240,107,91,.06)','#f06b5b',X[j]);}
+    o+='<text x="200" y="'+(y0+15)+'" fill="#8b97a8" font-size="10">in[]</text>';
+    if(kind==='naive'){for(let t=8;t<12;t++)for(let k=-R;k<=R;k++){const j=t+k;o+='<path d="M'+(240+j*cw+13)+' '+(y0+24)+' L'+(240+t*cw+13)+' '+(y0+58)+'" stroke="#f06b5b" stroke-width=".7" opacity=".7" marker-end="url(#ar)"/>';}
+      for(let t=8;t<16;t++)o+=rect(240+t*cw,y0+60,'rgba(91,157,255,.15)','#5b9dff','t'+t);o+='<text x="200" y="'+(y0+75)+'" fill="#8b97a8" font-size="10">threads</text><text x="740" y="'+(y0+50)+'" fill="#f06b5b" font-size="11">5 global loads / thread</text>';}
+    else{const sm=kind==='tile'?[6,7,8,9,10,11,12,13,14,15,16,17]:[8,9,10,11,12,13,14,15];
+      sm.forEach((j,q)=>{o+=rect(240+j*cw,y0+60,(j<8||j>15)?'rgba(240,107,91,.2)':'rgba(47,182,124,.14)',(j<8||j>15)?'#f06b5b':'#2fb67c',j>15?'0':at(j));o+='<path d="M'+(240+Math.min(j,15)*cw+13)+' '+(y0+24)+' L'+(240+j*cw+13)+' '+(y0+58)+'" stroke="#2fb67c" stroke-width=".8" marker-end="url(#ag)"/>';});
+      o+='<text x="200" y="'+(y0+75)+'" fill="#8b97a8" font-size="10">tile[]</text><text x="740" y="'+(y0+50)+'" fill="#2fb67c" font-size="11">'+(kind==='tile'?'B+2R loads, 1 per slot':'B loads; halo via L1/L2')+'</text>';
+      if(kind==='l1'){o+='<path d="M'+(240+7*cw+13)+' '+(y0+24)+' C'+(240+7*cw+13)+' '+(y0+50)+','+(240+8*cw)+' '+(y0+50)+','+(240+8*cw+5)+' '+(y0+58)+'" stroke="#c9a227" stroke-width="1.4" stroke-dasharray="3 2"/><text x="10" y="'+(y0+50)+'" fill="#c9a227" font-size="10">t8, t9 read in[6], in[7] directly (cache hit)</text>';}}
+    return o;};
+  s+=panel(20,'1 · Naive / 2 · __constant__ mask','each thread: 2R+1 global loads; mask from global (1) or constant broadcast (2)','naive');
+  s+=panel(170,'3 · Tiled with halo in shared','load interior + R left + R right, __syncthreads, read window from tile[]','tile');
+  s+=panel(320,'4 · Interior tile, halo from L1/L2','smaller tile, no halo branches; edge threads read global','l1');
+  s+='</svg>';$('#idea').innerHTML=s;
+}catch(e){console.error(e);}
+/* journeys */
+try{
+  const mats=[{name:'in',rows:1,cols:16,elt:4},{name:'M',rows:1,cols:5,elt:4}],out={name:'out',rows:1,cols:16};
+  const ns=[];for(let t=8;t<16;t++){const ld=[];for(let k=-R;k<=R;k++){const j=t+k;if(j>=0&&j<N)ld.push([0,j]);}
+    ns.push({title:'Thread '+t,text:'Thread '+t+' issues '+ld.length+' global loads for in['+(t-R)+'…'+Math.min(t+R,N-1)+']'+(t+R>=N?' (indices ≥ 16 are skipped: zero padding)':'')+' and 5 mask loads; the 4 neighbours it shares with thread '+(t+1)+' are fetched again (L1/L2 may catch them).',load:{in:ld,M:HB.row(0,0,5)},regs:'s = '+expr(t),write:[[0,t]]});}
+  HB.journey('#jn',{mats,out,smem:{},steps:ns});
+  const ts=[{title:'Load tile + halo',text:'Threads 0…7 of block 1 load in[8…15] into tile[2…9]; threads 0,1 (tid &lt; R) also load the left halo in[6], in[7] into tile[0], tile[1]; threads 6,7 write zeros into tile[10], tile[11] (in[16], in[17] are out of range, no HBM read). 10 loads total; the mask stays in __constant__.',load:{in:[[0,6],[0,7]].concat(HB.row(0,8,8))},regs:'tile = ['+[6,7,8,9,10,11,12,13,14,15,16,17].map(at).join(' ')+']   (last two = zero pad)'},
+    {title:'__syncthreads()',text:'Barrier: every slot of tile[12] is now visible to every thread of the block.',regs:'(all threads wait)'}];
+  for(let t=8;t<16;t++){const u=[];for(let k=-R;k<=R;k++){const j=t+k;if(j<N)u.push([0,j]);}
+    ts.push({title:'Thread '+t,text:'Reads tile['+(t-8)+'…'+(t-8+4)+'] from shared memory (5 reads, no HBM) and c_mask[0…4] by broadcast, then stores out['+t+'].',use:{in:u},regs:'s = '+expr(t),write:[[0,t]]});}
+  HB.journey('#jt',{mats:[mats[0]],out,smem:{in:12},steps:ts});
+}catch(e){console.error(e);}
+try{HB.hierarchy('#mh',['hbm','l2','smem','reg'],{hbm:'in[] and out[]: 16 M floats (64 MB) each',l2:'c_mask[17] in constant cache; halo hits in L1/L2 (variant 4)',smem:'tile[B+2R] (variant 3) or tile[B] (variant 4)',reg:'s, i, tid, k'});}catch(e){console.error(e);}
+/* stepper */
+try{
+  const st=[];for(let i=0;i<N;i++)st.push({title:'Output '+i+' (block '+Math.floor(i/B)+', tid '+(i%B)+')',text:'out['+i+'] = '+expr(i)+'.'});
+  const row=(lab,arr,cls)=>'<div class="row"><span class="lab">'+lab+'</span>'+arr.map((v,j)=>'<span class="cell '+(cls(j)||'')+'">'+v+'</span>').join('')+'</div>';
+  HB.stepper('#stepper',st,i=>{const b=Math.floor(i/B),base=b*B,tid=i%B;const win=j=>j>=i-R&&j<=i+R;
+    let h=row('in[] (HBM)',X,j=>win(j)?'h a':(j>=base-R&&j<base+B+R?'h':'d'));
+    const tile=[];for(let q=0;q<B+2*R;q++)tile.push(at(base-R+q));
+    h+=row('V3 tile[12]',tile,q=>{const j=base-R+q;return (q<R||q>=B+R?'x':'s')+(win(j)?' a':'');});
+    const t4=X.slice(base,base+B);h+=row('V4 tile[8]',t4,q=>'s'+(win(base+q)?' a':''));
+    const miss=[];for(let k=-R;k<=R;k++){const t=tid+k;if(t<0||t>=B)miss.push(i+k);}
+    h+=row('V4 from L1/L2',miss.length?miss.map(j=>(j>=0&&j<N)?'in['+j+']':'0'):['—'],()=>miss.length?'x':'d');
+    h+=row('mask (const)',M,()=>'a');
+    h+=row('out[]',X.map((_,j)=>j<=i?outv(j):'·'),j=>j===i?'r a':j<i?'r':'');
+    $('#sv').innerHTML=h+'<p class="note">Variant 4: '+(miss.length?miss.length+' of 5 values come from outside the tile (global load, cached)':'all 5 values from the tile')+'. Variant 3: all 5 from shared. Naive: 5 global loads.</p>';});
+}catch(e){console.error(e);}
+/* perf */
+try{
+  function perf(){let r=parseInt($('#rr').value,10);if(!(r>=1))r=1;let lb=parseInt($('#bb').value,10);if(!(lb>=5))lb=8;const b=2**lb;$('#ro').textContent=r;$('#bo').textContent=b;
+    const n=1<<24,w=2*r+1,naive=w,tiled=(b+2*Math.min(r,b))/b,l1=1+(r<=b?r*(r+1):b*w)/b,flop=2*w*n,dram=8*n,ai=flop/dram;
+    const t=[['bad','Global loads/output naive',naive.toFixed(0)],['smem','…tiled + halo',tiled.toFixed(3)],['ok','…L1-halo (to L1)',l1.toFixed(3)],
+      ['smem','Shared / block (V3)',((b+2*r)*4)+' B'],['reg','FLOPs (n = 16 M)',(flop/1e6).toFixed(0)+' M'],[ai<30?'hbm':'ok','FLOP / DRAM byte',ai.toFixed(2)]];
+    $('#pf').innerHTML=t.map(x=>'<div class="stat '+x[0]+'"><div class="v">'+x[2]+'</div><div class="k">'+x[1]+'</div></div>').join('');
+    $('#pn').innerHTML='Unique DRAM traffic is ~8 bytes per output for every variant (read in once, write out once) if caches work. The variants differ in how many load <i>instructions</i> hit L1/shared: naive issues '+w+' per output, the tiled kernel '+tiled.toFixed(2)+'. '+(r>b?'R &gt; B: the halo is wider than the block and the simple one-load-per-halo-thread code no longer covers it.':ai<30?'At '+ai.toFixed(1)+' FLOP/B the kernel is memory-bound, so all four land near DRAM bandwidth (as measured).':'Above ~30 FLOP/B the extra load instructions of the naive version start to cost real time; tiling wins.');}
+  $('#rr').addEventListener('input',perf);$('#bb').addEventListener('input',perf);perf();
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','019-Convolution-1D-Naive-vs-Tiled',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

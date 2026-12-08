@@ -50,7 +50,12 @@
 <p><b>Independence</b>: chunk i only touches <code>[i·CHUNK, (i+1)·CHUNK)</code>.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>in[i] lives at <code>i·4 B</code>; a warp reads 32 consecutive floats → coalesced. <code>scaleAdd</code> has no <code>__shared__</code>: HBM → L2/L1 → registers, 200 FMAs on the register, one store. With 4 streams the PCIe copy of chunk s+1 overlaps the kernel on chunk s. Shown: N=2<sup>24</sup> shown as 16, CHUNK shown as 4, in=1.0 as in <code>streams.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
 <div id="hier"></div>
 <svg viewBox="0 0 640 200" width="100%" role="img" aria-label="Pinned host buffers move 16 MiB chunks over PCIe through two copy engines into global memory; each thread loads 4 bytes, does 200 FMA in registers, stores 4 bytes" style="margin-top:12px">
@@ -84,14 +89,14 @@
 <div class="warn">With pageable (malloc) host memory, <code>cudaMemcpyAsync</code> silently goes through a staging buffer and the overlap disappears.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2>
+<section class="card"><h2><span class="n">04</span>Step through</h2>
 <div class="body">
 <div id="step"></div>
 <div id="lanes"></div>
 <div class="legend"><span style="--c:var(--host)">H→D cudaMemcpyAsync</span><span style="--c:var(--smem)">scaleAdd kernel</span><span style="--c:var(--hbm)">D→H cudaMemcpyAsync</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">scaleAdd</span>(<span class="k">const float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> n) {
     <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -120,7 +125,7 @@ CHECK(<span class="f">cudaDeviceSynchronize</span>());</pre>
 <p>Results of A and B are compared bit-for-bit: same math, same order per element.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
 <div class="body">
 <div class="controls">
   <label for="sS">streams: <output id="sO">4</output></label><input type="range" id="sS" min="1" max="16" value="4" aria-label="number of streams">
@@ -137,7 +142,7 @@ CHECK(<span class="f">cudaDeviceSynchronize</span>());</pre>
 <p class="note">Model: three stages H, K, D each split into S equal pieces → time ≈ (H+K+D)/S + (S−1)·max(H,K,D)/S. The longest stage (usually PCIe) sets the floor; more streams only shrink the ramp-up/drain. Real runs also pay per-launch and per-copy overheads, so 4–8 streams is typical.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
 <div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager"><a class="prev" href="../006-Timing-With-Events/index.html"><small>◀ Previous</small>006 · Timing With Events</a><a class="next" href="../008-Histogram/index.html"><small>Next ▶</small>008 · Histogram</a></nav>
@@ -194,6 +199,16 @@ CHECK(<span class="f">cudaDeviceSynchronize</span>());</pre>
     document.getElementById('tMax').textContent = (seq / mx).toFixed(2) + '×'; }
   sS.addEventListener('input', upd); kS.addEventListener('input', upd); upd();
   HB.realRun('#run', '007-Streams', 1);
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=16,C=4;let v=1;for(let k=0;k<200;k++)v=v*1.0001+0.5;const vs=v.toFixed(2);const st=[];
+for(let s=0;s<3;s++){
+ st.push({title:'Stream '+s+': H2D over PCIe',text:'cudaMemcpyAsync(d_in+'+(s*C)+', …, s['+s+']): chunk '+s+' crosses PCIe into HBM'+(s?' while stream '+(s-1)+' runs its kernel':'')+'.',regs:'h_in['+(s*C)+'..'+(s*C+C-1)+'] = 1.0 → HBM'});
+ st.push({title:'Stream '+s+': kernel',text:'Threads load in[i] (coalesced) straight into registers and loop 200×.',load:{in:HB.row(0,s*C,C)},regs:'v = 1.0; 200× v = v·1.0001 + 0.5 → v ≈ '+vs,write:HB.row(0,s*C,C)});}
+st.push({title:'Stream 3 + D2H copies',text:'Last chunk; each stream copies its out chunk back with cudaMemcpyAsync D2H.',load:{in:HB.row(0,12,C)},regs:'out[i] ≈ '+vs+' for all 16',write:HB.row(0,12,C)});
+HB.journey('#journey',{mats:[{name:'in',rows:1,cols:N}],out:{name:'out',rows:1,cols:N},steps:st});
 })();
 </script>
 </body>

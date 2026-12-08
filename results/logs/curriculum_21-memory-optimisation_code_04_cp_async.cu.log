@@ -1,2 +1,2 @@
-classic  0.639 ms  177.2 GB/s  sum=28311552 (expect ~28311552)
-async    0.646 ms  175.3 GB/s  sum=28311552 (expect ~28311552)
+classic  0.698 ms  162.2 GB/s  sum=28311552 (expect ~28311552)
+async    0.699 ms  161.9 GB/s  sum=28311552 (expect ~28311552)

@@ -73,7 +73,11 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives: one radix pass</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>One LSD radix pass of 03_radix_sort.cu (BITS = 4, shift = 0). <code>histKernel</code> counts digit <code>(key &gt;&gt; shift) &amp; 15</code> per block, the counts are exclusive-scanned digit-major, then <code>scatterKernel</code> loads its tile of keys (coalesced, <code>in[blockIdx.x·TILE + t]</code>), keeps the digits in shared <code>dig[TILE]</code>, ranks each key among earlier equal digits (stable) and writes <code>out[offs[d] + rank]</code>: a scattered store. Display: TILE = 256 shown as 8, one block, 8 sample keys.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives: one radix pass</h2>
   <div class="split"><div class="body">
     <svg viewBox="0 0 620 300" width="100%" role="img" aria-labelledby="rdT">
       <title id="rdT">Radix pass: keys from HBM, per-tile histogram in shared memory, digit-major histogram scanned in HBM, stable scatter back to HBM</title>
@@ -110,7 +114,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">03</span>Step through: bitonic sort of [5 2 7 1 6 3 8 4]</h2>
+<section class="card"><h2><span class="n">04</span>Step through: bitonic sort of [5 2 7 1 6 3 8 4]</h2>
   <div class="body">
     <div id="st"></div>
     <div class="rowlab">array after this step (colour = direction of the block this index belongs to; outline = swapped)</div>
@@ -133,7 +137,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
   <div class="split"><div class="body">
 <pre class="code"><span class="k">constexpr int</span> BITS = <span class="s">4</span>, R = <span class="s">1</span> &lt;&lt; BITS, TILE = <span class="s">256</span>;
 
@@ -162,7 +166,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
   <div class="body">
     <div class="controls">
       <label for="lm">n = 2^<output id="lmO"></output></label><input id="lm" type="range" min="4" max="30" value="20">
@@ -190,7 +194,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
   <div class="body"><div class="run" id="run"></div></div>
 </section>
 
@@ -281,6 +285,19 @@
   }
   ['lm','lb','lt','lbw'].forEach(id=>$(id).addEventListener('input',calc));calc();
   HB.realRun('#run','curriculum/36-sorting-algorithms',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const keys=[0x23,0x15,0x33,0x41,0x05,0x13,0x22,0x31],d=keys.map(k=>k&15),hx=k=>'0x'+k.toString(16).padStart(2,'0'),st=[];
+const cnt=Array(16).fill(0);d.forEach(v=>cnt[v]++);const off=[];let run=0;for(let i=0;i<16;i++){off[i]=run;run+=cnt[i];}
+st.push({title:'load tile, dig[t] = key & 15',text:'8 threads read 8 consecutive keys (32 B, coalesced) and publish their digits in shared memory.',load:{keys:ROW(0,0,8)},regs:keys.map((k,t)=>'t'+t+': '+hx(k)+' → digit '+d[t]).join('\n')});
+st.push({title:'histogram (histKernel)',text:'shared-memory atomicAdd into h[16], then hist[digit·gridDim + block] in HBM.',use:{keys:ROW(0,0,8)},regs:[1,2,3,5].map(v=>'count['+v+'] = '+cnt[v]).join('\n')});
+st.push({title:'exclusive scan → offsets',text:'thrust::exclusive_scan over the digit-major histogram gives each (digit, block) its first output slot.',regs:[1,2,3,5].map(v=>'offs['+v+'] = '+off[v]).join('\n')});
+[1,2,3,5].forEach(v=>{const ts=d.map((x,t)=>x===v?t:-1).filter(t=>t>=0),last=ts[ts.length-1];
+ st.push({title:'scatter digit '+v,text:'each thread scans dig[0..t) in shared memory for equal digits (rank), then writes out[offs['+v+'] + rank].',use:{keys:ROW(0,0,last+1)},write:ts.map((t,r)=>[0,off[v]+r]),regs:ts.map((t,r)=>'t'+t+' ('+hx(keys[t])+'): rank '+r+' → out['+(off[v]+r)+']').join('\n')});});
+HB.journey('#jr',{mats:[{name:'keys',rows:1,cols:8}],out:{name:'out',rows:1,cols:8},smem:{keys:8},steps:st});
 })();
 </script>
 </body>

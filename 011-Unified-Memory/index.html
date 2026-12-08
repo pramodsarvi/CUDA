@@ -53,7 +53,12 @@
 <div class="warn">Kernel launches are asynchronous. Without <code>cudaDeviceSynchronize()</code> the CPU could read <code>x</code> while the GPU is still writing it.</div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>x[i] lives at <code>i·4 B</code> in one managed allocation; a warp touches 32 consecutive floats → coalesced. The first time the GPU touches a page that the CPU wrote, the access faults and the driver migrates the page over PCIe into HBM. No <code>__shared__</code>: HBM → L2/L1 → registers. Shown: N=2<sup>24</sup> shown as 16, one 4 KiB page shown as 8 elements, x=1.0 as in <code>unified.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
 <div id="mh"></div>
 </div><div class="side">
 <h3>Where 64 MiB goes</h3>
@@ -65,13 +70,13 @@
 <p><b style="color:var(--host)">PCIe, readback:</b> CPU loop touches all pages → 64 MiB migrate back.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
 <p>16 squares stand for the 16,384 4-KB pages of <code>x</code> (each square ≈ 1,024 pages). Watch where they live.</p>
 <div id="stepper"></div>
 <div class="viz" id="sviz"><div id="v11"></div></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
 <pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">addOne</span>(<span class="k">float</span>* x, <span class="k">int</span> n) {
     <span class="k">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
     <span class="k">int</span> stride = gridDim.x * blockDim.x;
@@ -101,14 +106,14 @@
 <p><b>Hiding the cost</b>: <code>cudaMemPrefetchAsync</code> moves pages ahead of time in bulk; check your toolkit's signature, it changed in recent releases.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
 <div class="controls"><label for="bw11">Interconnect bandwidth (GB/s) <input type="range" id="bw11" min="8" max="64" step="4" value="24"></label><output id="bo11">24</output>
 <label for="hb11">GPU memory <select id="hb11"><option value="300">~300 GB/s (laptop/GDDR6)</option><option value="900" selected>~900 GB/s (GDDR6X)</option><option value="2000">~2 TB/s (HBM2e)</option><option value="3300">~3.3 TB/s (HBM3)</option></select></label></div>
 <div class="grid3" id="p11"></div>
 <p class="note">Estimates only. Real run 1 is usually slower than pure bandwidth because each fault costs tens of microseconds of driver work; batching and prefetching reduce that overhead.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
 <p>Output of <code>011-Unified-Memory</code> from the repo's recorded GPU run.</p>
 <div class="run" id="run"></div>
 </div></section>
@@ -164,6 +169,19 @@ $('#bw11').addEventListener('input',perf);$('#hb11').addEventListener('change',p
 
 }catch(e){console.error(e);}
 try{ HB.realRun('#run','011-Unified-Memory',1); }catch(e){console.error(e);}
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=16,st=[
+ {title:'CPU writes x[] (pages on host)',text:'cudaMallocManaged + x[i]=1.0 on the CPU: every page is resident in host RAM, nothing is in HBM yet.',regs:'x[0..15] = 1.0 (host)'},
+ {title:'Run 1: page fault on page 0',text:'Warp 0 reads x[0..7]; the page is not on the GPU → fault, the driver migrates the whole page over PCIe into HBM, then the load is replayed.',load:{x:HB.row(0,0,8)},regs:'stall: page 0 host → HBM'},
+ {title:'Run 1: add in registers',text:'After migration, an ordinary coalesced load into registers.',use:{x:HB.row(0,0,8)},regs:'x[i] = 1.0 + 1.0 = 2.0',write:HB.row(0,0,8)},
+ {title:'Run 1: page fault on page 1',text:'The next warp faults on page 1 and waits for its migration too: this is why run 1 is slow.',load:{x:HB.row(0,8,8)},regs:'stall: page 1 host → HBM; then x = 2.0'},
+ {title:'Run 1: store',text:'Coalesced stores; pages now resident on the GPU.',use:{x:HB.row(0,8,8)},regs:'x[8..15] = 2.0',write:HB.row(0,8,8)},
+ {title:'Run 2: no faults',text:'Pages already in HBM: plain coalesced loads, pure compute.',load:{x:HB.row(0,0,N)},regs:'x[i] = 2.0 + 1.0 = 3.0',write:HB.row(0,0,N)},
+ {title:'cudaDeviceSynchronize, CPU reads',text:'When the CPU reads x, pages fault back host-side over PCIe.',regs:'x[i] = 3.0 (CPU sees it)'}];
+HB.journey('#journey',{mats:[{name:'x',rows:1,cols:N}],out:{name:'x (after)',rows:1,cols:N},steps:st});
 })();
 </script>
 </body>

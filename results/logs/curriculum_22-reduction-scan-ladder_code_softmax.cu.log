@@ -1,3 +1,3 @@
-3-pass block              0.793 ms     84.7 GB/s (min-traffic basis)  max|err|=3.73e-09 OK
-online block              0.710 ms     94.5 GB/s (min-traffic basis)  max|err|=5.59e-09 OK
-online warp-per-row       0.699 ms     96.0 GB/s (min-traffic basis)  max|err|=5.59e-09 OK
+3-pass block              0.341 ms    197.0 GB/s (min-traffic basis)  max|err|=3.73e-09 OK
+online block              0.337 ms    199.0 GB/s (min-traffic basis)  max|err|=5.59e-09 OK
+online warp-per-row       0.330 ms    203.5 GB/s (min-traffic basis)  max|err|=5.59e-09 OK

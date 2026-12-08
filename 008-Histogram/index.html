@@ -51,7 +51,12 @@
 <p><b>Grid-stride loop</b>: the launch is fixed at 256 blocks; each thread walks <code>i += gridDim.x·blockDim.x</code> = 65,536, so it handles 256 bytes.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>data[i] is one byte at <code>i·1 B</code>; a warp reads 32 consecutive bytes (coalesced, grid-stride). The bytes go HBM → registers (no shared tile for <code>data</code>); the <code>__shared__ local[BINS]</code> histogram is what lives on-chip, and atomics hit it instead of HBM. Shown: 16 bytes from the real formula (i·31 + i/7) % 256, BINS 256 shown as 8 (display bin = value ≫ 5), one block of 8 threads.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
 <div id="hier"></div>
 <svg viewBox="0 0 640 220" width="100%" role="img" aria-label="Data: 16 MiB of bytes read once from global; shared local bins 1 KB per block across 32 banks; 256 per block merged into 1 KB global histogram" style="margin-top:12px">
@@ -82,7 +87,7 @@
 <div class="note">Bank conflicts: two lanes hitting <b>different bins in the same bank</b> serialize; two lanes hitting the <b>same bin</b> serialize in the atomic unit. Data pattern here, <code>(i·31 + i/7) % 256</code>, spreads lanes over many bins.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2>
+<section class="card"><h2><span class="n">04</span>Step through</h2>
 <div class="body">
 <p style="color:var(--mute);font-size:13px">Miniature: 1 block of 8 threads, 8 bins (byte % 8), 16 input values. Each step = one iteration of the grid-stride loop for all 8 threads.</p>
 <div id="step"></div>
@@ -95,7 +100,7 @@
 <div class="legend"><span style="--c:var(--hbm)">byte read this step</span><span style="--c:var(--smem)">shared atomic</span><span style="--c:var(--bad)">same-bin collision (serialized)</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="k">#define</span> BINS <span class="s">256</span>
 <span class="k">#define</span> BLOCK <span class="s">256</span>
@@ -127,7 +132,7 @@
 <p>Both versions are verified against a CPU histogram <code>ref[]</code>.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
 <div class="body">
 <div class="controls"><label for="gS">grid (blocks): <output id="gO">256</output></label><input type="range" id="gS" min="0" max="10" value="8" aria-label="grid size as power of two"></div>
 <div class="grid3">
@@ -141,7 +146,7 @@
 <p class="note">Bottleneck: atomic throughput on hot addresses, not DRAM. More blocks → more merge atomics and more zeroing; fewer blocks → each thread loops longer and the GPU may not be full. 256 blocks of 256 is a reasonable middle.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
 <div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager"><a class="prev" href="../007-Streams/index.html"><small>◀ Previous</small>007 · Streams</a><a class="next" href="../009-Prefix-Scan/index.html"><small>Next ▶</small>009 · Prefix Scan</a></nav>
@@ -207,6 +212,17 @@
     document.getElementById('gU').textContent = g.toLocaleString() + ' (vs 65,536)'; }
   gS.addEventListener('input', upd); upd();
   HB.realRun('#run', '008-Histogram', 1);
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=16,K=8,d=[...Array(N)].map((_,i)=>(i*31+Math.floor(i/7))%256),bin=v=>v>>5,h=Array(K).fill(0);
+const st=[{title:'Zero local[]',text:'Threads clear the shared histogram (not a load from HBM), then __syncthreads().',load:{local:HB.row(0,0,K)},regs:'local[b] = 0'}];
+for(const p of [0,1]){const idx=[...Array(8)].map((_,t)=>p*8+t);idx.forEach(i=>h[bin(d[i])]++);
+ st.push({title:'Pass '+p+': load data['+(p*8)+'..'+(p*8+7)+']',text:'Grid-stride iteration '+p+': one coalesced 8 B read into registers.',load:{data:HB.row(0,p*8,8)},regs:idx.map(i=>d[i]).join(', ')});
+ st.push({title:'Pass '+p+': shared atomics',text:'Each thread does atomicAdd(&local[bin], 1) on shared memory.',use:{local:[...new Set(idx.map(i=>bin(d[i])))].map(b=>[0,b])},regs:idx.slice(0,3).map(i=>'local['+bin(d[i])+']++ ('+d[i]+')').join('; ')+' … → local = ['+h.join(',')+']'});}
+st.push({title:'Merge to global hist',text:'One atomicAdd per non-zero bin to HBM instead of one per byte.',use:{local:HB.row(0,0,K)},regs:'hist[b] += local[b] → ['+h.join(',')+']',write:h.map((c,b)=>c?[0,b]:null).filter(Boolean)});
+HB.journey('#journey',{mats:[{name:'data',rows:1,cols:N,elt:1},{name:'local',rows:1,cols:K}],out:{name:'hist',rows:1,cols:K},smem:{local:K},steps:st});
 })();
 </script>
 </body>

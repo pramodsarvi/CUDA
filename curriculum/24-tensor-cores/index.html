@@ -52,7 +52,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <div class="box"><b>precision_explorer.py</b><span>round-trips values through each format to show range vs precision loss.</span></div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>gemm_wmma</code> (wmma_gemm.cu). <code>load_matrix_sync(a, A + tileM·16·K + k, K)</code> reads a 16×16 half tile whose row r starts at byte <code>2·((tileM·16 + r)·K + k)</code>: 16 rows of 32 contiguous bytes, so each row is one sector-aligned chunk. This kernel loads fragments straight from global memory into registers (no shared-memory staging; ldmatrix_demo.cu shows the shared → fragment path that tuned kernels use). Display: M = N = K = 4, 16×16 fragments shown as 2×2, block (tileM = 0, tileN = 1); A[i][k] = i+k+1, B[k][j] = ±(j+1).</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="body"><div id="mh"></div>
 <p>Key kernel: <code>gemm_wmma</code> (wmma_gemm.cu). Note what it lacks: <b>no shared memory</b>. Each warp loads its fragments straight from global memory, so tiles are re-read by every warp that needs them.</p>
 <div class="flow">
 <div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM: A, B (half)</b><br>per k-step: A 16&times;16&times;2 B = <b>512 B</b>, B <b>512 B</b></div>
@@ -69,13 +73,13 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <div class="cellgrid" id="frag" style="grid-template-columns:repeat(8,minmax(0,40px))"></div>
 <p class="small">PTX ISA fragment layout: lane l holds c0,c1 at row l/4, columns 2&middot;(l%4)+{0,1}, and c2,c3 at row l/4 + 8. Four floats per lane &times; 32 lanes = the 16&times;8 tile.</p></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
 <div><div class="small">A row strip (16 x K), K = 64</div><div class="cellgrid" id="sa" style="grid-template-columns:repeat(4,46px)"></div></div>
 <div><div class="small">B column strip (K x 16)</div><div class="cellgrid" id="sb" style="grid-template-columns:46px"></div></div>
 <div><div class="small">acc fragment (16 x 16, FP32)</div><div class="cellgrid" id="sc" style="grid-template-columns:72px"></div></div>
 </div><div id="st"></div></div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">gemm_wmma</span>(<span class="k">const</span> <span class="k">half</span>* A, <span class="k">const</span> <span class="k">half</span>* B, <span class="k">float</span>* C, <span class="k">int</span> M, <span class="k">int</span> N, <span class="k">int</span> K) {
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div><pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">gemm_wmma</span>(<span class="k">const</span> <span class="k">half</span>* A, <span class="k">const</span> <span class="k">half</span>* B, <span class="k">float</span>* C, <span class="k">int</span> M, <span class="k">int</span> N, <span class="k">int</span> K) {
     <span class="k">int</span> tileN = blockIdx.x, tileM = blockIdx.y;       <span class="c">// one block = one warp = one tile</span>
 <span class="hl">    wmma::fragment&lt;wmma::matrix_a, 16,16,16, <span class="k">half</span>, wmma::row_major&gt; a;</span>
     wmma::fragment&lt;wmma::matrix_b, 16,16,16, <span class="k">half</span>, wmma::row_major&gt; b;
@@ -97,12 +101,12 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <p class="tip">Needs compute capability &ge; 7.0 for WMMA, &ge; 8.0 for mma_ptx/ldmatrix/BF16. Hopper adds warp-group <code>wgmma</code> + TMA; Blackwell adds <code>tcgen05</code> and tensor memory.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="ns">M = N = K = <output id="nsv">4096</output></label><input id="ns" type="range" min="4" max="14" step="1" value="12" aria-label="log2 size">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body"><div class="controls"><label for="ns">M = N = K = <output id="nsv">4096</output></label><input id="ns" type="range" min="4" max="14" step="1" value="12" aria-label="log2 size">
 <label for="dt">input type</label><select id="dt" aria-label="input precision"><option value="4">FP32 / TF32 (4 B)</option><option value="2" selected>FP16 / BF16 (2 B)</option><option value="1">FP8 (1 B)</option><option value="0.5">FP4 (0.5 B)</option></select></div>
 <div class="grid3" style="margin-top:12px"><div class="stat reg"><div class="v" id="t_fl">-</div><div class="k">FLOPs (2N^3)</div></div><div class="stat hbm"><div class="v" id="t_b">-</div><div class="k">min bytes: A,B in + C FP32 out</div></div><div class="stat ok"><div class="v" id="t_ai">-</div><div class="k">ideal AI (FLOP/B)</div></div><div class="stat hbm"><div class="v" id="t_w">-</div><div class="k">gemm_wmma AI from global</div></div><div class="stat reg"><div class="v" id="t_mma">-</div><div class="k">16x16x16 mma_sync calls</div></div><div class="stat smem"><div class="v" id="t_tile">-</div><div class="k">A+B tile bytes per k-step</div></div></div>
 <p class="small" style="margin-top:10px">Halving input bytes doubles intensity and halves memory footprint, which is why decode-time inference loves FP8/FP4 weights. gemm_wmma's global AI is 2&middot;16&middot;16&middot;16 / (2&middot;16&middot;16&middot;bytes) = 16/bytes FLOP/B regardless of N, because it never reuses a tile.</p></div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
 
 <nav class="pager" aria-label="Pager"><a class="prev" href="../23-gemm-ladder/index.html"><small>Previous</small>23 GEMM ladder</a><a class="next" href="../25-cublas-and-cublaslt/index.html"><small>Next</small>25 cuBLAS &amp; cuBLASLt</a></nav>
 </main>
@@ -153,6 +157,18 @@ function perf(){
 $('#ns').addEventListener('input',perf); $('#dt').addEventListener('change',perf); perf();
 }catch(e){console.error(e);}
 try{ HB.realRun("#run","curriculum/24-tensor-cores",2); }catch(e){console.error(e);}
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const A=(i,k)=>i+k+1,B=(k,j)=>(k%2?-1:1)*(j+1);const acc=[[0,0],[0,0]],st=[],tn=1;const show=()=>'acc frag = ['+acc.map(r=>r.join(', ')).join(' | ')+']';
+st.push({title:'fill_fragment(acc, 0)',text:'the accumulator fragment lives in registers spread across the 32 lanes of the warp (8 floats per lane for 16×16).',regs:show()});
+for(let k=0;k<4;k+=2){st.push({title:'load_matrix_sync a, b (k = '+k+')',text:'the warp reads A[0..1]['+k+'..'+(k+1)+'] (ldm = K) and B['+k+'..'+(k+1)+'][2..3] (ldm = N) directly from HBM into fragment registers.',load:{A:R(0,k,2,2),B:R(k,2*tn,2,2)},regs:'a = [['+A(0,k)+','+A(0,k+1)+'],['+A(1,k)+','+A(1,k+1)+']]  b = [['+B(k,2)+','+B(k,3)+'],['+B(k+1,2)+','+B(k+1,3)+']]'});
+ for(let i=0;i<2;i++)for(let j=0;j<2;j++)for(let d=k;d<k+2;d++)acc[i][j]+=A(i,d)*B(d,2*tn+j);
+ st.push({title:'mma_sync (k = '+k+')',text:'one Tensor Core instruction: acc += a·b on the whole tile (real: 16×16×16 = 4096 FMAs).',regs:show()});}
+st.push({title:'store_matrix_sync',text:'C + tileM·16·N + tileN·16, ldm = N, row-major: the fragment goes back to HBM.',write:R(0,2,2,2),regs:'C[0..1][2..3] = '+show().slice(11)});
+HB.journey('#jr',{mats:[{name:'A',rows:4,cols:4,elt:2},{name:'B',rows:4,cols:4,elt:2}],out:{name:'C',rows:4,cols:4},steps:st});
 })();
 </script>
 </body>

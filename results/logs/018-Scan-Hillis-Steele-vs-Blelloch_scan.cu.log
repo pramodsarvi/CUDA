@@ -1,0 +1,12 @@
+in        :  3  1  7  0  4  1  6  3  2  5  1  4  0  2  3  1
+inclusive :  3  4 11 11 15 16 22 25 27 32 33 37 37 39 42 43   (Hillis-Steele)
+exclusive :  0  3  4 11 11 15 16 22 25 27 32 33 37 37 39 42   (Blelloch)
+
+N = 16777216 ints (64 MB)
+Hillis-Steele (inclusive)         1.712 ms     78.4 GB/s effective
+PASS Hillis-Steele (inclusive)    (16777216 elements)
+Blelloch no padding (excl)        1.496 ms     89.7 GB/s effective
+PASS Blelloch no padding (excl)   (16777216 elements)
+Blelloch + CONFLICT_FREE pad      1.383 ms     97.0 GB/s effective
+PASS Blelloch + CONFLICT_FREE pad (16777216 elements)
+ALL PASS

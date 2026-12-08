@@ -26,5 +26,5 @@ top-3 smallest of [13, 6, 9, 2, 14, 5, 10, 1]
   shift=0: hist=[0, 1, 1, 0] chose digit 1, remaining rank=1, prefix=0101
   -> [1, 2, 5] kth = 5
 sample sort
-  sample=[28, 45, 47, 77, 82, 82] splitters=[45, 77] bucket sizes=[15, 17, 8]
+  sample=[8, 45, 46, 67, 71, 80] splitters=[45, 67] bucket sizes=[22, 7, 11]
 ALL CHECKS PASSED

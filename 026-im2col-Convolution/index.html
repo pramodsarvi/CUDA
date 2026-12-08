@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Convolution as GEMM: im2col and Implicit GEMM · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+table.mt{border-collapse:collapse;font:12px var(--mono);margin:4px 14px 8px 0;display:inline-table;vertical-align:top}
+table.mt td{border:1px solid var(--line);padding:3px 7px;text-align:right;min-width:2.4em}
+table.mt caption{font:11px var(--mono);color:var(--mute);text-align:left;padding-bottom:2px}
+table.mt td.a{background:var(--smem-bg);border-color:var(--smem)} table.mt td.b{background:var(--reg-bg);border-color:var(--reg)} table.mt td.o{background:var(--accent-bg);border-color:var(--accent)}
+.mats{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:flex-start}
+h3.jt{margin:16px 0 6px;font-size:15px}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../025-Winograd-Convolution/index.html">← 025 Winograd Convolution</a>
+<a class="nav" href="../curriculum/20-profiling-and-roofline/index.html">Profiling &amp; Roofline →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 026 · Convolution</div>
+<h1>Convolution as GEMM: im2col and Implicit GEMM</h1>
+<p class="lede">Rewrite conv2d as one big matrix multiply. im2col copies every C·KH·KW receptive field into a column of a matrix in HBM, and a tiled GEMM multiplies the filter matrix by it. Implicit GEMM skips the copy and computes the im2col index on the fly inside the tile loader. We compare both with direct convolution.</p>
+<div class="chips"><span class="chip hbm">x, w, y in HBM</span><span class="chip hbm">im2col matrix: 9× the input</span><span class="chip smem">16×16 A/B tiles in shared</span><span class="chip reg">acc in registers</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>Output pixel p of filter k is a dot product of the filter's C·KH·KW weights with the C·KH·KW input values under the window. Stack the filters as rows of <b>W [K × C·9]</b> and the windows as columns of <b>cols [C·9 × N·OH·OW]</b>. Then <b>Y = W · cols</b>, and fast GEMM code can do the work. The catch is that every input pixel appears in up to 9 windows, so the column matrix is about <b>KH·KW = 9× larger</b> than the input.</p>
+<div class="viz"><svg viewBox="0 0 1000 330" role="img" aria-label="im2col: each 3x3 window of the image becomes a column of a 9-row matrix; filters times columns gives outputs; implicit GEMM computes the same column entries on the fly">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8b97a8"/></marker></defs>
+<text x="20" y="20" fill="#8b97a8" font-size="12">image x 4×4 (HBM)</text>
+<g stroke="#2a3342" fill="rgba(224,130,61,.10)">
+<rect x="20" y="30" width="30" height="30"/><rect x="50" y="30" width="30" height="30"/><rect x="80" y="30" width="30" height="30"/><rect x="110" y="30" width="30" height="30"/>
+<rect x="20" y="60" width="30" height="30"/><rect x="50" y="60" width="30" height="30"/><rect x="80" y="60" width="30" height="30"/><rect x="110" y="60" width="30" height="30"/>
+<rect x="20" y="90" width="30" height="30"/><rect x="50" y="90" width="30" height="30"/><rect x="80" y="90" width="30" height="30"/><rect x="110" y="90" width="30" height="30"/>
+<rect x="20" y="120" width="30" height="30"/><rect x="50" y="120" width="30" height="30"/><rect x="80" y="120" width="30" height="30"/><rect x="110" y="120" width="30" height="30"/></g>
+<rect x="20" y="30" width="90" height="90" fill="none" stroke="#2fb67c" stroke-width="3"/><rect x="50" y="30" width="90" height="90" fill="none" stroke="#5b9dff" stroke-width="2" stroke-dasharray="5 3"/>
+<path d="M150 90 L215 90" stroke="#8b97a8" marker-end="url(#ar)"/><text x="155" y="80" fill="#8b97a8" font-size="11">im2col</text>
+<text x="225" y="20" fill="#e0823d" font-size="12">cols [9 × 4] (HBM)</text>
+<g stroke="#2a3342">
+<rect x="225" y="30" width="26" height="243" fill="rgba(47,182,124,.18)" stroke="#2fb67c"/><rect x="255" y="30" width="26" height="243" fill="rgba(91,157,255,.18)" stroke="#5b9dff"/><rect x="285" y="30" width="26" height="243" fill="rgba(224,130,61,.10)"/><rect x="315" y="30" width="26" height="243" fill="rgba(224,130,61,.10)"/></g>
+<text x="238" y="290" fill="#2fb67c" font-size="10" text-anchor="middle">p0</text><text x="268" y="290" fill="#5b9dff" font-size="10" text-anchor="middle">p1</text><text x="298" y="290" fill="#8b97a8" font-size="10" text-anchor="middle">p2</text><text x="328" y="290" fill="#8b97a8" font-size="10" text-anchor="middle">p3</text>
+<text x="225" y="310" fill="#f06b5b" font-size="11">36 floats vs 16 in x (2.25× here; 9× for large images)</text>
+<text x="390" y="20" fill="#c9a227" font-size="12">filters W [K × 9]</text>
+<rect x="390" y="130" width="243" height="26" fill="rgba(201,162,39,.14)" stroke="#c9a227"/><text x="511" y="148" fill="#c9a227" font-size="11" text-anchor="middle">w0 … w8  (one row per filter k)</text>
+<text x="650" y="148" fill="#e6edf3" font-size="16">×</text><text x="670" y="148" fill="#e6edf3" font-size="12">cols  =  Y [K × N·OH·OW]</text>
+<rect x="390" y="180" width="560" height="96" rx="8" fill="rgba(91,157,255,.08)" stroke="#5b9dff"/>
+<text x="402" y="200" fill="#5b9dff" font-size="12">tiled GEMM: per 16-wide step of the reduction dim r</text>
+<text x="402" y="220" fill="#e6edf3" font-size="11">As[16][16] ← W tile      Bs[16][16] ← cols tile   (or computed from x: implicit)</text>
+<text x="402" y="240" fill="#e6edf3" font-size="11">acc += As[ty][u]·Bs[u][tx]   (16 FMAs per sync)</text>
+<text x="402" y="262" fill="#8b97a8" font-size="11">implicit: Bs[ty][tx] = x[n][c][oh+kh−1][ow+kw−1], (c,kh,kw) from r, (n,oh,ow) from p</text>
+<text x="390" y="60" fill="#8b97a8" font-size="11">direct conv: each thread loops c,kh,kw over x and w</text>
+<text x="390" y="78" fill="#8b97a8" font-size="11">(no shared tiles; L1 catches the 9× reuse)</text>
+</svg></div>
+<div class="legend"><span style="--c:var(--hbm)">HBM</span><span style="--c:var(--l2)">filters</span><span style="--c:var(--smem)">shared tiles</span><span style="--c:var(--reg)">registers</span><span style="--c:var(--bad)">size blow-up</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>A <b>4×4 single-channel image</b> and one <b>3×3 filter</b> with no padding give a 2×2 output (4 output pixels). That makes a <b>9×4 column matrix</b>. The GEMM tile here is 3 (reduction) × 4 (columns); the real kernel uses 16×16.</p>
+<h3 class="jt">Phase 1: the im2col kernel (no shared memory)</h3>
+<p>One thread per cols element: it computes (r, p), reads x, and writes cols[r][p]. Loads go HBM → L1/L2 → register → HBM. Each x pixel is read up to 9 times and written up to 9 times.</p>
+<div id="j1"></div>
+<h3 class="jt">Phase 2: tiled GEMM, Y = W × cols</h3>
+<p>Each step stages a W tile and a cols tile in shared memory, then every thread accumulates its output in a register.</p>
+<div id="j2"></div>
+<h3 class="jt">Implicit GEMM: same GEMM, no cols matrix</h3>
+<p>The B-tile loader computes <code>x[oh+kh][ow+kw]</code> from (r, p) and reads x directly into Bs. The 9×4 matrix is never written to HBM. Bs still has 12 entries per step, but some are the same x pixel, so the shared panel shows fewer distinct slots.</p>
+<div id="j3"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Bytes for the real run (N=4, C=64, 56×56, K=128)</h3>
+<p><b style="color:var(--hbm)">x</b>: 4·64·56²·4 B = 3.21 MB. <b style="color:var(--hbm)">y</b>: 4·128·56²·4 B = 6.42 MB. <b style="color:var(--l2)">w</b>: 128·576·4 B = 295 KB.</p>
+<p><b style="color:var(--bad)">cols</b>: [576 × 12544] floats = <b>28.9 MB</b>, which is 9.0× x. It is written once by im2col and read once by the GEMM: 58 MB of extra traffic.</p>
+<p><b style="color:var(--smem)">GEMM shared</b>: As[16][17] + Bs[16][17] = 2.2 KB per 256-thread block.</p>
+<p><b style="color:var(--reg)">Registers</b>: one accumulator per thread. For implicit GEMM, the index math (c, kh, kw, n, oh, ow) needs divides and mods in every tile load.</p>
+<div class="note">Production libraries (cuDNN, CUTLASS) mostly use implicit GEMM with tensor cores. They precompute the index increments so the loader needs no divisions.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
+<p>im2col for the 4×4 image, one output pixel at a time: the window (green) becomes a column, and the column's dot product with the filter row gives the output value.</p>
+<div id="stepper"></div>
+<div id="sv" class="viz mats"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="c">// value of the virtual im2col matrix at (row r, column p)</span>
+<span class="k">__device__</span> <span class="k">float</span> <span class="f">im2col_at</span>(<span class="k">const float</span>* x, <span class="k">int</span> r, <span class="k">int</span> p) {
+<span class="hl">    <span class="k">int</span> c = r / 9, kh = (r / 3) % 3, kw = r % 3;</span>
+<span class="hl">    <span class="k">int</span> n = p / (OH*OW), oh = (p / OW) % OH, ow = p % OW;</span>
+    <span class="k">int</span> ih = oh + kh - PAD, iw = ow + kw - PAD;
+    <span class="k">return</span> (ih,iw inside) ? x[((n*C + c)*H + ih)*W + iw] : 0.f;
+}
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">im2col</span>(<span class="k">const float</span>* x, <span class="k">float</span>* cols) {   <span class="c">// materialise</span>
+    <span class="k">size_t</span> e = blockIdx.x * blockDim.x + threadIdx.x;
+<span class="hl">    cols[e] = im2col_at(x, e / P, e % P);       <span class="c">// 28.9 MB written</span></span>
+}
+<span class="k">template</span> &lt;<span class="k">bool</span> IMPLICIT&gt;
+<span class="k">__global__</span> <span class="k">void</span> <span class="f">gemm_conv</span>(<span class="k">const float</span>* Wm, <span class="k">const float</span>* B, <span class="k">const float</span>* x, <span class="k">float</span>* y) {
+    <span class="k">__shared__</span> <span class="k">float</span> As[T][T+1], Bs[T][T+1];
+    <span class="k">for</span> (<span class="k">int</span> r0 = 0; r0 &lt; KDIM; r0 += T) {
+        As[ty][tx] = Wm[k*KDIM + r0 + tx];
+<span class="hl">        Bs[ty][tx] = IMPLICIT ? im2col_at(x, r0 + ty, p)</span>
+<span class="hl">                              : B[(r0 + ty)*P + p];</span>
+        __syncthreads();
+        <span class="k">for</span> (<span class="k">int</span> u = 0; u &lt; T; u++) acc += As[ty][u] * Bs[u][tx];
+        __syncthreads();
+    }
+    y[(n*KO + k)*OH*OW + q] = acc;                <span class="c">// GEMM column p -&gt; NCHW</span>
+}</pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>Row index r</b> enumerates (c, kh, kw), so W[k][r] is exactly the flattened weight tensor w[k][c][kh][kw]. No reshuffle is needed.</p>
+<p><b>Column index p</b> enumerates (n, oh, ow). Consecutive threads (tx) take consecutive p, so both the cols loads and the y stores are coalesced.</p>
+<p><b>One template, two loaders</b>: the only difference between im2col+GEMM and implicit GEMM is where Bs comes from. Both versions see the same tile, so the arithmetic is identical.</p>
+<p><b>Padding</b>: out-of-image positions return 0. The materialised matrix stores those zeros explicitly.</p>
+<p><b>Direct</b>: one thread per output looping over 576 (c, kh, kw) taps with bounds checks. It does the same FLOPs with no tiling, and relies on L1 for reuse.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
+<div class="controls"><label for="cc">C <input type="range" id="cc" min="0" max="9" value="6"></label><output id="co">64</output>
+<label for="hh">H = W <input type="range" id="hh" min="3" max="8" value="6"></label><output id="ho">64</output>
+<label for="kk">K <input type="range" id="kk" min="0" max="9" value="7"></label><output id="ko">128</output></div>
+<div class="grid3" id="pf"></div>
+<p class="note" id="pn"></p>
+<p>Measured on the RTX 4070 Laptop (N=4, C=64, 56², K=128): direct <b>2.315 ms</b>, im2col+GEMM <b>2.428 ms</b> (the im2col kernel alone takes 0.132 ms writing 28.9 MB at 219 GB/s), implicit GEMM <b>2.217 ms</b> (834 GFLOP/s). All three are limited by the simple 16×16 one-output-per-thread inner loop. A register-blocked or tensor-core GEMM would make the im2col copy a much larger share of the time.</p>
+</div></section>
+
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>026-im2col-Convolution</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../025-Winograd-Convolution/index.html"><small>← Previous</small>025 Winograd Convolution</a>
+<a class="next" href="../curriculum/20-profiling-and-roofline/index.html"><small>Next →</small>Profiling &amp; Roofline</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+try{ HB.hierarchy('#mh',['hbm','l2','smem','reg'],{hbm:'x 3.2 MB, w 0.3 MB, y 6.4 MB, plus cols 28.9 MB (im2col only)',smem:'As[16][17], Bs[16][17] GEMM tiles (none in direct or im2col kernels)',reg:'acc per thread; implicit loader index math'}); }catch(e){console.error(e);}
+const X=[];for(let i=0;i<4;i++){X.push([]);for(let j=0;j<4;j++)X[i].push((i*4+j*3)%7-3);}
+const Wf=[1,0,-1,2,0,-2,1,0,-1];
+const pos=p=>[Math.floor(p/2),p%2];
+const colv=(r,p)=>{const [oh,ow]=pos(p);return X[oh+Math.floor(r/3)][ow+r%3];};
+const yv=p=>Wf.reduce((s,w,r)=>s+w*colv(r,p),0);
+try{
+  const st=[];
+  for(let p=0;p<4;p++){const [oh,ow]=pos(p);
+    st.push({title:'Column p='+p+' (oh='+oh+', ow='+ow+')',text:'9 threads (r = 0..8) each read one x pixel of the 3×3 window at ('+oh+','+ow+') and write it to cols[r]['+p+']. No shared memory: HBM → register → HBM.'+(p?' Pixels shared with earlier windows are read again.':''),load:{x:HB.rect(oh,ow,3,3)},write:HB.col(p,0,9),regs:'cols[0..8]['+p+'] = ['+Array.from({length:9},(_,r)=>colv(r,p)).join(', ')+']'});}
+  HB.journey('#j1',{mats:[{name:'x',rows:4,cols:4}],out:{name:'cols',rows:9,cols:4},smem:{},steps:st});
+}catch(e){console.error(e);}
+try{
+  const st=[],acc=[0,0,0,0];
+  for(let r0=0;r0<9;r0+=3){
+    st.push({title:'r0='+r0+': load tiles',text:'As ← W[0]['+r0+'..'+(r0+2)+'] and Bs ← cols['+r0+'..'+(r0+2)+'][0..3], coalesced along p, then __syncthreads().',load:{W:HB.row(0,r0,3),cols:HB.rect(r0,0,3,4)},regs:'As = ['+Wf.slice(r0,r0+3)+']\nBs = '+[0,1,2].map(u=>'['+[0,1,2,3].map(p=>colv(r0+u,p))+']').join(' ')});
+    const terms=[0,1,2,3].map(p=>{const t=[0,1,2].map(u=>Wf[r0+u]+'·'+colv(r0+u,p)).join(' + ');[0,1,2].forEach(u=>acc[p]+=Wf[r0+u]*colv(r0+u,p));return 'acc'+p+' += '+t+' → '+acc[p];});
+    st.push({title:'r0='+r0+': accumulate',text:'Thread p reads As[0][u] (a broadcast) and Bs[u][p] from shared memory, for u = 0..2.',use:{W:HB.row(0,r0,3),cols:HB.rect(r0,0,3,4)},regs:terms.join('\n')});
+  }
+  st.push({title:'Store y',text:'Each thread writes its accumulator: GEMM column p maps to output pixel (p/2, p%2).',write:HB.rect(0,0,1,4),regs:'y = ['+acc.join(', ')+']  (= y[0][0], y[0][1], y[1][0], y[1][1])'});
+  HB.journey('#j2',{mats:[{name:'W',rows:1,cols:9},{name:'cols',rows:9,cols:4}],out:{name:'y',rows:1,cols:4},smem:{W:3,cols:12},steps:st});
+}catch(e){console.error(e);}
+try{
+  const st=[];
+  for(let r0=0;r0<9;r0+=3){const kh=r0/3,cells=[];
+    for(let u=0;u<3;u++)for(let p=0;p<4;p++){const [oh,ow]=pos(p);cells.push([oh+kh,ow+u]);}
+    st.push({title:'r0='+r0+' (kh='+kh+'): implicit load',text:'Thread (ty=u, tx=p) computes kh='+kh+', kw=u, oh, ow from (r0+u, p) and loads x[oh+'+kh+'][ow+u] directly into Bs[u][p]. 12 loads but only '+new Set(cells.map(c=>c.join())).size+' distinct pixels (L1 merges the repeats).',load:{W:HB.row(0,r0,3),x:cells},regs:'Bs = '+[0,1,2].map(u=>'['+[0,1,2,3].map(p=>colv(r0+u,p))+']').join(' ')+'\n(same tile as the materialised version)'});
+    st.push({title:'r0='+r0+': accumulate',text:'This is the same inner loop as the im2col+GEMM version.',use:{W:HB.row(0,r0,3),x:cells},regs:'acc[p] += Σu As[0][u]·Bs[u][p]'});
+  }
+  st.push({title:'Store y',text:'The output is identical, and the 9×4 cols matrix was never written to HBM.',write:HB.rect(0,0,1,4),regs:'y = ['+[0,1,2,3].map(yv).join(', ')+']'});
+  HB.journey('#j3',{mats:[{name:'W',rows:1,cols:9},{name:'x',rows:4,cols:4}],out:{name:'y',rows:1,cols:4},smem:{W:3,x:12},steps:st});
+}catch(e){console.error(e);}
+try{
+  const sv=$('#sv');
+  const steps=[0,1,2,3].map(p=>{const [oh,ow]=pos(p);return {title:'Output p='+p,text:'Window at ('+oh+','+ow+') → column '+p+' → y['+oh+']['+ow+'] = Σ w·col = '+yv(p)};});
+  steps.push({title:'Whole matrix',text:'All 4 columns: cols is 9×4 = 36 floats for a 16-float image. Y = W·cols = ['+[0,1,2,3].map(yv).join(', ')+'].'});
+  function draw(i){
+    const cur=i<4?i:-1,[oh,ow]=cur>=0?pos(cur):[-9,-9];
+    let h='<table class="mt"><caption>x (4×4)</caption>'+X.map((r,a)=>'<tr>'+r.map((v,b)=>'<td class="'+(a>=oh&&a<oh+3&&b>=ow&&b<ow+3?'a':'')+'">'+v+'</td>').join('')+'</tr>').join('')+'</table>';
+    h+='<table class="mt"><caption>cols (9×4)</caption>'+Array.from({length:9},(_,r)=>'<tr>'+[0,1,2,3].map(p=>'<td class="'+(p===cur||i===4?'b':'')+'">'+(p<=i?colv(r,p):'·')+'</td>').join('')+'</tr>').join('')+'</table>';
+    h+='<table class="mt"><caption>w (filter row)</caption><tr>'+Wf.map(w=>'<td>'+w+'</td>').join('')+'</tr></table>';
+    h+='<table class="mt"><caption>y (2×2)</caption>'+[0,1].map(a=>'<tr>'+[0,1].map(b=>{const p=a*2+b;return '<td class="'+(p===cur?'o':'')+'">'+(p<=i?yv(p):'·')+'</td>';}).join('')+'</tr>').join('')+'</table>';
+    sv.innerHTML=h;
+  }
+  HB.stepper('#stepper',steps,draw);
+}catch(e){console.error(e);}
+try{
+  function perf(){
+    const C=2**(+$('#cc').value),H=2**(+$('#hh').value),K=2**(+$('#kk').value),N=4;$('#co').textContent=C;$('#ho').textContent=H;$('#ko').textContent=K;
+    const P=N*H*H,KD=C*9,flop=2*K*KD*P,bx=4*N*C*H*H,bw=4*K*KD,by=4*K*P,bc=4*KD*P;
+    const mb=x=>(x/1e6).toFixed(x<1e6?3:1)+' MB';
+    const t=[['hbm','input x',mb(bx)],['bad','im2col matrix',mb(bc)+' ('+(bc/bx).toFixed(1)+'×)'],['reg','GFLOP',(flop/1e9).toFixed(3)],
+      ['ok','intensity implicit/direct',(flop/(bx+bw+by)).toFixed(1)+' FLOP/B'],['hbm','intensity im2col+GEMM',(flop/(bx+bw+by+2*bc)).toFixed(1)+' FLOP/B'],['smem','GEMM shape',K+'×'+KD+' · '+KD+'×'+P]];
+    $('#pf').innerHTML=t.map(x=>'<div class="stat '+x[0]+'"><div class="v">'+x[2]+'</div><div class="k">'+x[1]+'</div></div>').join('');
+    $('#pn').innerHTML='The column matrix costs an extra '+mb(2*bc)+' of traffic (one write, one read) and '+mb(bc)+' of memory. Its size does not depend on K, so with few filters (small K) the copy dominates, while with many filters it is amortised. Implicit GEMM always keeps the compulsory traffic (N=4 batch assumed).';
+  }
+  ['#cc','#hh','#kk'].forEach(s=>$(s).addEventListener('input',perf));perf();
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','026-im2col-Convolution',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

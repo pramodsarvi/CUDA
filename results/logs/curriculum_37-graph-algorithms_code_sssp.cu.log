@@ -1,2 +1,2 @@
 graph: n=500000  stored edges m=3999996  avg deg=8.00  max deg=25
-rounds=22  vertex-pops=1281072 (n=500000; pops/n>1 means re-relaxation)  84.619 ms  PASS
+rounds=22  vertex-pops=1268124 (n=500000; pops/n>1 means re-relaxation)  2.395 ms  PASS

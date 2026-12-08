@@ -1,4 +1,4 @@
-float : 6.938 ms 77.4 GB/s
-float2: 6.628 ms 81.0 GB/s
-float4: 6.729 ms 79.8 GB/s
-f4+tail: 6.732 ms 79.7 GB/s
+float : 2.721 ms 197.3 GB/s
+float2: 2.721 ms 197.3 GB/s
+float4: 2.656 ms 202.2 GB/s
+f4+tail: 2.481 ms 216.4 GB/s

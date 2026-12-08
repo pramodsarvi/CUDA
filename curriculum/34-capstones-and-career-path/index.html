@@ -44,7 +44,11 @@ svg{max-width:100%;height:auto;display:block}
   <p class="tip">Plus <code>rubric_scorer.py</code>: correctness 25 · performance 25 · profiling 20 · engineering 15 · write-up 15. ≥ 70% = "Solid intermediate" (the module's own heuristic).</p>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>sgemm_v1</code> (capstone_b_gemm_vs_cublas.cu). Tile load: <code>idx = tid + i·256</code>, A element <code>Ab[(idx/BK)·K + k0 + idx%BK]</code> (8 floats = 32 B per row of the slab) stored transposed into <code>As[idx%BK][idx/BK]</code>, and B element <code>Bb[(k0 + idx/BN)·N + idx%BN]</code> (256 contiguous bytes). Because As is transposed, the compute loop's <code>As[kk][ty·4+i]</code> reads are contiguous. Display: M = N = K = 4, BM = BN = 64 shown as 4, BK = 8 shown as 2, 4×4 per thread shown as 2×2; following thread (ty = 1, tx = 1); A[i][k] = i+k+1, B[k][j] = ±(j+1).</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
   <p>Capstone B's starting kernel <code>sgemm_v1</code> (fp32), per block of 256 threads and per BK = 8 step:</p>
   <svg viewBox="0 0 620 290" role="img" aria-labelledby="t2"><title id="t2">sgemm_v1 data flow: A and B tiles from HBM to shared memory As and Bs, fragments to registers, 4 by 4 accumulator, C written once</title>
@@ -74,13 +78,13 @@ svg{max-width:100%;height:auto;display:block}
   <p class="note">Capstones C and D live at the other end of the roofline: decode attention and INT4 GEMV read every byte once (≈ 1 FLOP/B), so their score is "% of peak HBM bandwidth", not FLOP/s.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through: the GEMM ladder</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through: the GEMM ladder</h2><div class="body">
   <p>The rungs Capstone B asks you to climb. Each rung attacks a specific bottleneck at a specific memory level; reuse = FMAs per value loaded.</p>
   <svg viewBox="0 0 700 200" role="img" aria-labelledby="t3"><title id="t3">Seven rungs of the GEMM optimisation ladder with the current rung highlighted</title><g id="lad"></g></svg>
   <div id="st"></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="c">// capstone_b_gemm_vs_cublas.cu — the starting rung</span>
 <span class="k">constexpr int</span> BM = <span class="s">64</span>, BN = <span class="s">64</span>, BK = <span class="s">8</span>;   <span class="c">// 256 threads, each 4x4 outputs</span>
@@ -115,7 +119,7 @@ svg{max-width:100%;height:auto;display:block}
   <p class="warn">The kernel assumes M, N multiples of 64 and K of 8; adding bounds checks is part of the correctness score.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
   <h3 style="margin:0 0 8px;font-size:15px">GEMM roofline for your capstone</h3>
   <div class="controls">
     <label>M=N=K <input type="range" id="n" min="128" max="8192" step="128" value="4096" aria-label="matrix size"><output id="no"></output></label>
@@ -136,7 +140,7 @@ svg{max-width:100%;height:auto;display:block}
   </div>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager">
   <a class="prev" href="../33-multi-gpu-and-distributed-inference/index.html"><small>◀ Previous</small>33 · Multi-GPU and distributed inference</a>
@@ -195,6 +199,17 @@ svg{max-width:100%;height:auto;display:block}
     $('r3').textContent=(0.5+4/128).toFixed(3)+' B';}
   CR.forEach(function(c,i){$('rc'+i).addEventListener('input',score);});score();
   HB.realRun('#run','curriculum/34-capstones-and-career-path',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const A=(i,k)=>i+k+1,B=(k,j)=>(k%2?-1:1)*(j+1);const acc=[[0,0],[0,0]],st=[];const show=()=>'acc = ['+acc.map(r=>r.join(', ')).join(' | ')+']';
+for(let k0=0;k0<4;k0+=2){st.push({title:'k0 = '+k0+': load As (transposed), Bs',text:'each thread copies 2 elements of A and 2 of B; A goes into As[k][m] so the inner loop reads along m.',load:{A:R(0,k0,4,2),B:R(k0,0,2,4)},regs:'As['+k0+'..'+(k0+1)+'][0..3] ← A[0..3]['+k0+'..'+(k0+1)+']ᵀ'});
+ for(let kk=k0;kk<k0+2;kk++){const ra=[A(2,kk),A(3,kk)],rb=[B(kk,2),B(kk,3)];for(let i=0;i<2;i++)for(let j=0;j<2;j++)acc[i][j]+=ra[i]*rb[j];
+  st.push({title:'kk = '+(kk-k0)+': ra, rb → 4 FMAs',text:'ra[i] = As[kk][ty·2+i], rb[j] = Bs[kk][tx·2+j]: both contiguous in shared memory.',use:{A:[[2,kk],[3,kk]],B:[[kk,2],[kk,3]]},regs:'ra = ['+ra+']  rb = ['+rb+']\n'+show()});}}
+st.push({title:'store C[2..3][2..3]',text:'C[(by·BM + ty·4 + i)·N + bx·BN + tx·4 + j] = acc[i][j].',write:R(2,2,2,2),regs:show()});
+HB.journey('#jr',{mats:[{name:'A',rows:4,cols:4},{name:'B',rows:4,cols:4}],out:{name:'C',rows:4,cols:4},smem:{A:8,B:8},steps:st});
 })();
 </script>
 </body>

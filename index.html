@@ -228,6 +228,16 @@ make serve                <span class="c"># python3 -m http.server 8000</span>
     ['015','015-Bitonic-Sort','Bitonic sort','A sorting network: fixed compare pairs, every stage fully parallel.','hbm smem'],
     ['016','016-Stream-Compaction','Stream compaction','Filter in order: compute each output position with a scan.','hbm smem'],
     ['017','017-Game-of-Life','Game of Life','2D stencil with double buffering: every cell updates at once.','hbm smem']]},
+   {t:'Part I-B · Core Algorithms & Deep-Learning Kernels',d:'Examples 018–026: classic parallel algorithms and the kernels inside every neural network, each compared variant by variant.',items:[
+    ['018','018-Scan-Hillis-Steele-vs-Blelloch','Hillis-Steele vs Blelloch scan','Step-efficient vs work-efficient prefix sum, with bank-conflict padding.','hbm smem reg'],
+    ['019','019-Convolution-1D-Naive-vs-Tiled','1D convolution: naive vs tiled','Global reads vs constant mask vs shared-memory tile with halo.','hbm smem reg'],
+    ['020','020-Coalesced-Matrix-Multiply','Coalesced matrix multiply','Thread mapping decides memory transactions: bad vs coalesced vs tiled.','hbm smem reg'],
+    ['021','021-Online-Softmax','Online softmax','Running max and rescaled sum: softmax in fewer HBM passes.','hbm reg'],
+    ['022','022-Normalization-Batch-Instance-Layer','BatchNorm · InstanceNorm · LayerNorm','Same math, different reduction axes over an NCHW tensor.','hbm smem reg'],
+    ['023','023-Kernel-Fusion','Kernel fusion','Keep intermediates in registers: unfused vs fused epilogue vs fully fused.','hbm smem reg'],
+    ['024','024-FlashAttention-1-2-3','FlashAttention 1 · 2 · 3','Tiled attention that never writes the N×N matrix to HBM.','hbm smem reg'],
+    ['025','025-Winograd-Convolution','Winograd convolution','F(2×2,3×3): fewer multiplies via input/filter/output transforms.','hbm smem reg'],
+    ['026','026-im2col-Convolution','im2col convolution','Unroll patches into a matrix and run GEMM, or do it implicitly.','hbm smem reg']]},
    {t:'Part II · Performance Engineering',d:'Curriculum 20–27: measure, then climb the optimisation ladders.',items:[
     ['20','curriculum/20-profiling-and-roofline','Profiling & roofline','Answer "how fast, what limits it, how far from peak" with evidence.','hbm l2 smem'],
     ['21','curriculum/21-memory-optimisation','Memory optimisation','Coalescing, vector loads, caching: most inference kernels are memory-bound.','hbm l2 smem'],

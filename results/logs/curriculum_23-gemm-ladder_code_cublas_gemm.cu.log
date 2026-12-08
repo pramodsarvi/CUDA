@@ -1,4 +1,4 @@
 size 4096^3
- FP32 sgemm      :   50.111 ms     2742.7 GFLOP/s
- TF32 (GemmEx)   :   32.427 ms     4238.5 GFLOP/s
- FP16 (GemmEx)   :   15.753 ms     8724.4 GFLOP/s
+ FP32 sgemm      :   16.536 ms     8311.6 GFLOP/s
+ TF32 (GemmEx)   :    9.374 ms    14662.4 GFLOP/s
+ FP16 (GemmEx)   :    3.084 ms    44560.5 GFLOP/s

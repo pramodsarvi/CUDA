@@ -1,4 +1,4 @@
-FP8 E4M3 GEMM 4096^3: 5.923 ms, 23.2 TFLOP/s
+FP8 E4M3 GEMM 4096^3: 1.542 ms, 89.1 TFLOP/s
 Compare with 02_gemmex_precisions BF16 on the same GPU: FP8 should be up to ~2x faster at best.
 D[0,0]: fp8 path 1368.0000 vs fp32 ref 1365.0749
 D[511,1237]: fp8 path -57.5000 vs fp32 ref -57.4698

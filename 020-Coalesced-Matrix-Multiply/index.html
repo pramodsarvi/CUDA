@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coalesced Matrix Multiply · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.mg{display:inline-grid;grid-template-columns:repeat(8,22px);gap:2px;margin:4px 12px 4px 0;vertical-align:top}
+.mg span{width:22px;height:20px;display:flex;align-items:center;justify-content:center;font:10px var(--mono);border:1px solid var(--line);border-radius:3px;background:var(--panel2)}
+.mg span.a{background:var(--hbm-bg);border-color:var(--hbm)} .mg span.o{background:var(--accent-bg);border-color:var(--accent)}
+.mgw{display:inline-block;vertical-align:top;margin-right:14px} .mgw .lab{font:11px var(--mono);color:var(--mute)}
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../019-Convolution-1D-Naive-vs-Tiled/index.html">← 019 Convolution 1D: Naive vs Tiled</a>
+<a class="nav" href="../021-Online-Softmax/index.html">021 Online Softmax →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 020 · Memory coalescing</div>
+<h1>Coalesced Matrix Multiply</h1>
+<p class="lede">The same naive C = A·B, launched with two different thread mappings, runs 8× apart. When consecutive lanes walk down a column, every load splits into 32 separate 32-byte sectors; when they walk along a row, one 128-byte line serves the whole warp. Shared-memory tiling then adds reuse on top.</p>
+<div class="chips"><span class="chip hbm">A, B, C in global</span><span class="chip l2">32 B sectors via L2</span><span class="chip smem">As/Bs 32×32 tiles</span><span class="chip reg">acc per thread</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>A warp's 32 loads are <b>coalesced</b> into as few 32-byte <b>sectors</b> as possible (four sectors = one 128-byte cache line). Row-major storage means <code>A[r][k]</code> and <code>A[r+1][k]</code> are N·4 bytes apart. So the mapping decides the sector count per warp per k-step:</p>
+<div class="viz" id="idea"></div>
+<div class="legend"><span style="--c:var(--hbm)">sector fetched</span><span style="--c:var(--reg)">warp lanes</span><span style="--c:var(--smem)">shared tile</span><span style="--c:var(--accent)">C written</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>8×8 float matrices; a row is 8·4 B = 32 B = exactly one sector. One 8-lane "warp" computes 8 outputs. Watch the HBM strip: count the separate 32 B groups each step lights.</p>
+<h3>A · Bad mapping: threadIdx.x → row (no shared memory)</h3>
+<div id="j1"></div>
+<h3>B · Coalesced mapping: threadIdx.x → column (no shared memory)</h3>
+<div id="j2"></div>
+<h3>C · Shared-memory tiles (display TILE = 4, real TILE = 32)</h3>
+<div id="j3"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Per warp per k-step (real 32 lanes, N = 1024)</h3>
+<p><b style="color:var(--bad)">Bad map:</b> A: 32 lanes × different rows → <b>32 sectors</b> (1,024 B fetched for 128 B used). B[k][col]: same address → 1 sector. C store at the end: 32 sectors.</p>
+<p><b style="color:var(--accent)">Coalesced:</b> A[row][k]: broadcast → 1 sector. B[k][col…col+31]: 128 B → <b>4 sectors</b>. C store: 4 sectors.</p>
+<p><b style="color:var(--smem)">Tiled 32:</b> per tile phase each warp loads one 128 B row of A and of B (4 + 4 sectors) into <code>As</code>/<code>Bs</code> (8 KB per block), then does 32 k-steps from shared memory: As[ty][k] broadcast, Bs[k][tx] 32 different banks.</p>
+<p><b style="color:var(--reg)">Registers:</b> acc, row, col, k (+ loop unrolling temporaries).</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
+<p>The k-loop of the 8-lane warp for both mappings, with the running sums. Highlighted cells are the ones fetched this k-step.</p>
+<div id="stepper"></div>
+<div class="viz" id="sv"></div>
+</div></section>
+
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="c">// bad: lanes walk down rows</span>
+<span class="hl"><span class="k">int</span> row = blockIdx.x * blockDim.x + threadIdx.x;</span>
+<span class="k">int</span> col = blockIdx.y * blockDim.y + threadIdx.y;
+<span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; n; k++)
+<span class="hl">    acc += A[row * n + k] * B[k * n + col];   <span class="c">// A stride = n*4 B</span></span>
+C[row * n + col] = acc;                        <span class="c">// strided store</span>
+
+<span class="c">// coalesced: lanes walk along a row</span>
+<span class="hl"><span class="k">int</span> col = blockIdx.x * blockDim.x + threadIdx.x;</span>
+<span class="k">int</span> row = blockIdx.y * blockDim.y + threadIdx.y;
+<span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; n; k++)
+<span class="hl">    acc += A[row * n + k] * B[k * n + col];   <span class="c">// A bcast, B contiguous</span></span>
+
+<span class="c">// tiled</span>
+<span class="k">__shared__ float</span> As[TILE][TILE], Bs[TILE][TILE];
+<span class="k">for</span> (<span class="k">int</span> t = 0; t &lt; n / TILE; t++) {
+<span class="hl">    As[ty][tx] = A[row * n + t * TILE + tx];</span>
+<span class="hl">    Bs[ty][tx] = B[(t * TILE + ty) * n + col];</span>
+    __syncthreads();
+    <span class="k">for</span> (<span class="k">int</span> k = 0; k &lt; TILE; k++) acc += As[ty][k] * Bs[k][tx];
+    __syncthreads();
+}</pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p>The two naive kernels differ in <b>two lines</b>: which index gets <code>threadIdx.x</code>. Lanes of a warp are consecutive in x first.</p>
+<p>Block shape (32, 8): a warp is one x-row of the block, i.e. 32 consecutive x indices with the same y.</p>
+<p>In the bad kernel, L1 eventually reuses some A lines across k (each 128 B line holds 32 k-values for one row), which is why it is "only" 8× slower, not 32×.</p>
+<p><b>Measured</b> (RTX 4070 Laptop, N = 1024): bad 19.50 ms (110 GFLOP/s), coalesced 2.35 ms (916 GFLOP/s), tiled 1.87 ms (1,149 GFLOP/s).</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
+<div class="controls"><label for="ln">log<sub>2</sub> N <input type="range" id="ln" min="7" max="13" value="10"></label><output id="lno">1024</output></div>
+<div class="grid3" id="pf"></div>
+<p class="note" id="pn"></p>
+</div></section>
+
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>020-Coalesced-Matrix-Multiply</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../019-Convolution-1D-Naive-vs-Tiled/index.html"><small>← Previous</small>019 Convolution 1D: Naive vs Tiled</a>
+<a class="next" href="../021-Online-Softmax/index.html"><small>Next →</small>021 Online Softmax</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+const n=8,A=[],B=[];for(let i=0;i<n;i++){A.push([]);B.push([]);for(let j=0;j<n;j++){A[i].push((i+2*j)%5);B[i].push((3*i+j)%4);}}
+const Cv=(r,c,kmax)=>{let s=0;for(let k=0;k<=kmax;k++)s+=A[r][k]*B[k][c];return s;};
+/* idea */
+try{
+  let s='<svg viewBox="0 0 960 400" role="img" aria-label="Bad mapping touches 32 sectors per warp load; coalesced mapping touches 4">';
+  const grid=(x0,y0,hl,lab)=>{let o='<text x="'+x0+'" y="'+(y0-8)+'" fill="#8b97a8" font-size="11">'+lab+'</text>';for(let r=0;r<8;r++)for(let c=0;c<8;c++){const on=hl(r,c);o+='<rect x="'+(x0+c*20)+'" y="'+(y0+r*20)+'" width="18" height="18" rx="2" fill="'+(on?'rgba(240,107,91,.4)':'rgba(255,255,255,.03)')+'" stroke="'+(on?'#f06b5b':'#2a3442')+'"/>';}return o;};
+  const sect=(x0,y0,cnt,lab)=>{let o='<text x="'+x0+'" y="'+(y0-6)+'" fill="#8b97a8" font-size="11">'+lab+'</text>';for(let i=0;i<32;i++){const on=i<cnt;o+='<rect x="'+(x0+i*11)+'" y="'+y0+'" width="9" height="18" rx="2" fill="'+(on?'rgba(240,107,91,.45)':'rgba(255,255,255,.03)')+'" stroke="'+(on?'#f06b5b':'#2a3442')+'"/>';}return o;};
+  s+='<text x="10" y="20" fill="#f06b5b" font-size="14" font-weight="600">Bad: threadIdx.x → row</text>';
+  s+=grid(10,46,(r,c)=>c===2,'A — warp reads column k (one element per row)')+grid(200,46,(r,c)=>r===2&&c===0,'B — all lanes: same B[k][col]');
+  s+=sect(10,240,32,'sectors fetched for A per k-step: 32 × 32 B = 1,024 B for 128 B of data (12.5% efficiency)');
+  s+='<text x="490" y="20" fill="#76b900" font-size="14" font-weight="600">Coalesced: threadIdx.x → column</text>';
+  s+=grid(490,46,(r,c)=>r===0&&c===2,'A — all lanes: same A[row][k] (broadcast)')+grid(680,46,(r,c)=>r===2,'B — warp reads row k (contiguous)');
+  s+=sect(490,240,4,'sectors fetched for B per k-step: 4 × 32 B = 128 B, 100% efficiency');
+  s+='<text x="10" y="300" fill="#8b97a8" font-size="12">Per warp, per k-step (32 lanes, float):</text>';
+  const rows=[['variant','A sectors','B sectors','C store sectors','useful / fetched'],['bad (x→row)','32','1','32','~12%'],['coalesced (x→col)','1','4','4','100%'],['tiled 32 (per 32 k)','4','4','4','100%, reused 32×']];
+  rows.forEach((r,i)=>r.forEach((v,j)=>{s+='<text x="'+(10+j*150)+'" y="'+(322+i*18)+'" fill="'+(i?'#e6edf3':'#8b97a8')+'" font-size="11">'+v+'</text>';}));
+  s+='</svg>';$('#idea').innerHTML=s;
+}catch(e){console.error(e);}
+/* journeys */
+try{
+  const mats=[{name:'A',rows:8,cols:8,elt:4},{name:'B',rows:8,cols:8,elt:4}],out={name:'C',rows:8,cols:8};
+  const s1=[];for(let k=0;k<n;k++){s1.push({title:'k = '+k,text:'Lanes 0…7 = rows 0…7, col 0. They load A[0…7]['+k+']: 8 addresses 32 B apart → <b>8 separate sectors</b> (real warp: 32). B['+k+'][0] is one address for all lanes → 1 sector. No shared memory: straight HBM → L2/L1 → registers.',load:{A:HB.col(k,0,8),B:[[k,0]]},regs:'lane r: acc += A[r]['+k+']·B['+k+'][0]\n'+[0,1,2,3,4,5,6,7].map(r=>'r'+r+': +'+A[r][k]+'·'+B[k][0]+' → '+Cv(r,0,k)).join('  '),write:k===n-1?HB.col(0,0,8):[]});}
+  s1[n-1].text+=' Then each lane stores C[r][0]: a column → 8 sectors for 32 B of results.';
+  HB.journey('#j1',{mats,out,smem:{},steps:s1});
+  const s2=[];for(let k=0;k<n;k++){s2.push({title:'k = '+k,text:'Lanes 0…7 = cols 0…7, row 0. A[0]['+k+'] is one address → broadcast, 1 sector. B['+k+'][0…7] is a 32 B contiguous run → <b>1 sector</b> (real warp: 128 B = 4 sectors). No shared memory.',load:{A:[[0,k]],B:HB.row(k,0,8)},regs:'lane c: acc += A[0]['+k+']·B['+k+'][c]\n'+[0,1,2,3,4,5,6,7].map(c=>'c'+c+': +'+A[0][k]+'·'+B[k][c]+' → '+Cv(0,c,k)).join('  '),write:k===n-1?HB.row(0,0,8):[]});}
+  s2[n-1].text+=' Then the lanes store C[0][0…7]: one 32 B sector.';
+  HB.journey('#j2',{mats,out,smem:{},steps:s2});
+  const s3=[];for(let t=0;t<2;t++){
+    s3.push({title:'Phase '+t+': load tiles',text:'Block (4×4 threads) for C[0…3][0…3]. Each thread loads one element of A[0…3]['+(4*t)+'…'+(4*t+3)+'] into As and one of B['+(4*t)+'…'+(4*t+3)+'][0…3] into Bs: each tile row is 16 B contiguous (real TILE 32: 128 B = 4 sectors per warp). __syncthreads().',load:{A:HB.rect(0,4*t,4,4),B:HB.rect(4*t,0,4,4)},regs:'As[ty][tx] = A[ty]['+(4*t)+'+tx];  Bs[ty][tx] = B['+(4*t)+'+ty][tx]'});
+    s3.push({title:'Phase '+t+': compute',text:'Thread (0,0) and its row-mates read As[0][k] (broadcast) and Bs[k][tx] from shared memory 4 times — no HBM traffic. Every loaded element is reused by 4 threads (real: 32).',use:{A:HB.row(0,4*t,4),B:HB.rect(4*t,0,4,4)},regs:'acc(0,c) for c = 0..3: '+[0,1,2,3].map(c=>Cv(0,c,4*t+3)).join(', ')+(t?'  (final)':'  (partial)'),write:t?HB.rect(0,0,4,4):[]});}
+  HB.journey('#j3',{mats,out,smem:{A:16,B:16},steps:s3});
+}catch(e){console.error(e);}
+try{HB.hierarchy('#mh',['hbm','l2','smem','reg'],{hbm:'A, B, C: 1024² floats = 4 MB each',l2:'32 B sectors; bad mapping wastes ~88% of each fetch',smem:'tiled: As + Bs = 2 × 32×32×4 = 8 KB per block',reg:'acc, row, col, k'});}catch(e){console.error(e);}
+/* stepper */
+try{
+  const mg=(lab,f,v)=>'<div class="mgw"><div class="lab">'+lab+'</div><div class="mg">'+Array.from({length:64},(_,i)=>{const r=i>>3,c=i&7,cl=f(r,c);return '<span class="'+cl+'">'+v(r,c)+'</span>';}).join('')+'</div></div>';
+  const st=[];for(let k=0;k<n;k++)st.push({title:'k = '+k,text:'Bad mapping fetches 8 sectors of A + 1 of B; coalesced fetches 1 of A + 1 of B. Running sums after k = '+k+' are shown in C.'});
+  HB.stepper('#stepper',st,k=>{
+    let h='<div><b style="color:var(--bad)">Bad (x→row)</b></div>'+mg('A',(r,c)=>c===k?'a':'',(r,c)=>A[r][c])+mg('B',(r,c)=>r===k&&c===0?'a':'',(r,c)=>B[r][c])+mg('C (col 0 partial)',(r,c)=>c===0?'o':'',(r,c)=>c===0?Cv(r,0,k):'');
+    h+='<div><b style="color:var(--accent)">Coalesced (x→col)</b></div>'+mg('A',(r,c)=>r===0&&c===k?'a':'',(r,c)=>A[r][c])+mg('B',(r,c)=>r===k?'a':'',(r,c)=>B[r][c])+mg('C (row 0 partial)',(r,c)=>r===0?'o':'',(r,c)=>r===0?Cv(0,c,k):'');
+    $('#sv').innerHTML=h+'<p class="note">Sectors so far — bad: '+((k+1)*9)+', coalesced: '+((k+1)*2)+' (8-lane display; ×4 lanes per sector in a real warp makes the gap 33 vs 5).</p>';});
+}catch(e){console.error(e);}
+/* perf */
+try{
+  function perf(){let L=parseInt($('#ln').value,10);if(!(L>=7&&L<=13))L=10;const N=2**L;$('#lno').textContent=N;
+    const fl=2*N**3,warps=N*N/32,bad=warps*N*33*32+warps*32*32,coal=warps*N*5*32+warps*4*32,til=2*N*N*(N/32)*4+N*N*4,dram=3*N*N*4;
+    const f=x=>x>=1e12?(x/1e12).toFixed(2)+' T':x>=1e9?(x/1e9).toFixed(2)+' G':(x/1e6).toFixed(1)+' M';
+    const t=[['reg','FLOPs',f(fl)],['bad','Sector traffic: bad',f(bad)+'B'],['ok','…coalesced',f(coal)+'B'],['smem','…tiled 32',f(til)+'B'],['hbm','Compulsory DRAM (A+B+C)',f(dram)+'B'],['ok','AI tiled (FLOP/B)',(fl/til).toFixed(1)]];
+    $('#pf').innerHTML=t.map(x=>'<div class="stat '+x[0]+'"><div class="v">'+x[2]+'</div><div class="k">'+x[1]+'</div></div>').join('');
+    $('#pn').innerHTML='"Sector traffic" = bytes requested from L1/L2 by global loads and stores. Arithmetic intensity against it: bad '+(fl/bad).toFixed(2)+', coalesced '+(fl/coal).toFixed(2)+', tiled '+(fl/til).toFixed(1)+' FLOP/B. Caches absorb part of it, so DRAM traffic is lower — but the ratio bad : coalesced ≈ '+(bad/coal).toFixed(1)+'× is what the 8× measured gap reflects.';}
+  $('#ln').addEventListener('input',perf);perf();
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','020-Coalesced-Matrix-Multiply',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

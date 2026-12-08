@@ -42,7 +42,11 @@ svg{max-width:100%;height:auto;display:block}
   </div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Tensor-parallel MLP from tp_mlp_sim.py: W1 is split by columns (GPU g holds <code>W1[:, g·F/N : (g+1)·F/N]</code> in its own HBM) and W2 by rows, so each GPU computes a full-shape partial <code>gelu(X·W1_g)·W2_g</code> with no communication, and one all-reduce sums the partials. Each shard is contiguous in its GPU's memory. Display: T = 5 shown as 2 tokens, H = 64 shown as 4, F = 256 shown as 8, N = 4 GPUs (each W1 shard is 4×2); weights are small fixed numbers.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
   <p>A 70B-class layer (hidden 8192, bf16) with TP = 4: each GPU holds ¼ of W1 columns and ¼ of W2 rows; activations meet in one all-reduce after the MLP and one after attention.</p>
   <svg viewBox="0 0 620 300" role="img" aria-labelledby="t2"><title id="t2">Four GPUs each with HBM shard and on-chip memory connected by NVLink ring, host over PCIe</title>
@@ -55,13 +59,13 @@ svg{max-width:100%;height:auto;display:block}
   <p class="note"><code>nvidia-smi topo -m</code> tells you whether a pair is <code>NV#</code> (NVLink), <code>PIX/PXB</code> (PCIe switch), <code>PHB/NODE</code> or <code>SYS</code> (crosses CPU sockets). Keep TP inside the NVLink domain.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through: ring all-reduce on 4 GPUs</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through: ring all-reduce on 4 GPUs</h2><div class="body">
   <p>Each GPU's buffer is cut into N = 4 chunks. Reduce-scatter (N−1 steps) leaves each GPU owning one fully-summed chunk; all-gather (N−1 steps) circulates them. Every GPU sends 2(N−1)/N · S bytes in total.</p>
   <svg viewBox="0 0 700 220" role="img" aria-labelledby="t3"><title id="t3">Grid of four GPUs by four chunks showing partial sums accumulating</title><g id="ring"></g></svg>
   <div id="st"></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="c">// nccl_allreduce.cu — single process drives N GPUs</span>
 std::vector&lt;ncclComm_t&gt; comms(N);
@@ -87,7 +91,7 @@ std::vector&lt;ncclComm_t&gt; comms(N);
   <p class="warn">Hang? Every rank must call the same collectives in the same order. Slower with more GPUs? Check topology — a <code>SYS</code> hop can make TP a net loss.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition: TP communication budget</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition: TP communication budget</h2><div class="body">
   <div class="controls">
     <label>GPUs N <input type="range" id="N" min="2" max="16" value="8" aria-label="GPU count"><output id="No"></output></label>
     <label>tokens in step <input type="range" id="T" min="0" max="14" value="0" aria-label="tokens power of two"><output id="To"></output></label>
@@ -106,7 +110,7 @@ std::vector&lt;ncclComm_t&gt; comms(N);
   <p class="tip">T = 2(N−1)·α + 2(N−1)/N · S/B. With 1 token, S = 16 KiB and the 2(N−1)α latency term dominates: 160 all-reduces × ~70 µs ≈ 11 ms per token at N = 8 — comparable to the weight-read time, which is why fast NVLink latency matters for TP decode. When TP exceeds the 8 KV heads, KV must be replicated.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><div class="run" id="run"></div>
   <p class="note">The multi-GPU programs need ≥ 2 GPUs (and NCCL for <code>nccl_allreduce.cu</code>); on a single-GPU machine they should report that and exit.</p></div></section>
 
 <nav class="pager">
@@ -190,6 +194,21 @@ std::vector&lt;ncclComm_t&gt; comms(N);
   }
   ['N','T','H','L','link'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
   HB.realRun('#run','curriculum/33-multi-gpu-and-distributed-inference',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const H=4,Fg=2,X=(t,h)=>((t+h)%3-1)*0.5,W1=(g,h,c)=>((g+h+c)%3-1)*0.4,W2=(g,c,o)=>((g*2+c+o)%3-1)*0.3;
+const gelu=v=>0.5*v*(1+Math.tanh(Math.sqrt(2/Math.PI)*(v+0.044715*v**3)));const st=[],part=[];
+for(let g=0;g<4;g++){const h=[0,1].map(t=>[0,1].map(c=>gelu([0,1,2,3].reduce((a,k)=>a+X(t,k)*W1(g,k,c),0))));
+ const y=[0,1].map(t=>[0,1,2,3].map(o=>h[t][0]*W2(g,0,o)+h[t][1]*W2(g,1,o)));part.push(y);const L={X:R(0,0,2,4)};L['W1_g'+g]=R(0,0,4,2);
+ st.push({title:'GPU '+g+': gelu(X·W1_'+g+')·W2_'+g,text:'GPU '+g+' reads X (replicated) and only its own W1/W2 shard from its own HBM; result is a full 2×4 partial.',load:L,regs:'h = ['+h.map(r=>r.map(f)).join(' | ')+']\npartial_'+g+'[0] = ['+y[0].map(f)+']'});}
+const sum=[0,1].map(t=>[0,1,2,3].map(o=>part.reduce((a,p)=>a+p[t][o],0)));
+st.push({title:'ring reduce-scatter (3 hops)',text:'each GPU sends 1/4 of its partial to the next GPU over NVLink, 3 times; afterwards GPU g owns the full sum of chunk g.',regs:'chunk 0 (Y[0][0..1]) = '+part.map(p=>f(p[0][0])).join(' + ')+' = '+f(sum[0][0])+' , …'});
+st.push({title:'ring all-gather (3 hops)',text:'the reduced chunks circulate once more so every GPU holds all of Y.',regs:'every GPU: Y[0] = ['+sum[0].map(f)+']'});
+st.push({title:'Y = Σ partials',text:'written to each GPU\'s HBM (shown once). Bytes on the wire per GPU: 2·(N−1)/N · |Y|.',write:R(0,0,2,4),regs:'Y = ['+sum.map(r=>r.map(f)).join(' | ')+']'});
+HB.journey('#jr',{mats:[{name:'X',rows:2,cols:4},{name:'W1_g0',rows:4,cols:2},{name:'W1_g1',rows:4,cols:2},{name:'W1_g2',rows:4,cols:2},{name:'W1_g3',rows:4,cols:2}],out:{name:'Y',rows:2,cols:4},steps:st});
 })();
 </script>
 </body>

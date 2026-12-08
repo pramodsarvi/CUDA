@@ -90,7 +90,11 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>attn_fwd</code> (flash_attention.cu): one block per query row, thread t of tile j0 computes <code>s = q · K[(j0+t)·D + c]</code>. Thread t walks its own key row, so at a fixed c the lanes are D floats apart (uncoalesced, as the file notes); the V pass <code>V[(j0+u)·D + t]</code> has threads t &lt; D reading consecutive floats (coalesced). Only q[D], the scores p[BC] and the reduction scratch live in shared memory; K and V go HBM → registers. Display: N = 300 shown as 8, D = 64 shown as 4, BC = 128 shown as 4, query row 0.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
   <div class="split"><div class="body">
     <svg viewBox="0 0 620 250" width="100%" role="img" aria-labelledby="dmT">
       <title id="dmT">attn_fwd data movement: Q, K, V in HBM; q and score tile in shared memory; m, l, o in registers; output written once</title>
@@ -115,7 +119,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">03</span>Step through: online softmax inside attention</h2>
+<section class="card"><h2><span class="n">04</span>Step through: online softmax inside attention</h2>
   <div class="body">
     <div id="st"></div>
     <div class="rowlab">scores s = q·k (one key per step; a real tile does 128 at once)</div>
@@ -129,7 +133,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
   <div class="split"><div class="body">
 <pre class="code"><span class="k">for</span> (<span class="k">int</span> j0 = <span class="s">0</span>; j0 &lt; N; j0 += BC) {
     <span class="k">int</span> j = j0 + t;
@@ -163,7 +167,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
   <div class="body">
     <div class="controls">
       <label for="ly">layers <output id="lyO"></output></label><input id="ly" type="range" min="1" max="128" value="32">
@@ -179,7 +183,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
   <div class="body"><div class="run" id="run"></div></div>
 </section>
 
@@ -237,6 +241,22 @@
   }
   ['ly','kh','hd','by','sq','al','gm'].forEach(id=>$(id).addEventListener('input',calc));calc();
   HB.realRun('#run','curriculum/40-inference-algorithms',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const D=4,Q=c=>(c%2?0.5:-0.25),K=(j,c)=>((j+2*c)%5-2)*0.25,V=(j,c)=>j*0.1+c,st=[];
+st.push({title:'q[t] = Q[row·D + t]',text:'threads t < D copy the query row (16 contiguous bytes here) into shared q[D]; __syncthreads().',load:{Q:ROW(0,0,D)},regs:'q = ['+[0,1,2,3].map(Q)+']'});
+let m=-Infinity,l=0,o=[0,0,0,0];
+for(let j0=0;j0<8;j0+=4){const s=[0,1,2,3].map(t=>[0,1,2,3].reduce((a,c)=>a+Q(c)*K(j0+t,c),0)),tm=Math.max(...s),mn=Math.max(m,tm),al=m===-Infinity?0:Math.exp(m-mn),p=s.map(v=>Math.exp(v-mn));
+ st.push({title:'tile '+(j0/4)+': scores',text:'thread t reads K row '+j0+'+t (q broadcast from shared). s goes to red[] for the max tree.',load:{K:R(j0,0,4,D)},use:{Q:ROW(0,0,D)},regs:'s = ['+s.map(f)+']'});
+ l=l*al+p.reduce((a,b)=>a+b);
+ st.push({title:'tile '+(j0/4)+': max, exp, sum',text:'two shared-memory tree reductions (red[]): tile max, then Σp; p[t] kept in shared p[].',regs:'m: '+f(m)+' → '+f(mn)+'  alpha = '+f(al)+'\np = ['+p.map(f)+']  l = '+f(l)});
+ o=o.map((v,c)=>v*al+p.reduce((a,pp,u)=>a+pp*V(j0+u,c),0));m=mn;
+ st.push({title:'tile '+(j0/4)+': o = o·alpha + Σ p·V',text:'thread c < D reads V[(j0+u)·D + c]: at each u the threads hit consecutive floats (coalesced).',load:{V:R(j0,0,4,D)},regs:'o = ['+o.map(f)+']'});}
+st.push({title:'O[row·D + t] = o / l',text:'threads t < D write the 64 (shown 4) outputs of row 0.',write:ROW(0,0,D),regs:'O[0] = ['+o.map(v=>f(v/l))+']'});
+HB.journey('#jr',{mats:[{name:'Q',rows:8,cols:4},{name:'K',rows:8,cols:4},{name:'V',rows:8,cols:4}],out:{name:'O',rows:8,cols:4},smem:{Q:4},steps:st});
 })();
 </script>
 </body>

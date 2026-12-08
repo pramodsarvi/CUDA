@@ -3,29 +3,29 @@ Device NVIDIA GeForce RTX 4070 Laptop GPU: 36 SMs, max 1536 threads/SM, 65536 re
 == light: 10 regs/thread, 0 B static smem, 0 B local (spill/stack) per thread
    occupancy API suggests block size 768 (min grid for full device: 72)
    block  blocks/SM  occupancy  time(ms, median of 10)
-      32         24        50%     1.689
-      64         24       100%     1.154
-     128         12       100%     1.155
-     256          6       100%     1.157
-     512          3       100%     1.158
-    1024          1        67%     1.126
+      32         24        50%     1.268
+      64         24       100%     1.341
+     128         12       100%     1.348
+     256          6       100%     1.348
+     512          3       100%     1.357
+    1024          1        67%     1.110
 
 == heavy: 15 regs/thread, 0 B static smem, 0 B local (spill/stack) per thread
    occupancy API suggests block size 768 (min grid for full device: 72)
    block  blocks/SM  occupancy  time(ms, median of 10)
-      32         24        50%    11.911
-      64         24       100%    12.551
-     128         12       100%    12.472
-     256          6       100%    12.563
-     512          3       100%    12.353
-    1024          1        67%    13.433
+      32         24        50%     2.572
+      64         24       100%     3.506
+     128         12       100%     3.922
+     256          6       100%     3.923
+     512          3       100%     3.847
+    1024          1        67%     4.426
 
 == heavy_capped: 15 regs/thread, 0 B static smem, 0 B local (spill/stack) per thread
    occupancy API suggests block size 256 (min grid for full device: 216)
    block  blocks/SM  occupancy  time(ms, median of 10)
-      32         24        50%    12.526
-      64         24       100%    12.238
-     128         12       100%    12.261
-     256          6       100%    12.521
+      32         24        50%     3.879
+      64         24       100%     3.857
+     128         12       100%     3.923
+     256          6       100%     3.923
      512  (exceeds this kernel's limit of 256 threads/block from __launch_bounds__)
     1024  (exceeds this kernel's limit of 256 threads/block from __launch_bounds__)

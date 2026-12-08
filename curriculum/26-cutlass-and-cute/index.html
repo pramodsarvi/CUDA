@@ -70,7 +70,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <div class="box"><b>07_profiler_commands.sh</b><span>cutlass_profiler runs to pick a kernel.</span></div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>gemm_device</code> in 03_cute_sgemm.cu. A, B, C are column-major (<code>dA = (1, M)</code>: A(m,k) at <code>m + k·M</code>), so each panel below draws the storage order: row k holds A(0..M-1, k). <code>copy(tAgA(_,_,k), tAsA)</code> with thread layout tA = 32×8 sends consecutive threads to consecutive m: coalesced. <code>local_partition(sA, tC, tid, Step&lt;_1,X&gt;)</code> hands thread 0 the strided rows m = 0, 16, 32, … Display: M = N = K = 4, bM = bN = 128 shown as 4, bK = 8 shown as 2, tC 16×16 shown as 2×2 (thread 0 owns m, n ∈ {0, 2}); A(m,k) = m+k+1, B(n,k) = n−k.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="body"><div id="mh"></div>
 <p>Key kernel: <code>gemm_device</code> in 03_cute_sgemm.cu (bM = bN = 128, bK = 8, 256 threads), all expressed with CuTe tensors:</p>
 <div class="flow">
 <div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">mA, mB (gmem)</b><br><code>make_tensor(make_gmem_ptr(A), (M,K), dA)</code>; <code>local_tile</code> &rarr; gA (128,8,k)</div>
@@ -83,12 +87,12 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 </div>
 <p class="note" style="margin-top:12px">Same data flow as the hand-written step 5 of module 23, but every index computation is a layout. Swap the smem layout for a swizzled one or the copy for <code>cp.async</code>/TMA and the main loop does not change. In CUTLASS 3.x on Hopper, TMA moves gmem &rarr; smem and WGMMA reads operands directly from shared memory.</p></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div class="controls"><span class="small">Layout <b id="lname" style="font-family:var(--mono);color:var(--ink)"></b> on a 4 x 8 coordinate grid. Cell = offset. Hover for (i, j).</span></div>
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body"><div class="controls"><span class="small">Layout <b id="lname" style="font-family:var(--mono);color:var(--ink)"></b> on a 4 x 8 coordinate grid. Cell = offset. Hover for (i, j).</span></div>
 <div class="cellgrid" id="lay" style="grid-template-columns:repeat(8,minmax(0,52px))"></div>
 <div class="cellgrid" id="mem" style="grid-template-columns:repeat(16,minmax(0,1fr));max-width:720px"></div>
 <p class="small">bottom row: memory offsets 0..31 (highlighted = touched by coordinate column j = 0)</p><div id="st"></div></div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="hl">  <span class="k">Tensor</span> mA = <span class="f">make_tensor</span>(<span class="f">make_gmem_ptr</span>(A), select&lt;0,2&gt;(shape_MNK), dA);  <span class="c">// (M,K)</span></span>
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div><pre class="code"><span class="hl">  <span class="k">Tensor</span> mA = <span class="f">make_tensor</span>(<span class="f">make_gmem_ptr</span>(A), select&lt;0,2&gt;(shape_MNK), dA);  <span class="c">// (M,K)</span></span>
   <span class="k">auto</span> cta_coord = <span class="f">make_coord</span>(blockIdx.x, blockIdx.y, _);
 <span class="hl">  <span class="k">Tensor</span> gA = <span class="f">local_tile</span>(mA, cta_tiler, cta_coord, Step&lt;_1, X,_1&gt;{});      <span class="c">// (BLK_M,BLK_K,k)</span></span>
   <span class="k">__shared__</span> TA smemA[cosize_v&lt;ASmemLayout&gt;];
@@ -116,12 +120,12 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <p class="warn">Unlike the CUTLASS examples, this kernel has no bounds predication: M, N multiple of 128, K of 8.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="bm">CTA tile bM = bN = <output id="bmv">128</output></label><input id="bm" type="range" min="4" max="8" step="1" value="7" aria-label="log2 tile size">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body"><div class="controls"><label for="bm">CTA tile bM = bN = <output id="bmv">128</output></label><input id="bm" type="range" min="4" max="8" step="1" value="7" aria-label="log2 tile size">
 <label for="bk">bK = <output id="bkv">8</output></label><input id="bk" type="range" min="2" max="6" step="1" value="3" aria-label="log2 K tile"></div>
 <div class="grid3" style="margin-top:12px"><div class="stat smem"><div class="v" id="u_sm">-</div><div class="k">smem per CTA (sA + sB, FP32)</div></div><div class="stat hbm"><div class="v" id="u_ai">-</div><div class="k">AI from global (FLOP/B)</div></div><div class="stat reg"><div class="v" id="u_reg">-</div><div class="k">accumulators per thread (256 thr)</div></div><div class="stat ok"><div class="v" id="u_fl">-</div><div class="k">FLOPs per k-tile</div></div><div class="stat hbm"><div class="v" id="u_b">-</div><div class="k">gmem bytes per k-tile</div></div><div class="stat bad"><div class="v" id="u_warn">-</div><div class="k">fits?</div></div></div>
 <p class="small" style="margin-top:10px">AI = 2&middot;bM&middot;bN&middot;bK / (4&middot;bK&middot;(bM+bN)) = bM&middot;bN / (2(bM+bN)) for square FP32 tiles. Bigger tiles raise reuse but cost shared memory and registers (more than ~128 accumulators per thread risks spills; the 48 KB static smem limit applies without opt-in). Same trade-off the CUTLASS profiler searches.</p></div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
 
 <nav class="pager" aria-label="Pager"><a class="prev" href="../25-cublas-and-cublaslt/index.html"><small>Previous</small>25 cuBLAS &amp; cuBLASLt</a><a class="next" href="../27-nvidia-library-tour/index.html"><small>Next</small>27 Library tour</a></nav>
 </main>
@@ -173,6 +177,17 @@ function perf(){
 $('#bm').addEventListener('input',perf);$('#bk').addEventListener('input',perf);perf();
 }catch(e){console.error(e);}
 try{ HB.realRun("#run","curriculum/26-cutlass-and-cute",2); }catch(e){console.error(e);}
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const A=(m,k)=>m+k+1,B=(n,k)=>n-k,own=[0,2],acc=[[0,0],[0,0]],st=[];const show=()=>'tCrC = ['+acc.map(r=>r.join(', ')).join(' | ')+']';
+for(let k0=0;k0<4;k0+=2){st.push({title:'copy gA → sA, gB → sB (k-tile '+(k0/2)+')',text:'256 threads (shown 4) copy the bM×bK and bN×bK tiles; each k-column of A is M contiguous floats, so warps read whole segments. Then __syncthreads().',load:{At:R(k0,0,2,4),Bt:R(k0,0,2,4)},regs:'sA(m,k) ← A(m,'+k0+'..'+(k0+1)+'),  sB(n,k) ← B(n,'+k0+'..'+(k0+1)+')'});
+ for(let k=k0;k<k0+2;k++){for(let i=0;i<2;i++)for(let j=0;j<2;j++)acc[i][j]+=A(own[i],k)*B(own[j],k);
+  st.push({title:'gemm over k = '+k,text:'thread 0 reads tCsA = sA(0,'+k+'), sA(2,'+k+') and tCsB = sB(0,'+k+'), sB(2,'+k+') into registers and does 4 FMAs.',use:{At:[[k,0],[k,2]],Bt:[[k,0],[k,2]]},regs:'a = ['+own.map(m=>A(m,k))+']  b = ['+own.map(n=>B(n,k))+']\n'+show()});}}
+st.push({title:'axpby → gC',text:'tCgC: C(m,n) at m + n·M. Thread 0 writes C(0,0), C(2,0), C(0,2), C(2,2) (drawn as row n).',write:[[0,0],[0,2],[2,0],[2,2]],regs:show()});
+HB.journey('#jr',{mats:[{name:'At',rows:4,cols:4},{name:'Bt',rows:4,cols:4}],out:{name:'Ct',rows:4,cols:4},smem:{At:8,Bt:8},steps:st});
 })();
 </script>
 </body>

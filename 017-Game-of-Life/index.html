@@ -20,7 +20,7 @@
 <nav class="top" aria-label="Handbook navigation"><div class="in">
 <a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
 <a class="nav" href="../016-Stream-Compaction/index.html">← 016 Stream Compaction</a>
-<a class="nav" href="../curriculum/20-profiling-and-roofline/index.html">20 profiling and roofline →</a>
+<a class="nav" href="../018-Scan-Hillis-Steele-vs-Blelloch/index.html">018 Scan: Hillis-Steele vs Blelloch →</a>
 </div></nav>
 <header class="hero">
 <div class="kicker">Example 017 · Cellular automata</div>
@@ -35,7 +35,12 @@
 <div class="legend"><span style="--c:var(--accent)">live cell (glider)</span><span style="--c:var(--reg)">block boundary / this thread</span><span style="--c:var(--hbm)">neighbour reads from global</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>cell (y,x) is one byte at <code>(y·W + x)·1 B</code>; threadIdx.x indexes x, so for each of the 9 neighbour offsets a warp reads a consecutive run of bytes → coalesced (wrapping at the edges with % W). No <code>__shared__</code>: the 9× reuse is left to L1/L2, HBM → L1 → registers. Shown: W=H=32 shown as 8, the glider from <code>life.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
 <div id="mh"></div>
 </div><div class="side">
 <h3>One generation (W = H = 32)</h3>
@@ -46,13 +51,13 @@
 <p><b style="color:var(--smem)">Shared memory: not used.</b> A 013-style version would load an 18×18 tile (324 B incl. wrapped halo) per 16×16 block once, then count neighbours from shared memory: 324 global loads instead of 2,304 per block (7.1× fewer), which matters on large boards that don't fit in cache. Using 1 bit per cell instead of a byte is the other big win.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
 <p>The top-left 8×8 corner of the board (the glider never leaves it in 4 steps). The blue cell is one thread; orange cells are the neighbours it reads.</p>
 <div id="stepper"></div>
 <div class="viz" id="sviz"><div id="v17"></div></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
 <pre class="code"><span class="k">#define</span> W 32
 <span class="k">#define</span> H 32
 <span class="k">__global__</span> <span class="k">void</span> <span class="f">lifeStep</span>(<span class="k">const unsigned char</span>* cur, <span class="k">unsigned char</span>* next) {
@@ -84,20 +89,20 @@ dim3 block(16, 16), grid((W + 15) / 16, (H + 15) / 16);   <span class="c">// 2 x
 <p>The host checks the GPU board against <code>cpuStep</code> and prints the top-left 6×6 corner.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
 <div class="controls"><label for="w17">Board side W = H <input type="range" id="w17" min="5" max="14" value="5"></label><output id="wo17">32</output></div>
 <div class="grid3" id="p17"></div>
 <p class="note">Intensity is tiny (≈ 10 integer ops per byte written), so large boards are memory-bound; the 32×32 example is pure launch overhead — 1,024 threads can't even fill one SM-heavy GPU.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
 <p>Output of <code>017-Game-of-Life</code> from the repo's recorded GPU run.</p>
 <div class="run" id="run"></div>
 </div></section>
 
 <nav class="pager" aria-label="Previous and next topic">
 <a class="prev" href="../016-Stream-Compaction/index.html"><small>← Previous</small>016 Stream Compaction</a>
-<a class="next" href="../curriculum/20-profiling-and-roofline/index.html"><small>Next →</small>20 profiling and roofline</a>
+<a class="next" href="../018-Scan-Hillis-Steele-vs-Blelloch/index.html"><small>Next →</small>018 Scan: Hillis-Steele vs Blelloch</a>
 </nav>
 <p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
 </main>
@@ -144,6 +149,23 @@ $('#w17').addEventListener('input',perf);perf();
 
 }catch(e){console.error(e);}
 try{ HB.realRun('#run','017-Game-of-Life',1); }catch(e){console.error(e);}
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const W=8,H=8,a=Array(W*H).fill(0);[[0,1],[1,2],[2,0],[2,1],[2,2]].forEach(([y,x])=>a[y*W+x]=1);
+const nb=(y,x)=>{let n=0,c=[];for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)if(dx||dy){const yy=(y+dy+H)%H,xx=(x+dx+W)%W;n+=a[yy*W+xx];c.push([yy,xx]);}return [n,c];};
+const nx=(y,x)=>{const [n]=nb(y,x),al=a[y*W+x];return (n==3||(al&&n==2))?1:0;};
+const show=(y,x)=>{const [n,c]=nb(y,x),al=a[y*W+x];return {use:{cur:c.concat([[y,x]])},regs:'('+y+','+x+'): n = '+n+', alive = '+al+' → next = '+nx(y,x)};};
+const born=[];for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(nx(y,x))born.push([y,x]);
+const st=[
+ {title:'Warp loads row 0 (and neighbours)',text:'Threads x=0..7 of row y=1 read cur rows 0,1,2: each a consecutive byte run.',load:{cur:HB.rect(0,0,3,W)},regs:'rows 0..2 → L1/registers'},
+ Object.assign({title:'Thread (1,1): count',text:'8 neighbour loads + self, all register arithmetic.',write:nx(1,1)?[[1,1]]:[]},show(1,1)),
+ Object.assign({title:'Thread (1,0): count',text:'Birth needs exactly 3.',write:nx(1,0)?[[1,0]]:[]},show(1,0)),
+ Object.assign({title:'Thread (2,2): count',text:'Survive on 2 or 3.',write:nx(2,2)?[[2,2]]:[]},show(2,2)),
+ Object.assign({title:'Thread (0,0): wrap-around',text:'(y-1+H)%H and (x-1+W)%W reach row 7 / column 7.',load:{cur:[[7,7],[7,0],[7,1],[0,7],[1,7]]}},show(0,0)),
+ {title:'Store next[]',text:'next[y*W+x] — consecutive bytes per warp row (coalesced). Live cells after one step:',write:born,regs:born.map(p=>'('+p+')').join(' ')}];
+HB.journey('#journey',{mats:[{name:'cur',rows:H,cols:W,elt:1}],out:{name:'next',rows:H,cols:W},steps:st});
 })();
 </script>
 </body>

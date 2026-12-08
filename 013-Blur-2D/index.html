@@ -35,7 +35,12 @@
 <div class="legend"><span style="--c:var(--smem)">core loaded into shared</span><span style="--c:var(--bad)">halo</span><span style="--c:var(--accent)">3×3 window</span><span style="--c:var(--reg)">output pixel</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>Pixel (y,x) lives at <code>(y·W + x)·4 B</code>. Threads load the SH×SH halo tile in row-major order of the tile (k → ty=k/SH, tx=k%SH), so consecutive threads read consecutive x → coalesced runs, into <code>__shared__ tile[SH][SH]</code>; the 9 taps then come from shared memory. Shown: W=H=10, TILE 16 shown as 4 (SH = 6), block (1,1), in[i]=(i·37)%255 as in <code>blur.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
 <div id="mh"></div>
 </div><div class="side">
 <h3>Per block (TILE 16, R 1)</h3>
@@ -47,13 +52,13 @@
 <div class="note">Edge blocks: 500 = 31·16 + 4 and 300 = 18·16 + 12, so the last column and row of blocks are partial. The tile still loads (zeros outside) and the <code>x &lt; W &amp;&amp; y &lt; H</code> guard skips the store.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
 <p>Block (1,1) — image origin (16,16). The tile is 18×18; numbers show which loop pass loaded each pixel.</p>
 <div id="stepper"></div>
 <div class="viz" id="sviz"><svg id="v13" viewBox="0 0 300 300" style="max-width:340px" role="img" aria-label="18 by 18 shared tile being filled and read"></svg></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
 <pre class="code"><span class="k">#define</span> TILE 16
 <span class="k">#define</span> R 1                         <span class="c">// 3x3 box blur</span>
 <span class="k">#define</span> SH (TILE + 2 * R)           <span class="c">// 18</span>
@@ -92,13 +97,13 @@
 <p>Shared reads hit the same word for neighbouring windows; the compiler keeps them as fast LDS instructions.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
 <div class="controls"><label for="r13">Blur radius R <input type="range" id="r13" min="1" max="8" value="1"></label><output id="ro13">1</output></div>
 <div class="grid3" id="p13"></div>
 <p class="note" id="n13"></p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
 <p>Output of <code>013-Blur-2D</code> from the repo's recorded GPU run.</p>
 <div class="run" id="run"></div>
 </div></section>
@@ -157,6 +162,22 @@ $('#r13').addEventListener('input',perf);perf();
 
 }catch(e){console.error(e);}
 try{ HB.realRun('#run','013-Blur-2D',1); }catch(e){console.error(e);}
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const W=10,T=4,R=1,SH=T+2*R,o=T-R,v=(y,x)=>((y*W+x)*37)%255;
+const kc=k=>[o+Math.floor(k/SH),o+k%SH],pass=(a,b)=>[...Array(b-a)].map((_,i)=>kc(a+i));
+function px(y,x){let s=0,t=[];for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){s+=v(y+dy,x+dx);t.push(v(y+dy,x+dx));}return [s/9,t.join('+')];}
+const [a,ta]=px(4,4),[b,tb]=px(7,7);
+const st=[
+ {title:'Tile pass k=0..15',text:'16 threads load tile elements 0..15 (rows 3,4 and start of 5 of the image).',load:{in:pass(0,16)},regs:'tile[0][0] = in[3][3] = '+v(3,3)},
+ {title:'Tile pass k=16..31',text:'k += TILE·TILE: same threads load the next 16.',load:{in:pass(16,32)},regs:'tile[3][0] = in[6][3] = '+v(6,3)},
+ {title:'Tile pass k=32..35',text:'Last 4 halo elements; then __syncthreads().',load:{in:pass(32,36)},regs:'tile[5][5] = in[8][8] = '+v(8,8)},
+ {title:'Thread (0,0) → pixel (4,4)',text:'9 shared reads around tile[1][1].',use:{in:HB.rect(3,3,3,3)},regs:'out[4][4] = ('+ta+')/9 = '+a.toFixed(2),write:[[4,4]]},
+ {title:'Thread (3,3) → pixel (7,7)',text:'Uses the right/bottom halo.',use:{in:HB.rect(6,6,3,3)},regs:'out[7][7] = ('+tb+')/9 = '+b.toFixed(2),write:[[7,7]]},
+ {title:'Store the 4×4 output tile',text:'Each row of the tile is a coalesced write.',write:HB.rect(4,4,T,T),regs:'out[y][x] = s / 9'}];
+HB.journey('#journey',{mats:[{name:'in',rows:W,cols:W}],out:{name:'out',rows:W,cols:W},smem:{in:SH*SH},steps:st});
 })();
 </script>
 </body>

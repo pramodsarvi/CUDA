@@ -35,7 +35,12 @@
 <div class="legend"><span style="--c:var(--hbm)">coalesced global access</span><span style="--c:var(--bad)">strided global access</span><span style="--c:var(--smem)">shared tile</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>in[y][x] lives at <code>(y·W + x)·4 B</code>. The tiled kernel reads a TILE×TILE block row by row (coalesced) into <code>__shared__ t[TILE][TILE+1]</code>, then reads it column-wise from shared and writes output rows — so the HBM store is coalesced too (the +1 pad keeps the column reads bank-conflict free). Shown: 8×8, TILE 32 shown as 4, in[i]=i as in <code>transpose.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
 <div id="mh"></div>
 </div><div class="side">
 <h3>Bank map of the column read <code>t[tx][ty]</code></h3>
@@ -45,13 +50,13 @@
 <p style="margin-top:10px"><b style="color:var(--hbm)">HBM:</b> 12 MB read + 12 MB written (2000×1500 floats). <b style="color:var(--smem)">Shared:</b> 32×33×4 = 4,224 B per block. <b style="color:var(--reg)">Registers:</b> indices only — each value passes straight through.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
 <p>Scaled to an 8×8 tile and 8-lane "warp" so it fits. Cell colour = the memory level being touched in that step.</p>
 <div id="stepper"></div>
 <div class="viz" id="sviz"><div id="v14"></div></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div class="body">
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
 <pre class="code"><span class="k">#define</span> TILE 32
 <span class="c">// Naive: coalesced read, strided write</span>
 <span class="k">__global__</span> <span class="k">void</span> <span class="f">transposeNaive</span>(<span class="k">const float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> W, <span class="k">int</span> H) {
@@ -81,13 +86,13 @@
 <p>The program reports effective bandwidth = 2 × 12 MB / time; the tiled version should approach the device's copy bandwidth.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
 <div class="controls"><label for="bw14">Device bandwidth (GB/s) <input type="range" id="bw14" min="100" max="3300" step="50" value="900"></label><output id="bo14">900</output></div>
 <div class="grid3" id="p14"></div>
 <p class="note">Transpose does zero arithmetic: intensity 0 FLOP/B. Its only metric is achieved bandwidth vs. a plain copy. The naive write wastes up to 7/8 of each 32-byte sector (only 4 useful bytes), though L2 write-combining can recover some of it.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
 <p>Output of <code>014-Matrix-Transpose</code> from the repo's recorded GPU run.</p>
 <div class="run" id="run"></div>
 </div></section>
@@ -148,6 +153,16 @@ $('#bw14').addEventListener('input',perf);perf();
 
 }catch(e){console.error(e);}
 try{ HB.realRun('#run','014-Matrix-Transpose',1); }catch(e){console.error(e);}
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const N=8,T=4,st=[];
+for(const bx of [0,1]){const c0=bx*T;
+ st.push({title:'Block ('+bx+',0): load tile',text:'t[ty][tx] = in[y*W+x]: each row is 4 consecutive floats (coalesced); then __syncthreads().',load:{in:HB.rect(0,c0,T,T)},regs:'t[0][*] = '+[0,1,2,3].map(i=>c0+i).join(',')});
+ for(const r of [0,1]) st.push({title:'Block ('+bx+',0): output row '+(c0+r),text:'Threads read column '+r+' of t (from shared) and write one consecutive output row.',use:{in:HB.col(c0+r,0,T)},regs:'out['+(c0+r)+'][0..3] = t[0..3]['+r+'] = '+[0,1,2,3].map(y=>y*N+c0+r).join(','),write:HB.row(c0+r,0,T)});
+ st.push({title:'Block ('+bx+',0): rest of tile',text:'Remaining rows of the transposed tile.',use:{in:HB.rect(0,c0+2,T,2)},regs:'out[y][x] = in[x][y]',write:HB.rect(c0,0,T,T)});}
+HB.journey('#journey',{mats:[{name:'in',rows:N,cols:N}],out:{name:'out',rows:N,cols:N},smem:{in:T*T},steps:st});
 })();
 </script>
 </body>

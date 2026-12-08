@@ -1,0 +1,5 @@
+out = LayerNorm(GELU(X[16384 x 128] * W[128 x 256] + b) + R)   intermediate tensor = 16.8 MB
+V1 unfused chain           5 kernel(s)  HBM  176.3 MB    0.675 ms  1589.6 GFLOP/s   261.0 GB/s  PASS (max abs err 2.6e-06)
+V2 fused epilogue + LN     2 kernel(s)  HBM   75.6 MB    0.388 ms  2768.5 GFLOP/s   195.0 GB/s  PASS (max abs err 3.1e-06)
+V3 fully fused (+LN)       1 kernel(s)  HBM   42.1 MB    0.335 ms  3203.3 GFLOP/s   125.5 GB/s  PASS (max abs err 3.1e-06)
+ALL PASS

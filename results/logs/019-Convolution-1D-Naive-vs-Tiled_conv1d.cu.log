@@ -1,0 +1,11 @@
+N = 16777216 floats, R = 8 (17 taps), block = 256, grid = 65536
+naive (global mask)      0.645 ms    208.2 GB/s    884.7 GFLOP/s
+PASS naive (global mask)    (max abs err 1.91e-06)
+naive + __constant__     0.665 ms    201.9 GB/s    858.0 GFLOP/s
+PASS naive + __constant__   (max abs err 1.91e-06)
+tiled + smem halo        0.664 ms    202.2 GB/s    859.2 GFLOP/s
+PASS tiled + smem halo      (max abs err 1.91e-06)
+tiled, halo via L1/L2    0.567 ms    236.6 GB/s   1005.5 GFLOP/s
+PASS tiled, halo via L1/L2  (max abs err 1.91e-06)
+global loads issued per output: naive 17, tiled 1.062
+ALL PASS

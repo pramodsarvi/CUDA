@@ -59,7 +59,11 @@ svg{max-width:100%;height:auto;display:block}
   </div>
 </div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>matmul_kernel</code> (03_matmul_triton.py). Pointer tiles are <code>a_ptr + offs_m[:,None]·stride_am + offs_k[None,:]·stride_ak</code>; with row-major A (stride_ak = 1) each row of the program's block is contiguous, so Triton emits coalesced (often vectorized) loads. For <code>tl.dot</code> the compiler stages the a/b blocks through shared memory, and the K tail is handled by <code>mask=offs_k &lt; k_left, other=0</code>. Display: M = N = 4, K = 6, BLOCK_M = BLOCK_N = 128 shown as 2, BLOCK_K = 32 shown as 4; program (pid_m = 1, pid_n = 0); A[i][k] = i+k+1, B[k][j] = ±(j+1).</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
   <p>For <code>matmul_kernel</code> (config BM=128, BN=128, BK=32, fp16, num_warps=4, num_stages=3) one program owns one C tile:</p>
   <svg viewBox="0 0 620 300" role="img" aria-labelledby="t2">
@@ -102,13 +106,13 @@ svg{max-width:100%;height:auto;display:block}
   <p class="note">You never write <code>__shared__</code> or <code>__syncthreads()</code> in Triton: the compiler stages <code>tl.load</code> tiles that feed <code>tl.dot</code> through shared memory and pipelines them <code>num_stages</code> deep.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through: one matmul program walking K</h2><div class="body">
+<section class="card"><h2><span class="n">04</span>Step through: one matmul program walking K</h2><div class="body">
   <svg viewBox="0 0 640 250" role="img" aria-labelledby="t3"><title id="t3">A 4 by 4 tile grid of C; the current program's row of A tiles and column of B tiles are highlighted per K step</title>
     <g id="mmG"></g></svg>
   <div id="st1"></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="c"># 02_fused_softmax_triton.py — one program per row</span>
 <span class="k">@triton.jit</span>
@@ -141,7 +145,7 @@ svg{max-width:100%;height:auto;display:block}
   <p><b>Autotune</b> with <code>key=["M","N","K"]</code> re-benchmarks the 4 configs whenever the shape changes — budget compile time.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
   <div class="controls">
     <label>BLOCK_M <input type="range" id="bm" min="4" max="8" value="7" aria-label="BLOCK_M power of two"><output id="bmo"></output></label>
     <label>BLOCK_N <input type="range" id="bn" min="4" max="8" value="7" aria-label="BLOCK_N power of two"><output id="bno"></output></label>
@@ -160,7 +164,7 @@ svg{max-width:100%;height:auto;display:block}
   <p class="tip">Tile AI = 2·BM·BN·BK / ((BM·BK + BK·BN)·2 B) = BM·BN/(BM+BN) for fp16. 128×128 gives 64 FLOP/B; doubling BN to 256 gives 85 — but smem and registers grow too, which is exactly the trade-off autotuning explores. Vector add, by contrast, moves 3·n·4 B for n FLOPs: 0.083 FLOP/B, pure bandwidth.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body">
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
   <div class="run" id="run"></div>
   <p class="note">Triton scripts need <code>pip install torch triton</code>; the author marks them untested — compare against <code>torch</code> outputs and trust only your own timings.</p>
 </div></section>
@@ -225,6 +229,18 @@ svg{max-width:100%;height:auto;display:block}
   }
   ['bm','bn','bk','ns','sz'].forEach(function(id){$(id).addEventListener('input',calc);});calc();
   HB.realRun('#run','curriculum/28-triton-and-kernel-dsls',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const A=(i,k)=>i+k+1,B=(k,j)=>(k%2?-1:1)*(j+1),acc=[[0,0],[0,0]],st=[];const show=()=>'acc = ['+acc.map(r=>r.join(', ')).join(' | ')+']';
+st.push({title:'build pointer tiles',text:'offs_m = 2..3, offs_n = 0..1, offs_k = 0..3: a_ptrs and b_ptrs are 2-D tensors of addresses held in registers.',regs:'a_ptrs[i][k] = a_ptr + ((2+i)·6 + k)·4 B\nb_ptrs[k][j] = b_ptr + (k·4 + j)·4 B\n'+show()});
+[[0,4],[4,2]].forEach(([k0,w],it)=>{st.push({title:'tl.load a, b (k = '+it+')',text:'k_left = '+(6-k0)+(w<4?': lanes with offs_k ≥ 2 are masked off and read 0.':': no masking.')+' The loads land in shared memory for the dot.',load:{A:R(2,k0,2,w),B:R(k0,0,w,2)},regs:'a = ['+[2,3].map(i=>[...Array(w)].map((_,k)=>A(i,k0+k)).join(',')).join(' | ')+']'});
+ for(let i=0;i<2;i++)for(let j=0;j<2;j++)for(let k=k0;k<k0+w;k++)acc[i][j]+=A(2+i,k)*B(k,j);
+ st.push({title:'acc += tl.dot(a, b)',text:'operands go shared → registers (mma on GPUs with Tensor Cores); fp32 accumulator stays in registers across the K loop.',use:{A:R(2,k0,2,w),B:R(k0,0,w,2)},regs:show()});});
+st.push({title:'tl.store c',text:'c_ptrs = c_ptr + offs_m·stride_cm + offs_n·stride_cn with a bounds mask: one coalesced write of the block.',write:R(2,0,2,2),regs:show()});
+HB.journey('#jr',{mats:[{name:'A',rows:4,cols:6},{name:'B',rows:6,cols:4}],out:{name:'C',rows:4,cols:4},smem:{A:8,B:8},steps:st});
 })();
 </script>
 </body>

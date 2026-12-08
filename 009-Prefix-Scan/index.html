@@ -51,7 +51,12 @@
 <p>Block 390 holds just 160 real elements (100,000 − 390·256); the rest are padded with 0 and never written out.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2>
+<p>in[i] lives at <code>i·4 B</code>; thread tid loads <code>in[blockIdx.x·BLOCK + tid]</code> → one contiguous, coalesced run into <code>__shared__ buf[BLOCK]</code>. The Hillis-Steele steps read and write only shared memory. Shown: BLOCK 256 shown as 8, in[i]=(i%3)+1 as in <code>scan.cu</code>.</p>
+<div id="journey"></div>
+</section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2>
 <div class="split"><div class="body">
 <div id="hier"></div>
 <svg viewBox="0 0 640 220" width="100%" role="img" aria-label="Global in 400 KB read into shared buf 1 KB per block, scanned with 8 steps, written to out 400 KB; block sums 1.5 KB go to host and back; addOffsets reads and writes out again" style="margin-top:12px">
@@ -86,7 +91,7 @@
 <p><b>Shared memory</b>: each step a thread reads <code>buf[tid − offset]</code> — consecutive lanes hit consecutive words → no bank conflicts.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2>
+<section class="card"><h2><span class="n">04</span>Step through</h2>
 <div class="body">
 <p style="color:var(--mute);font-size:13px">Miniature Hillis-Steele: one block of 16 threads (real: 256 threads, offsets 1…128 = 8 steps).</p>
 <div id="step"></div>
@@ -94,7 +99,7 @@
 <div class="legend"><span style="--c:var(--hbm)">loaded from global</span><span style="--c:var(--smem)">read buf[tid−offset]</span><span style="--c:var(--reg)">buf[tid] += add</span><span style="--c:var(--accent)">written to global out[]</span></div>
 </div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
 <div class="split"><div class="body">
 <pre class="code"><span class="k">__global__</span> <span class="k">void</span> <span class="f">blockScan</span>(<span class="k">const int</span>* in, <span class="k">int</span>* out, <span class="k">int</span>* sums, <span class="k">int</span> n) {
 <span class="hl">    <span class="k">__shared__</span> <span class="k">int</span> buf[BLOCK];</span>
@@ -124,7 +129,7 @@
 <p><b>addOffsets</b>: after the host scan, <code>offsets[b−1]</code> = total of blocks 0…b−1.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
 <div class="body">
 <div class="controls"><label for="bS">BLOCK = <output id="bO">256</output></label><input type="range" id="bS" min="5" max="10" value="8" aria-label="block size as power of two"></div>
 <div class="grid3">
@@ -138,7 +143,7 @@
 <p class="note">Hillis-Steele is <b>not work-efficient</b>: ~N·log₂B adds instead of N. That's fine here because the scan is memory-bound and shared-memory adds are cheap. At N = 100,000 the run is dominated by launch overhead and the host round-trip, not bandwidth. Work-efficient (Blelloch) and decoupled look-back scans are the next steps.</p>
 </div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
 <div class="body"><div class="run" id="run"></div></div></section>
 
 <nav class="pager"><a class="prev" href="../008-Histogram/index.html"><small>◀ Previous</small>008 · Histogram</a><a class="next" href="../010-Convolution-1D/index.html"><small>Next ▶</small>010 · Convolution 1D</a></nav>
@@ -196,6 +201,16 @@
     document.getElementById('sBar').textContent = (1 + 2*p); }
   bS.addEventListener('input', upd); upd();
   HB.realRun('#run', '009-Prefix-Scan', 1);
+})();
+
+/* ---- data journey card ---- */
+(function(){
+const B=8;let b=[...Array(B)].map((_,i)=>i%3+1);
+const st=[{title:'Load in[0..7] → buf[]',text:'Coalesced 32 B read; buf[tid] = in[i]; __syncthreads().',load:{in:HB.row(0,0,B)},regs:'buf = ['+b.join(',')+']'}];
+for(let o=1;o<B;o*=2){const n=b.map((v,t)=>t>=o?v+b[t-o]:v);
+ st.push({title:'offset '+o,text:'Threads tid ≥ '+o+' read buf[tid-'+o+'] into a register, barrier, then add.',use:{in:HB.row(0,0,B)},regs:'e.g. buf['+(B-1)+'] = '+b[B-1]+' + '+b[B-1-o]+' = '+n[B-1]+'  → ['+n.join(',')+']'});b=n;}
+st.push({title:'Store out[] and sums[]',text:'Coalesced write of the inclusive scan; thread BLOCK-1 also writes the block total to sums[].',write:HB.row(0,0,B),regs:'out = ['+b.join(',')+'], sums[0] = '+b[B-1]});
+HB.journey('#journey',{mats:[{name:'in',rows:1,cols:B}],out:{name:'out',rows:1,cols:B},smem:{in:B},steps:st});
 })();
 </script>
 </body>

@@ -1,0 +1,17 @@
+Single channel 4098x4098 input, 3x3 filter -> 4096x4096 output
+  U = G g G^T =
+    -0.713  -0.314   0.355   0.753
+    -0.135  -0.165   0.592   0.563
+    -0.423  -0.285   0.238   0.376
+     0.155  -0.136   0.476   0.185
+PASS direct 1ch             max|gpu-cpu| = 7.15e-07
+  direct     0.664 ms    202.4 GB/s    455.1 GFLOP/s (direct-equivalent)
+PASS winograd 1ch           max|gpu-cpu| = 7.15e-07
+  winograd   0.655 ms    205.2 GB/s    461.4 GFLOP/s (direct-equivalent)
+Multi channel C=64 -> K=64, 128x128 output
+PASS direct C=64,K=64       max|gpu-cpu| = 8.11e-06
+  direct     1.341 ms    900.5 GFLOP/s
+  filter transform (precomputed once)   0.007 ms
+PASS winograd C=64,K=64     max|gpu-cpu| = 3.10e-06
+  winograd   0.863 ms   1399.3 GFLOP/s (direct-equivalent; 2.25x fewer multiplies)
+ALL PASS

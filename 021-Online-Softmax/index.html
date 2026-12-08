@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Online Softmax: 3-pass, 2-pass, 1-pass · CUDA Visual Handbook</title>
+<link rel="stylesheet" href="../handbook/handbook.css">
+<style>
+.cell{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:30px;padding:0 3px;border:1px solid var(--line);border-radius:5px;font:11px var(--mono);background:var(--panel2);transition:.2s}
+.cell.h{background:var(--hbm-bg);border-color:var(--hbm)} .cell.r{background:var(--reg-bg);border-color:var(--reg)}
+.cell.a{background:var(--accent-bg);border-color:var(--accent)} .cell.d{opacity:.35}
+.row{display:flex;gap:3px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.row .lab{width:110px;font:11px var(--mono);color:var(--mute)}
+.viz{overflow-x:auto} .viz svg{max-width:100%;height:auto;display:block}
+.md{font:13px/1.7 var(--mono);color:#c3cdd9;background:#0a0d12;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-top:8px;white-space:pre-wrap}
+.foot{text-align:center;color:var(--mute);font-size:12px;margin:30px 0 0}
+</style>
+</head>
+<body>
+<nav class="top" aria-label="Handbook navigation"><div class="in">
+<a class="brand" href="../index.html"><i></i>CUDA Visual Handbook</a><span class="sp"></span>
+<a class="nav" href="../020-Coalesced-Matrix-Multiply/index.html">← 020 Coalesced Matrix Multiply</a>
+<a class="nav" href="../022-Normalization-Batch-Instance-Layer/index.html">022 Normalization →</a>
+</div></nav>
+<header class="hero">
+<div class="kicker">Example 021 · Reductions for ML</div>
+<h1>Online Softmax: from 3 passes to 1</h1>
+<p class="lede">Safe softmax needs the row max before it can sum exponentials. Keeping a running max <code>m</code> and a rescaled running sum <code>d</code> removes a whole pass over HBM, and because <code>(m,d)</code> pairs merge associatively, a block can do the row in one read with warp shuffles.</p>
+<div class="chips"><span class="chip hbm">logits read 3× / 2× / 1×</span><span class="chip reg">row in registers (float4)</span><span class="chip reg">__shfl_xor_sync (m,d) merge</span><span class="chip smem">8 warp partials in shared</span></div>
+</header>
+<main>
+<section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
+<p>Each row of 1024 logits becomes probabilities: <code>y_j = exp(x_j − m) / Σ exp(x_k − m)</code>. The three variants do exactly the same math but read the row from HBM a different number of times.</p>
+<div class="viz"><svg viewBox="0 0 900 430" role="img" aria-label="Three softmax variants: 3-pass reads the row three times, 2-pass online reads it twice, 1-pass fused reads it once and merges (m,d) pairs with warp shuffles">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8b97a8"/></marker></defs>
+<text x="20" y="22" fill="#e6edf3" font-size="13" font-weight="700">A · 3-pass safe softmax (3 kernels)</text>
+<g font-size="11">
+<rect x="20" y="34" width="150" height="34" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="95" y="56" fill="#e6edf3" text-anchor="middle">x row (HBM)</text>
+<path d="M172 51 L222 51" stroke="#8b97a8" marker-end="url(#ar)"/><rect x="224" y="34" width="130" height="34" rx="6" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="289" y="56" fill="#e6edf3" text-anchor="middle">m = max x</text>
+<rect x="374" y="34" width="150" height="34" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="449" y="56" fill="#e6edf3" text-anchor="middle">x row again</text>
+<path d="M526 51 L556 51" stroke="#8b97a8" marker-end="url(#ar)"/><rect x="558" y="34" width="140" height="34" rx="6" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="628" y="56" fill="#e6edf3" text-anchor="middle">d = Σ e^(x−m)</text>
+<rect x="718" y="34" width="160" height="34" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="798" y="56" fill="#e6edf3" text-anchor="middle">x again → y = e^(x−m)/d</text>
+<text x="20" y="88" fill="#e0823d">HBM: 3 reads + 1 write = 4 × 67 MB   ·   measured 1.288 ms</text>
+</g>
+<text x="20" y="128" fill="#e6edf3" font-size="13" font-weight="700">B · 2-pass online softmax (2 kernels)</text>
+<g font-size="11">
+<rect x="20" y="140" width="150" height="34" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="95" y="162" fill="#e6edf3" text-anchor="middle">x row (HBM)</text>
+<path d="M172 157 L222 157" stroke="#8b97a8" marker-end="url(#ar)"/>
+<rect x="224" y="140" width="474" height="34" rx="6" fill="rgba(118,185,0,.12)" stroke="#76b900"/><text x="461" y="162" fill="#e6edf3" text-anchor="middle">m' = max(m, x);  d = d·e^(m−m') + e^(x−m');  m = m'   (one sweep)</text>
+<rect x="718" y="140" width="160" height="34" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="798" y="162" fill="#e6edf3" text-anchor="middle">x again → y</text>
+<text x="20" y="194" fill="#e0823d">HBM: 2 reads + 1 write = 3 × 67 MB   ·   measured 0.978 ms</text>
+</g>
+<text x="20" y="234" fill="#e6edf3" font-size="13" font-weight="700">C · 1 pass, one block per row, (m,d) merged across lanes</text>
+<g font-size="10">
+<rect x="20" y="246" width="150" height="34" rx="6" fill="rgba(224,130,61,.14)" stroke="#e0823d"/><text x="95" y="268" fill="#e6edf3" text-anchor="middle">x row: 1 float4/thread</text>
+<path d="M172 263 L196 263" stroke="#8b97a8" marker-end="url(#ar)"/>
+<rect x="198" y="246" width="40" height="34" rx="5" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="218" y="260" fill="#e6edf3" text-anchor="middle">t0</text><text x="218" y="273" fill="#8b97a8" text-anchor="middle">m,d</text>
+<rect x="242" y="246" width="40" height="34" rx="5" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="262" y="260" fill="#e6edf3" text-anchor="middle">t1</text><text x="262" y="273" fill="#8b97a8" text-anchor="middle">m,d</text>
+<rect x="286" y="246" width="40" height="34" rx="5" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="306" y="260" fill="#e6edf3" text-anchor="middle">t2</text><text x="306" y="273" fill="#8b97a8" text-anchor="middle">m,d</text>
+<rect x="330" y="246" width="40" height="34" rx="5" fill="rgba(91,157,255,.14)" stroke="#5b9dff"/><text x="350" y="260" fill="#e6edf3" text-anchor="middle">t3</text><text x="350" y="273" fill="#8b97a8" text-anchor="middle">m,d</text>
+<text x="380" y="268" fill="#8b97a8">… 256 threads</text>
+<path d="M218 284 C218 300 262 300 262 284" fill="none" stroke="#76b900"/><path d="M306 284 C306 300 350 300 350 284" fill="none" stroke="#76b900"/>
+<path d="M240 302 C240 322 328 322 328 302" fill="none" stroke="#76b900"/>
+<text x="200" y="340" fill="#76b900" font-size="11">__shfl_xor_sync butterfly: 5 steps merge 32 lanes</text>
+<rect x="520" y="246" width="170" height="34" rx="6" fill="rgba(47,182,124,.14)" stroke="#2fb67c"/><text x="605" y="262" fill="#e6edf3" text-anchor="middle">__shared__ MD part[8]</text><text x="605" y="275" fill="#8b97a8" text-anchor="middle">one (m,d) per warp</text>
+<path d="M480 263 L518 263" stroke="#8b97a8" marker-end="url(#ar)"/><path d="M692 263 L716 263" stroke="#8b97a8" marker-end="url(#ar)"/>
+<rect x="718" y="246" width="160" height="34" rx="6" fill="rgba(118,185,0,.12)" stroke="#76b900"/><text x="798" y="262" fill="#e6edf3" text-anchor="middle">warp 0 merges 8 →</text><text x="798" y="275" fill="#e6edf3" text-anchor="middle">y from registers</text>
+<text x="20" y="364" fill="#e0823d" font-size="11">HBM: 1 read + 1 write = 2 × 67 MB   ·   measured 0.670 ms</text>
+</g>
+<rect x="20" y="382" width="858" height="38" rx="8" fill="#0a0d12" stroke="#2a3342"/>
+<text x="34" y="406" fill="#e6edf3" font-size="12">merge rule:  (m_a,d_a) ⊕ (m_b,d_b) = ( m = max(m_a,m_b),  d = d_a·e^(m_a−m) + d_b·e^(m_b−m) )   — associative, so any tree order works</text>
+</svg></div>
+<div class="legend"><span style="--c:var(--hbm)">HBM pass</span><span style="--c:var(--reg)">registers</span><span style="--c:var(--smem)">shared memory</span><span style="--c:var(--accent)">online update / merge</span></div>
+</div></section>
+
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>A display-sized row of <b>16 logits</b> handled by <b>4 threads</b> (the real kernel C: 1024 logits, 256 threads, one <code>float4</code> each). The first three steps replay variant A's passes so you can watch the HBM byte counter; the rest follow variant C. Variant C keeps the logits in <b>registers</b>, not shared memory — only the 8 per-warp <code>(m,d)</code> partials touch shared memory.</p>
+<div><div id="jr"></div></div>
+</div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="split"><div class="body">
+<div id="mh"></div>
+</div><div class="side">
+<h3>Bytes for 16384 × 1024 floats (67.1 MB)</h3>
+<p><b style="color:var(--hbm)">A 3-pass:</b> 3 × 67.1 MB read + 67.1 MB write = <b>268 MB</b>, plus 2 × 64 KB of <code>mx[]</code>/<code>den[]</code>.</p>
+<p><b style="color:var(--hbm)">B 2-pass:</b> 2 × 67.1 + 67.1 = <b>201 MB</b>.</p>
+<p><b style="color:var(--hbm)">C 1-pass:</b> 67.1 + 67.1 = <b>134 MB</b>.</p>
+<p><b style="color:var(--smem)">Shared (C):</b> <code>MD part[8]</code> + <code>total</code> = 72 B per block.</p>
+<p><b style="color:var(--reg)">Registers (C):</b> one <code>float4</code> of logits, <code>m</code>, <code>d</code> per thread — the row is 1024 × 4 B = 4 KB, spread over 256 threads.</p>
+<div class="note">The tensor (67 MB) is bigger than the 32 MB L2 of the test GPU, so each extra pass is a real DRAM round trip. With rows of 4 KB the 3-pass kernels could keep a row in L1 if one kernel did all passes; splitting into kernels throws that reuse away.</div>
+</div></div></section>
+
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body">
+<p>The online update on the same 16 logits, one element at a time (what one lane does in variant B), then the merge of two halves (what a shuffle step does in variant C).</p>
+<div id="stepper"></div>
+<div class="viz"><div id="sv"></div></div>
+</div></section>
+
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div class="body">
+<pre class="code"><span class="k">struct</span> MD { <span class="k">float</span> m, d; };
+<span class="hl"><span class="k">__device__</span> MD <span class="f">md_merge</span>(MD a, MD b) {</span>
+    <span class="k">float</span> m = fmaxf(a.m, b.m);
+<span class="hl">    <span class="k">return</span> { m, a.d * __expf(a.m - m) + b.d * __expf(b.m - m) };</span>
+}
+<span class="k">__device__</span> MD <span class="f">warp_md</span>(MD v) {             <span class="c">// 5 butterfly steps</span>
+    <span class="k">for</span> (<span class="k">int</span> o = 16; o &gt; 0; o &gt;&gt;= 1) {
+<span class="hl">        MD w{ __shfl_xor_sync(FULL, v.m, o), __shfl_xor_sync(FULL, v.d, o) };</span>
+        v = md_merge(v, w);
+    }
+    <span class="k">return</span> v;
+}
+<span class="c">// B: one lane's online sweep over its slice of the row</span>
+<span class="k">for</span> (<span class="k">int</span> j = lane; j &lt; cols; j += 32) {
+    <span class="k">float</span> v = r[j], mn = fmaxf(m, v);
+<span class="hl">    d = d * __expf(m - mn) + __expf(v - mn);   m = mn;</span>
+}
+<span class="c">// C: one block per row, 1 float4 per thread</span>
+<span class="k">__global__ void</span> <span class="f">k_fused</span>(<span class="k">const float</span>* x, <span class="k">float</span>* y, <span class="k">int</span> cols) {
+    <span class="k">__shared__</span> MD part[8]; <span class="k">__shared__</span> MD total;
+<span class="hl">    float4 v = ((<span class="k">const</span> float4*)(x + blockIdx.x*cols))[threadIdx.x];</span>
+    <span class="k">float</span> m = fmaxf(fmaxf(v.x,v.y), fmaxf(v.z,v.w));
+    <span class="k">float</span> d = __expf(v.x-m)+__expf(v.y-m)+__expf(v.z-m)+__expf(v.w-m);
+    MD t = warp_md({m, d});
+<span class="hl">    <span class="k">if</span> (lane == 0) part[w] = t;   __syncthreads();</span>
+    <span class="k">if</span> (w == 0) { MD p = lane &lt; 8 ? part[lane] : MD{part[0].m, 0.f};
+                  p = warp_md(p); <span class="k">if</span> (lane == 0) total = p; }
+    __syncthreads();
+    <span class="c">// y = exp(v - total.m) / total.d, stored as one float4</span>
+}</pre>
+</div><div class="side">
+<h3>Reading it</h3>
+<p><b>Why rescale?</b> <code>d</code> holds Σ e^(x−m_old). When the max grows to m_new every old term must be multiplied by e^(m_old−m_new) — one multiply fixes the whole sum.</p>
+<p><b>-inf start:</b> a lane starts with m = −∞, d = 0; the first update gives d = 0·e^(−∞) + e^0 = 1. Lanes that never see data would merge −∞ with −∞ → NaN, so idle lanes in warp 0 get <code>{part[0].m, 0}</code>: a finite max with zero weight.</p>
+<p><b>__expf</b> is the fast hardware exp (SFU); the error stays ~1e-6 relative because every exponent is ≤ 0.</p>
+<p><b>float4</b>: 256 threads × 16 B = exactly one 4 KB row, fully coalesced 128-bit loads.</p>
+<p><b>Grid:</b> A/B use 8 warps per block = 2048 blocks; C launches 16384 blocks of 256 threads.</p>
+</div></div></section>
+
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body">
+<div class="controls">
+<label for="cl">Row length <input type="range" id="cl" min="7" max="15" value="10"></label><output id="clo"></output>
+<label for="rw">Rows <input type="range" id="rw" min="10" max="18" value="14"></label><output id="rwo"></output>
+<label for="bw">HBM GB/s <input type="range" id="bw" min="100" max="3000" step="50" value="200"></label><output id="bwo"></output>
+</div>
+<div class="grid3" id="pf"></div>
+<p class="note" id="pn"></p>
+</div></section>
+
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body">
+<p>Output of <code>021-Online-Softmax</code> from the repo's recorded GPU run.</p>
+<div class="run" id="run"></div>
+</div></section>
+
+<nav class="pager" aria-label="Previous and next topic">
+<a class="prev" href="../020-Coalesced-Matrix-Multiply/index.html"><small>← Previous</small>020 Coalesced Matrix Multiply</a>
+<a class="next" href="../022-Normalization-Batch-Instance-Layer/index.html"><small>Next →</small>022 Normalization</a>
+</nav>
+<p class="foot">Unofficial learning handbook. CUDA and NVIDIA are trademarks of NVIDIA Corporation.</p>
+</main>
+<script src="../handbook/hb.js"></script>
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+const X=[1.2,-0.5,3.1,0.4,2.0,-1.3,0.9,4.2,-2.2,1.7,0.3,2.8,-0.8,3.6,1.1,0.0];
+const f=v=>v.toFixed(3), E=Math.exp;
+const merge=(a,b)=>{const m=Math.max(a.m,b.m);return {m,d:a.d*E(a.m-m)+b.d*E(b.m-m)};};
+try{ HB.hierarchy('#mh',['hbm','l2','smem','reg'],{hbm:'x and y: 16384×1024 floats each (67 MB); read 3×/2×/1×',l2:'32 MB on RTX 4070 Laptop — smaller than x, so passes miss',smem:'variant C: MD part[8] (one (m,d) per warp)',reg:'float4 of logits + m, d per thread'}); }catch(e){console.error(e);}
+try{
+  const all=HB.row(0,0,16), th=t=>HB.row(0,4*t,4);
+  const loc=[0,1,2,3].map(t=>{const s=X.slice(4*t,4*t+4),m=Math.max(...s);return {m,d:s.reduce((a,v)=>a+E(v-m),0),s};});
+  const s1=[merge(loc[0],loc[2]),merge(loc[1],loc[3])];
+  const tot=merge(s1[0],s1[1]);
+  const steps=[
+    {title:'A · pass 1 (k_rowmax)',text:'Variant A: one warp streams the row HBM → registers just to find the max. No shared tile.',load:{x:all},regs:'m = max(x) = '+tot.m.toFixed(1)},
+    {title:'A · pass 2 (k_rowsum)',text:'A second kernel reads the same 64 B again to sum exp(x − m).',load:{x:all},regs:'d = Σ exp(x − '+tot.m.toFixed(1)+') = '+f(tot.d)},
+    {title:'A · pass 3 (k_normalise)',text:'A third read, then 64 B written. Total for A: 192 B read + 64 B written. Variant C below reads it once.',load:{x:all},regs:'y = exp(x − m) / d',write:all},
+    {title:'C · load float4s',text:'Variant C: thread t loads x[4t … 4t+3] as one float4 straight into registers (16 B each). This is the only read of x.',load:{x:all},regs:loc.map((l,t)=>'t'+t+': ['+l.s.join(', ')+']').join('\n')},
+  ];
+  loc.forEach((l,t)=>steps.push({title:'C · thread '+t+' local (m,d)',text:'Thread '+t+' computes its own max and Σexp in registers — no memory traffic.',use:{x:th(t)},regs:'m'+t+' = max('+l.s.join(', ')+') = '+l.m+'\nd'+t+' = '+l.s.map(v=>'e^('+v+'−'+l.m+')').join(' + ')+'\n   = '+f(l.d)}));
+  steps.push({title:'C · shuffle xor 2',text:'__shfl_xor_sync(…, 2): thread t gets the pair of thread t^2 and merges. (Real warps do xor 16, 8, 4, 2, 1.)',use:{x:all},regs:'t0⊕t2: m = max('+loc[0].m+','+loc[2].m+') = '+s1[0].m+'\n       d = '+f(loc[0].d)+'·e^('+loc[0].m+'−'+s1[0].m+') + '+f(loc[2].d)+'·e^('+loc[2].m+'−'+s1[0].m+') = '+f(s1[0].d)+'\nt1⊕t3: m = '+s1[1].m+', d = '+f(s1[1].d)});
+  steps.push({title:'C · shuffle xor 1',text:'One more butterfly: every thread now holds the row total (m, d). In the real kernel, lane 0 of each warp writes it to part[w] in shared memory and warp 0 merges the 8 partials.',use:{x:all},regs:'m = max('+s1[0].m+', '+s1[1].m+') = '+tot.m+'\nd = '+f(s1[0].d)+'·e^('+s1[0].m+'−'+tot.m+') + '+f(s1[1].d)+'·e^('+s1[1].m+'−'+tot.m+') = '+f(tot.d)});
+  steps.push({title:'C · normalise + store',text:'Each thread turns its 4 register values into probabilities and stores one float4. Totals for C: 64 B read, 64 B written.',use:{x:all},regs:X.map(v=>f(E(v-tot.m)/tot.d)).join(' ')+'\nΣ = 1.000',write:all});
+  HB.journey('#jr',{mats:[{name:'x',rows:1,cols:16,elt:4}],out:{name:'y',rows:1,cols:16},steps});
+}catch(e){console.error(e);}
+try{
+  const v=$('#sv'),st=[],sts=[];
+  let m=-Infinity,d=0;
+  st.push({title:'Start',text:'m = −∞, d = 0. One lane will read the 16 logits in order.'});sts.push({j:-1,m,d,log:'m = −∞, d = 0'});
+  X.forEach((x,j)=>{const mo=m,mn=Math.max(m,x),dn=d*E(mo-mn)+E(x-mn);
+    const grew=mn>mo;
+    st.push({title:'x['+j+'] = '+x,text:grew?'New max! The old sum is rescaled by e^('+(mo===-Infinity?'−∞':mo)+' − '+mn+')'+(mo===-Infinity?' = 0':' = '+f(E(mo-mn)))+' before adding e^0 = 1.':'Max unchanged ('+mo+'): just add e^('+x+' − '+mn+') = '+f(E(x-mn))+'.'});
+    sts.push({j,m:mn,d:dn,log:'m = max('+(mo===-Infinity?'−∞':mo)+', '+x+') = '+mn+'\nd = '+(mo===-Infinity?'0':f(d))+'·e^('+(mo===-Infinity?'−∞':mo)+'−'+mn+') + e^('+x+'−'+mn+') = '+f(dn)});
+    m=mn;d=dn;});
+  const ref=X.reduce((a,x)=>a+E(x-4.2),0);
+  st.push({title:'Check',text:'Same as the 3-pass result: max = 4.2, Σ e^(x−4.2) = '+f(ref)+'. One read instead of two.'});sts.push({j:16,m,d,log:'online:  m = '+m+', d = '+f(d)+'\n3-pass:  m = 4.2,  d = '+f(ref)});
+  const A={m:0,d:0},B={m:0,d:0};
+  A.m=Math.max(...X.slice(0,8));A.d=X.slice(0,8).reduce((a,x)=>a+E(x-A.m),0);B.m=Math.max(...X.slice(8));B.d=X.slice(8).reduce((a,x)=>a+E(x-B.m),0);
+  const C=merge(A,B);
+  st.push({title:'Merge two halves',text:'Two lanes each swept 8 logits. ⊕ combines them: the half with the smaller max is rescaled. This is one shuffle step of variant C.'});
+  sts.push({j:17,m:C.m,d:C.d,log:'left  (x0..x7):  m = '+A.m+', d = '+f(A.d)+'\nright (x8..x15): m = '+B.m+', d = '+f(B.d)+'\nm = max('+A.m+', '+B.m+') = '+C.m+'\nd = '+f(A.d)+'·e^('+A.m+'−'+C.m+') + '+f(B.d)+'·e^('+B.m+'−'+C.m+') = '+f(C.d)});
+  function draw(i){const s=sts[i];
+    let h='<div class="row"><span class="lab">x (registers)</span>'+X.map((x,j)=>'<span class="cell '+(s.j===17?(j<8?'r':'h'):j===s.j?'a':j<s.j?'r':'d')+'">'+x+'</span>').join('')+'</div>';
+    h+='<div class="row"><span class="lab">running m</span><span class="cell a">'+(s.m===-Infinity?'−∞':s.m)+'</span><span class="lab" style="width:auto;margin-left:14px">running d</span><span class="cell a">'+f(s.d)+'</span></div>';
+    h+='<div class="md">'+s.log+'</div>';v.innerHTML=h;}
+  HB.stepper('#stepper',st,draw);
+}catch(e){console.error(e);}
+try{
+  function perf(){
+    const cols=2**(+$('#cl').value),rows=2**(+$('#rw').value),bw=+$('#bw').value;
+    $('#clo').textContent=cols;$('#rwo').textContent=rows;$('#bwo').textContent=bw;
+    const B=rows*cols*4,mb=x=>(x/1e6).toFixed(1)+' MB',t=x=>(x/bw/1e6).toFixed(3)+' ms';
+    const flop=rows*cols*5;
+    $('#pf').innerHTML=[['hbm','A 3-pass HBM',mb(4*B)],['hbm','B 2-pass HBM',mb(3*B)],['ok','C 1-pass HBM',mb(2*B)],
+      ['reg','Time A / B / C',t(4*B)+' / '+t(3*B)+' / '+t(2*B)],['smem','FLOPs (~5/elt)',(flop/1e6).toFixed(1)+' M'],['bad','Arith. intensity C',(flop/(2*B)).toFixed(2)+' FLOP/B']]
+      .map(s=>'<div class="stat '+s[0]+'"><div class="v">'+s[2]+'</div><div class="k">'+s[1]+'</div></div>').join('');
+    $('#pn').innerHTML='Softmax does ~5 FLOPs per element (max, sub, exp, add, mul) against 8+ bytes of traffic: about '+(flop/(2*B)).toFixed(2)+' FLOP/B, far below the ~10–60 FLOP/B needed to be compute-bound. So time ≈ bytes / bandwidth, and removing passes is the only lever. Variant C needs the row to fit in one block\'s registers ('+cols+' floats = '+(cols*4/1024).toFixed(1)+' KB'+(cols>4096?', too big for one block at 4 floats/thread — real kernels then fall back to variant B':'')+').';
+  }
+  ['cl','rw','bw'].forEach(id=>$('#'+id).addEventListener('input',perf));perf();
+}catch(e){console.error(e);}
+try{ HB.realRun('#run','021-Online-Softmax',1); }catch(e){console.error(e);}
+})();
+</script>
+</body>
+</html>

@@ -63,7 +63,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <h3 style="margin:14px 0 4px;font-size:15px">The ladder (as launched in gemm_bench.cu)</h3>
 <div class="ladder"><div class="box"><b>step 1</b><span><code>sgemm_naive</code><br>block 32x32, grid (M/32,N/32): threadIdx.x walks rows of C -> uncoalesced A</span></div><div class="box"><b>step 2</b><span><code>sgemm_coalesced</code><br>same math, threadIdx.x walks columns -> B and C accesses coalesced</span></div><div class="box"><b>step 3</b><span><code>sgemm_smem&lt;32&gt;</code><br>32x32 tiles of A and B staged in shared memory, 1024 threads</span></div><div class="box"><b>step 4</b><span><code>sgemm_blocktile1d&lt;64,64,8,8&gt;</code><br>512 threads, each computes TM=8 outputs in a column</span></div><div class="box"><b>step 5</b><span><code>sgemm_blocktile2d&lt;128,128,8,8,8&gt;</code><br>256 threads, each an 8x8 register patch (outer products)</span></div><div class="box"><b>step 6</b><span><code>sgemm_vec&lt;128,128,8,8,8&gt;</code><br>float4 global loads, A stored transposed in smem</span></div><div class="box"><b>step 7</b><span><code>sgemm_dbuf&lt;128,128,8,8,8&gt;</code><br>two smem buffers: load tile k+1 while computing tile k</span></div><div class="box"><b>step 8</b><span><code>sgemm_warptile&lt;128,128,16,64,32,8,8&gt;</code><br>BK=16; 8 warps (2x4) each own a 64x32 warp tile, lanes 8x8 patches: the warp becomes the unit (as in CUTLASS)</span></div><div class="box"><b>step ref</b><span><code>cuBLAS sgemm</code><br>cublas_sgemm_rowmajor: the target</span></div></div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>sgemm_blocktile2d</code> (step5_blocktile2d.cuh). The tile loads read <code>A[(iRA+o)·K + iCA]</code> and <code>B[(iRB+o)·N + iCB]</code>; consecutive threads take consecutive columns, so each row segment is coalesced (A's rows are only BK = 8 floats = 32 B wide, B's rows BN·4 = 512 B). Inner loop: per k, TM values of As and TN of Bs go to registers and feed TM·TN FMAs (an outer product). Display: M = N = K = 4, BM = BN = 128 shown as 4, BK = 8 shown as 2, TM = TN = 8 shown as 2; following thread 0 (rows 0-1, cols 0-1); A[i][k] = i+k+1, B[k][j] = ±(j+1).</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="body"><div id="mh"></div>
 <p>Key kernel: <code>sgemm_blocktile2d&lt;128,128,8,8,8&gt;</code>. Per iteration of the k0 loop:</p>
 <div class="flow">
 <div class="box" style="border-color:var(--hbm)"><b style="color:var(--hbm)">HBM (via L2)</b><br>A slab 128&times;8 floats = <b>4 KB</b><br>B slab 8&times;128 floats = <b>4 KB</b></div>
@@ -76,13 +80,13 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 </div>
 <p class="note" style="margin-top:12px">After the K loop each thread writes its 64 results once: C traffic is 128&times;128&times;4 = 64 KB per block (read + write if &beta; &ne; 0). Steps 6-8 keep this data flow and attack instruction count (float4), load latency (double buffer) and smem bandwidth (warp tiles).</p></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body"><div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
 <div><div class="small">As: thread's 8 rows &times; BK=8</div><div class="cellgrid" id="ga" style="grid-template-columns:repeat(8,22px)"></div></div>
 <div><div class="small">Bs: BK=8 &times; thread's 8 cols</div><div class="cellgrid" id="gb" style="grid-template-columns:repeat(8,22px)"></div></div>
 <div><div class="small">acc[8][8] (registers): # of k terms</div><div class="cellgrid" id="gc" style="grid-template-columns:repeat(8,26px)"></div></div>
 </div><div id="st"></div></div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code">  <span class="k">float</span> acc[TM][TN] = {};
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div><pre class="code">  <span class="k">float</span> acc[TM][TN] = {};
   <span class="k">float</span> rM[TM], rN[TN];
   <span class="k">for</span> (<span class="k">int</span> k0 = 0; k0 &lt; K; k0 += BK) {
 <span class="hl">    <span class="k">for</span> (<span class="k">int</span> o = 0; o &lt; BM; o += strideA) As[(iRA + o) * BK + iCA] = A[(iRA + o) * K + iCA];</span>
@@ -110,13 +114,13 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <p class="warn">Requires M, N multiples of 128 and K multiple of 8 (no bounds checks).</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="sz">M = N = K = <output id="szv">4096</output></label><input id="sz" type="range" min="7" max="14" step="1" value="12" aria-label="log2 of matrix size">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body"><div class="controls"><label for="sz">M = N = K = <output id="szv">4096</output></label><input id="sz" type="range" min="7" max="14" step="1" value="12" aria-label="log2 of matrix size">
 <label for="kv">kernel</label><select id="kv" aria-label="ladder step">
 <option value="0.25">1-2 naive (no reuse, 0.25 FLOP/B)</option><option value="8">3 smem 32x32</option><option value="16" >4 blocktile1d 64x64</option><option value="32" selected>5-7 blocktile2d 128x128</option><option value="32.01">8 warptile 128x128</option></select></div>
 <div class="grid3" style="margin-top:12px"><div class="stat reg"><div class="v" id="g_fl">-</div><div class="k">FLOPs (2MNK)</div></div><div class="stat hbm"><div class="v" id="g_b">-</div><div class="k">minimum bytes (each matrix once)</div></div><div class="stat ok"><div class="v" id="g_ai">-</div><div class="k">ideal AI (FLOP/B)</div></div><div class="stat hbm"><div class="v" id="g_kai">-</div><div class="k">kernel AI from global (FLOP/B)</div></div><div class="stat ok"><div class="v" id="g_att">-</div><div class="k">roof for this kernel (GFLOP/s)</div></div><div class="stat bad"><div class="v" id="g_t">-</div><div class="k">time at that roof</div></div></div>
 <p class="small" style="margin-top:10px">Kernel AI from global memory for a BM&times;BN tile = 2&middot;BM&middot;BN / (4&middot;(BM+BN)) FLOP per byte (ignores L2 hits, which help the naive kernels a lot in practice). Example GPU: 20 TFLOP/s FP32, 800 GB/s. Real kernels hit other limits (smem bandwidth, latency) before these roofs.</p></div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
 
 <nav class="pager" aria-label="Pager"><a class="prev" href="../22-reduction-scan-ladder/index.html"><small>Previous</small>22 Reduction &amp; scan</a><a class="next" href="../24-tensor-cores/index.html"><small>Next</small>24 Tensor cores</a></nav>
 </main>
@@ -159,6 +163,17 @@ function perf(){
 $('#sz').addEventListener('input',perf); $('#kv').addEventListener('change',perf); perf();
 }catch(e){console.error(e);}
 try{ HB.realRun("#run","curriculum/23-gemm-ladder",2); }catch(e){console.error(e);}
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const A=(i,k)=>i+k+1,B=(k,j)=>(k%2?-1:1)*(j+1);const acc=[[0,0],[0,0]],st=[];const show=()=>'acc = ['+acc.map(r=>r.join(', ')).join(' | ')+']';
+for(let k0=0;k0<4;k0+=2){st.push({title:'k0 = '+k0+': load As, Bs',text:'256 threads (shown: 4) copy a BM×BK slab of A and a BK×BN slab of B into shared memory, then __syncthreads().',load:{A:R(0,k0,4,2),B:R(k0,0,2,4)},regs:'As ← A[0..3]['+k0+'..'+(k0+1)+'],  Bs ← B['+k0+'..'+(k0+1)+'][0..3]'});
+ for(let d=k0;d<k0+2;d++){const rM=[A(0,d),A(1,d)],rN=[B(d,0),B(d,1)];for(let i=0;i<2;i++)for(let j=0;j<2;j++)acc[i][j]+=rM[i]*rN[j];
+  st.push({title:'d = '+(d-k0)+': outer product',text:'rM[i] = As[(threadRow·TM+i)·BK+d], rN[j] = Bs[d·BN+threadCol·TN+j]: 2+2 shared reads feed 4 FMAs (real: 16 reads, 64 FMAs).',use:{A:COL(d,0,2),B:ROW(d,0,2)},regs:'rM = ['+rM+']  rN = ['+rN+']\n'+show()});}}
+st.push({title:'store C patch',text:'C[(threadRow·TM+i)·N + threadCol·TN+j] = alpha·acc + beta·C. Each thread writes its 2×2 patch.',write:R(0,0,2,2),regs:show()});
+HB.journey('#jr',{mats:[{name:'A',rows:4,cols:4},{name:'B',rows:4,cols:4}],out:{name:'C',rows:4,cols:4},smem:{A:8,B:8},steps:st});
 })();
 </script>
 </body>

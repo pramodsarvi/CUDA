@@ -1,0 +1,10 @@
+conv2d N=4 C=64 56x56 -> K=128, 3x3, pad 1.  GEMM: [128 x 576] x [576 x 12544]
+input 3.21 MB, im2col matrix 28.90 MB (9.0x blow-up)
+PASS direct    max|gpu-cpu| = 4.05e-06
+  direct      2.316 ms    798.7 GFLOP/s  ~   9.9 MB compulsory HBM     4.3 GB/s
+  im2col kernel alone   0.155 ms  (186.9 GB/s writing 28.9 MB)
+PASS im2col+GEMM max|gpu-cpu| = 4.05e-06
+  im2col+GEMM   2.441 ms    757.8 GFLOP/s  ~  67.7 MB compulsory HBM    27.7 GB/s
+PASS implicit  max|gpu-cpu| = 4.05e-06
+  implicit    2.311 ms    800.5 GFLOP/s  ~   9.9 MB compulsory HBM     4.3 GB/s
+ALL PASS

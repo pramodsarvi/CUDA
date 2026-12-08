@@ -1,3 +1,3 @@
 graph: n=1000000  stored edges m=7999994  avg deg=8.00  max deg=25
-scalar(row/thr) 20 iters    29.599 ms  sum(r)=1.00000  max|err|*N=8.40e-07  PASS
-warp(row/warp) 20 iters    58.331 ms  sum(r)=1.00000  max|err|*N=5.04e-07  PASS
+scalar(row/thr) 20 iters     8.089 ms  sum(r)=1.00000  max|err|*N=8.40e-07  PASS
+warp(row/warp) 20 iters    17.511 ms  sum(r)=1.00000  max|err|*N=5.04e-07  PASS

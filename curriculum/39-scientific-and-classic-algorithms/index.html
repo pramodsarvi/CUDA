@@ -51,7 +51,11 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives: the halo tile</h2>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>Kernel <code>jacobi_tiled</code> (stencil_halo.cu): thread (tx, ty) reads <code>in[y·W + x]</code> with x = blockIdx.x·T + tx, so each tile row is contiguous (coalesced), plus 1-cell halo rows/columns loaded by the edge threads (the left/right halo columns are the strided, uncoalesced part). After one <code>__syncthreads()</code> all four neighbour reads hit shared <code>s[T+2][T+2]</code>, so each input float is fetched from HBM about once instead of five times. Display: W = H = 6, T = 16 shown as 2, block (1, 1); in[y][x] = x·x + y.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives: the halo tile</h2>
   <div class="split"><div class="body">
     <svg id="halo" viewBox="0 0 620 300" width="100%" role="img" aria-labelledby="hT"><title id="hT">A 16 by 16 output tile plus a one-cell halo loaded into an 18 by 18 shared-memory array from HBM</title></svg>
     <div class="legend"><span style="--c:var(--smem)">tile interior (1 load each)</span><span style="--c:var(--hbm)">halo strips (4T extra loads)</span><span style="--c:#2a3342">corners (5-point stencil skips them)</span></div>
@@ -63,7 +67,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">03</span>Step through: LCS anti-diagonal wavefront ("ABCB" vs "BDCB")</h2>
+<section class="card"><h2><span class="n">04</span>Step through: LCS anti-diagonal wavefront ("ABCB" vs "BDCB")</h2>
   <div class="split"><div class="body">
     <div id="st"></div>
     <div class="dp" id="dp" aria-live="polite"></div>
@@ -78,7 +82,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2>
+<section class="card"><h2><span class="n">05</span>The code</h2>
   <div class="split"><div class="body">
 <pre class="code"><span class="k">#define</span> T <span class="s">16</span>  <span class="c">// tile = TxT outputs, shared tile = (T+2)x(T+2)</span>
 <span class="k">__global__ void</span> <span class="f">jacobi_tiled</span>(<span class="k">const float</span>* in, <span class="k">float</span>* out, <span class="k">int</span> W, <span class="k">int</span> H) {
@@ -108,7 +112,7 @@
   </div></div>
 </section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2>
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2>
   <div class="body">
     <div class="controls">
       <label for="tt">stencil tile T <output id="ttO"></output></label><input id="tt" type="range" min="2" max="32" step="2" value="16">
@@ -122,7 +126,7 @@
   </div>
 </section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2>
   <div class="body"><div class="run" id="run"></div></div>
 </section>
 
@@ -215,6 +219,18 @@
   }
   ['tt','nn','bb','mc','fn'].forEach(id=>$(id).addEventListener('input',calc));calc();
   HB.realRun('#run','curriculum/39-scientific-and-classic-algorithms',2);
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const W=6,I=(y,x)=>x*x+y,st=[];
+st.push({title:'interior: s[ty+1][tx+1]',text:'4 threads read their own cell: rows y = 2, 3, columns 2..3 (contiguous per row).',load:{in:R(2,2,2,2)},regs:'s[1][1..2] = '+I(2,2)+', '+I(2,3)+'\ns[2][1..2] = '+I(3,2)+', '+I(3,3)});
+st.push({title:'left / right halo',text:'tx == 0 loads column x−1, tx == T−1 loads x+1: one float per row, strided by W.',load:{in:[[2,1],[3,1],[2,4],[3,4]]},regs:'left = '+I(2,1)+', '+I(3,1)+'   right = '+I(2,4)+', '+I(3,4)});
+st.push({title:'top / bottom halo',text:'ty == 0 loads row y−1, ty == T−1 loads row y+1: contiguous. Corners are skipped (5-point stencil).',load:{in:[[1,2],[1,3],[4,2],[4,3]]},regs:'top = '+I(1,2)+', '+I(1,3)+'   bottom = '+I(4,2)+', '+I(4,3)});
+[[2,2],[2,3],[3,2],[3,3]].forEach(([y,x])=>{const v=0.25*(I(y,x-1)+I(y,x+1)+I(y-1,x)+I(y+1,x));
+ st.push({title:'thread ('+(x-2)+','+(y-2)+'): out['+y+']['+x+']',text:'4 neighbour reads from shared memory, 1 store to HBM.',use:{in:[[y,x-1],[y,x+1],[y-1,x],[y+1,x]]},write:[[y,x]],regs:'0.25·('+I(y,x-1)+' + '+I(y,x+1)+' + '+I(y-1,x)+' + '+I(y+1,x)+') = '+f(v)});});
+HB.journey('#jr',{mats:[{name:'in',rows:6,cols:6}],out:{name:'out',rows:6,cols:6},smem:{in:12},steps:st});
 })();
 </script>
 </body>

@@ -42,7 +42,11 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <section class="card"><h2><span class="n">01</span>The idea</h2><div class="body">
 <p>After 001-017 you can write kernels; this module teaches you <b>when not to</b>. Professional GPU work is mostly picking the right library, calling it correctly (handles, descriptors, workspace queries, the column-major convention) and writing a kernel only for what remains. Each layer below is built on the one beneath it; each has a minimal runnable example in <code>code/</code>.</p><div class="box" style="border-left:4px solid var(--host);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--host)">Applications & frameworks</b><div class="ladder" style="margin-top:6px"><div class="box"><b>PyTorch (cudnn_via_pytorch.py)</b><span>calls cuDNN / cuBLAS for you</span></div><div class="box"><b>RAPIDS cuDF (rapids_cudf_demo.py)</b><span>pandas-like dataframes on GPU</span></div></div></div><div class="box" style="border-left:4px solid var(--hbm);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--hbm)">Domain libraries</b><div class="ladder" style="margin-top:6px"><div class="box"><b>cuDNN</b><span>convolutions, attention, norms</span></div><div class="box"><b>NCCL (nccl_allreduce.cu)</b><span>multi-GPU all-reduce over NVLink/PCIe</span></div><div class="box"><b>nvJPEG / DALI / NPP / nvCOMP</b><span>decode, pipelines, image ops (npp_add_const.cu), compression</span></div></div></div><div class="box" style="border-left:4px solid var(--l2);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--l2)">Math libraries</b><div class="ladder" style="margin-top:6px"><div class="box"><b>cuBLAS / cuBLASLt</b><span>dense GEMM (modules 23-25)</span></div><div class="box"><b>cuFFT (cufft_demo.cu)</b><span>plan, then cufftExec</span></div><div class="box"><b>cuSPARSE (cusparse_spmv.cu)</b><span>CSR SpMV</span></div><div class="box"><b>cuSOLVER (cusolver_lu.cu)</b><span>getrf + getrs LU solve</span></div><div class="box"><b>cuRAND (curand_pi.cu)</b><span>host + device API RNG</span></div><div class="box"><b>cuTENSOR</b><span>tensor contractions</span></div></div></div><div class="box" style="border-left:4px solid var(--smem);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--smem)">Parallel primitives</b><div class="ladder" style="margin-top:6px"><div class="box"><b>Thrust (thrust_cub_demo.cu)</b><span>STL-like: sort, reduce, transform</span></div><div class="box"><b>CUB</b><span>device/block/warp reduce, scan, radix sort</span></div><div class="box"><b>libcu++ (libcudacxx_demo.cu)</b><span>cuda::std::atomic and friends in kernels</span></div></div></div><div class="box" style="border-left:4px solid var(--reg);margin-top:8px"><b style="font:600 12px var(--mono);color:var(--reg)">CUDA runtime & driver</b><div class="ladder" style="margin-top:6px"><div class="box"><b>your kernels</b><span>write one only for the gap the libraries leave</span></div></div></div></div></section>
 
-<section class="card"><h2><span class="n">02</span>Where the data lives</h2><div class="body"><div id="mh"></div>
+<section class="card"><h2><span class="n">02</span>Data journey: matrix → HBM → shared → registers</h2><div class="body">
+<p>cuSPARSE SpMV on the exact CSR matrix from cusparse_spmv.cu (rowptr {0,2,3,5,7}, col {0,2,1,2,3,0,3}, val 1..7, x = {1,2,3,4}). Row r's non-zeros sit at <code>val[rowptr[r] .. rowptr[r+1])</code>, contiguous; the x reads <code>x[col[k]]</code> are a gather, which is why SpMV is bandwidth- and cache-bound. No shared-memory tile is shown (the library decides its own staging); one thread per row, 4 B per element.</p>
+<div id="jr"></div></div></section>
+
+<section class="card"><h2><span class="n">03</span>Where the data lives</h2><div class="body"><div id="mh"></div>
 <p>Key kernel: cuSPARSE <code>cusparseSpMV</code> on a CSR matrix. Sparse workloads are the purest memory-bound case: each non-zero brings 8 bytes (value + column index) for 2 FLOPs, and the <code>x</code> reads are gathers whose locality depends on the sparsity pattern (L2 decides).</p>
 <div class="flow">
 <div class="box" style="border-color:var(--host)"><b style="color:var(--host)">Host</b><br>build CSR, cudaMemcpy H2D, create handle + descriptors, query buffer size</div>
@@ -58,7 +62,7 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <div class="note"><b>NCCL</b> (nccl_allreduce.cu): <code>ncclGroupStart</code>, one <code>ncclAllReduce</code> per GPU on its own stream, <code>ncclGroupEnd</code>. A ring all-reduce sends 2(G-1)/G &times; buffer bytes per GPU over NVLink or PCIe.</div>
 </div></div></section>
 
-<section class="card"><h2><span class="n">03</span>Step through</h2><div class="body"><div style="display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start">
+<section class="card"><h2><span class="n">04</span>Step through</h2><div class="body"><div style="display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start">
 <div><div class="small">dense view A (4 x 4)</div><div class="cellgrid" id="dA" style="grid-template-columns:repeat(4,34px)"></div></div>
 <div><div class="small">x</div><div class="cellgrid" id="dx" style="grid-template-columns:34px"></div></div>
 <div><div class="small">y = A x</div><div class="cellgrid" id="dy" style="grid-template-columns:44px"></div></div>
@@ -68,7 +72,7 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <div class="small">values</div><div class="cellgrid" id="va" style="grid-template-columns:repeat(7,34px)"></div></div>
 </div><div id="st"></div></div></section>
 
-<section class="card"><h2><span class="n">04</span>The code</h2><div class="split"><div><pre class="code"><span class="c">// cusparse_spmv.cu -- y = A x with A in CSR</span>
+<section class="card"><h2><span class="n">05</span>The code</h2><div class="split"><div><pre class="code"><span class="c">// cusparse_spmv.cu -- y = A x with A in CSR</span>
 <span class="k">int</span>   h_rowptr[] = {0, 2, 3, 5, 7};
 <span class="k">int</span>   h_col[]    = {0, 2, 1, 2, 3, 0, 3};
 <span class="k">float</span> h_val[]    = {1, 2, 3, 4, 5, 6, 7};
@@ -93,12 +97,12 @@ footer{max-width:1200px;margin:0 auto;padding:0 24px 30px;color:var(--mute);font
 <p class="tip">Expected output: <code>y = [7 6 32 34]</code>. Link with <code>-lcusparse</code>, <code>-lcublas</code>, <code>-lcufft</code>, <code>-lcurand</code>, <code>-lcusolver</code>, <code>-lnccl</code>, <code>-lnppial -lnppc</code> as needed.</p>
 </div></div></section>
 
-<section class="card"><h2><span class="n">05</span>Performance intuition</h2><div class="body"><div class="controls"><label for="nz">non-zeros per row = <output id="nzv">8</output></label><input id="nz" type="range" min="1" max="256" step="1" value="8" aria-label="non-zeros per row">
+<section class="card"><h2><span class="n">06</span>Performance intuition</h2><div class="body"><div class="controls"><label for="nz">non-zeros per row = <output id="nzv">8</output></label><input id="nz" type="range" min="1" max="256" step="1" value="8" aria-label="non-zeros per row">
 <label for="g">GPUs for all-reduce = <output id="gv">8</output></label><input id="g" type="range" min="1" max="16" step="1" value="8" aria-label="GPU count"></div>
 <div class="grid3" style="margin-top:12px"><div class="stat hbm"><div class="v" id="p_b">-</div><div class="k">SpMV bytes (1M rows, x read once)</div></div><div class="stat reg"><div class="v" id="p_f">-</div><div class="k">SpMV FLOPs (2 per nnz)</div></div><div class="stat hbm"><div class="v" id="p_ai">-</div><div class="k">SpMV AI (FLOP/B)</div></div><div class="stat ok"><div class="v" id="p_t">-</div><div class="k">SpMV floor at 800 GB/s</div></div><div class="stat l2"><div class="v" id="p_ar">-</div><div class="k">NCCL ring bytes sent per GPU (1 GiB buffer)</div></div><div class="stat bad"><div class="v" id="p_eff">-</div><div class="k">vs dense GEMM ideal AI</div></div></div>
 <p class="small" style="margin-top:10px">CSR SpMV bytes &asymp; nnz&middot;(4 + 4) + (rows+1)&middot;4 + cols&middot;4 (x, best case) + rows&middot;4 (y). AI never exceeds 0.25 FLOP/B, so SpMV runs at memory speed whatever library you use: the library's job is to reach that floor. With G = 1 no communication is needed.</p></div></section>
 
-<section class="card"><h2><span class="n">06</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
+<section class="card"><h2><span class="n">07</span>Real run on GPU</h2><div class="body"><p class="small">Output captured by <code>make all</code> (tools/run_all.sh). The module README notes the code was written untested; this panel shows what actually happened on a GPU.</p><div class="run" id="run"></div></div></section>
 
 <nav class="pager" aria-label="Pager"><a class="prev" href="../26-cutlass-and-cute/index.html"><small>Previous</small>26 CUTLASS &amp; CuTe</a><a class="next" href="../28-triton-and-kernel-dsls/index.html"><small>Next</small>28 Triton &amp; kernel DSLs</a></nav>
 </main>
@@ -147,6 +151,17 @@ function perf(){
 $('#nz').addEventListener('input',perf); $('#g').addEventListener('input',perf); perf();
 }catch(e){console.error(e);}
 try{ HB.realRun("#run","curriculum/27-nvidia-library-tour",2); }catch(e){console.error(e);}
+})();
+</script>
+<script>
+/* Data journey: display-size instance of the module's key kernel */
+(()=>{const R=HB.rect,ROW=HB.row,COL=HB.col,f=v=>(Math.round(v*1000)/1000).toString();
+const rp=[0,2,3,5,7],col=[0,2,1,2,3,0,3],val=[1,2,3,4,5,6,7],x=[1,2,3,4],st=[];
+for(let r=0;r<4;r++){const a=rp[r],b=rp[r+1],ks=[];for(let k=a;k<b;k++)ks.push(k);
+ st.push({title:'row '+r+': rowptr, col, val',text:'read rowptr['+r+'], rowptr['+(r+1)+'] = '+a+', '+b+', then the row\'s '+(b-a)+' (col, val) pairs: contiguous bytes.',load:{rowptr:ROW(0,r,2),col:ROW(0,a,b-a),val:ROW(0,a,b-a)},regs:ks.map(k=>'k='+k+': col='+col[k]+' val='+val[k]).join('\n')});
+ const s=ks.reduce((t,k)=>t+val[k]*x[col[k]],0);
+ st.push({title:'row '+r+': gather x, write y['+r+']',text:'x[col[k]] is an indirect (gather) load; the dot product stays in a register and y['+r+'] is stored once.',load:{x:ks.map(k=>[0,col[k]])},write:[[0,r]],regs:'y['+r+'] = '+ks.map(k=>val[k]+'·x['+col[k]+']').join(' + ')+' = '+s});}
+HB.journey('#jr',{mats:[{name:'rowptr',rows:1,cols:5},{name:'col',rows:1,cols:7},{name:'val',rows:1,cols:7},{name:'x',rows:1,cols:4}],out:{name:'y',rows:1,cols:4},steps:st});
 })();
 </script>
 </body>

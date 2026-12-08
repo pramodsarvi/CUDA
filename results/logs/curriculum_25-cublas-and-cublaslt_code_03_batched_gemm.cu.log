@@ -1,3 +1,3 @@
-strided-batched: 0.080 ms | loop of 256 GEMMs: 4.218 ms | speedup 52.50x
+strided-batched: 0.063 ms | loop of 256 GEMMs: 1.707 ms | speedup 27.06x
 max abs diff batched vs loop: 2.38419e-07
-pointer-array batched: 0.081 ms
+pointer-array batched: 0.058 ms
